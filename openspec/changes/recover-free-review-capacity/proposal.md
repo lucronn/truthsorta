@@ -7,6 +7,7 @@ Image reviews have exhausted the application's daily Google allowance while othe
 ## What Changes
 
 - Fall back from Google vision to an existing configured OpenRouter vision model restricted to zero-price routes, retaining per-service quota accounting.
+- Add a third independent vision service using Groq Qwen 3.8 on a verified free-tier account, with image and token eligibility checks.
 - Reuse completed reviews, planning stages, and evidence instead of starting completed work again.
 - Keep quota-limited reviews queued until capacity returns, recover previously stranded quota failures, and prioritize posts over comments.
 - Make runner and reader waits specific to the affected items, with bounded polling and a clear automatic-resume state.

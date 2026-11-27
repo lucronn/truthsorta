@@ -132,6 +132,9 @@ class ReviewSettings:
     factcheck_key: str = field(repr=False)
     daily_requests: int
     requests_per_minute: int
+    tokens_per_minute: int = 0
+    tokens_per_day: int = 0
+    max_images: int = 4
 
 
 def get_review_candidates(*, vision: bool = False) -> list[ReviewSettings]:
@@ -143,6 +146,14 @@ def get_review_candidates(*, vision: bool = False) -> list[ReviewSettings]:
             "openrouter_free", "nvidia/nemotron-3.5-super-vl:free", key, primary.factcheck_key,
             _number("REVIEW_OPENROUTER_DAILY_LIMIT", 50, 1, 50, integer=True),
             _number("REVIEW_OPENROUTER_RPM", 10, 1, 20, integer=True)))
+    groq_key = os.environ.get("REVIEW_GROQ_API_KEY", "").strip()
+    if (vision and primary.provider in {"gemini_free", "openrouter_free"} and groq_key
+            and os.environ.get("REVIEW_GROQ_FREE_TIER", "").strip() == "1"):
+        candidates.append(ReviewSettings(
+            "groq_free", "qwen/qwen3.8-27b", groq_key, primary.factcheck_key,
+            _number("REVIEW_GROQ_DAILY_LIMIT", 1000, 1, 1000, integer=True),
+            _number("REVIEW_GROQ_RPM", 10, 1, 30, integer=True),
+            tokens_per_minute=8000, tokens_per_day=200000, max_images=3))
     return candidates
 
 

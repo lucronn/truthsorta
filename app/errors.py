@@ -16,6 +16,7 @@ MESSAGES = {
     "review_content_changed": (409, "This item's content changed. An explicit source recheck is required."),
     "review_quota_exhausted": (429, "The free review allowance is exhausted. Saved assessments remain available."),
     "review_rate_limited": (429, "The free review provider is rate limited. Saved assessments remain available."),
+    "review_provider_ineligible": (503, "The configured free services cannot review this complete input. No partial assessment was saved."),
     "evidence_unavailable": (503, "Independent source retrieval is unavailable. No verified factual verdict was produced."),
     "deadline_exceeded": (504, "Request work budget was exhausted."),
     "truth_failed": (502, "Truth upstream request failed."),

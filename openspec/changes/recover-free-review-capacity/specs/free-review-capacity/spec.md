@@ -13,6 +13,14 @@ The service SHALL use an explicitly configured zero-price vision provider when i
 - **WHEN** Google has no capacity and the configured free OpenRouter service has capacity
 - **THEN** the image review uses a zero-price route with the original images and evidence validation, recording its provider
 
+#### Scenario: Third independent service
+- **WHEN** Google and OpenRouter lack capacity and a configured Groq free-tier account can handle the complete input
+- **THEN** Groq reviews the original images and full evidence, with independent request and token accounting and the same validation
+
+#### Scenario: Third service cannot handle the complete input
+- **WHEN** an item exceeds the third service's image or token limits
+- **THEN** it waits for a compatible service without dropping images, truncating evidence or consuming a call for an ineligible request
+
 #### Scenario: No free capacity remains
 - **WHEN** all eligible services are rate limited or exhausted
 - **THEN** the review waits until the earliest eligible retry without enabling billing or changing keys

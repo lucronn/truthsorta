@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 import math
 import time
+import uuid
 from zoneinfo import ZoneInfo
 
 from .cache import ResultCache
@@ -39,15 +40,18 @@ class ReviewQuota(ResultCache):
         with self._connection(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS review_calls (scope TEXT NOT NULL, at REAL NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS review_call_time ON review_calls(scope,at)")
+            db.execute("""CREATE TABLE IF NOT EXISTS review_tokens (
+                token_id TEXT PRIMARY KEY, scope TEXT NOT NULL, at REAL NOT NULL, tokens INTEGER NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS review_token_time ON review_tokens(scope,at)")
             db.execute("""CREATE TABLE IF NOT EXISTS review_cooldown (
                 scope TEXT PRIMARY KEY, until REAL NOT NULL, code TEXT NOT NULL)""")
 
     @property
     def scope(self):
         cfg = self.cfg
-        return "openrouter_free" if cfg.provider == "openrouter_free" else cfg.provider + ":" + cfg.model
+        return cfg.provider if cfg.provider in {"openrouter_free", "groq_free"} else cfg.provider + ":" + cfg.model
 
-    def _check(self, db, now):
+    def _check(self, db, now, tokens=0):
         start, end = day_window(now, self.cfg)
         cfg = self.cfg
         row = db.execute("SELECT until,code FROM review_cooldown WHERE scope=?", (self.scope,)).fetchone()
@@ -59,22 +63,44 @@ class ReviewQuota(ResultCache):
         minute = db.execute("SELECT at FROM review_calls WHERE scope=? AND at>? ORDER BY at", (self.scope, now - 60)).fetchall()
         if len(minute) >= cfg.requests_per_minute:
             raise QuotaError("review_rate_limited", minute[0][0] + 60 - now)
+        if cfg.tokens_per_day:
+            used = db.execute("SELECT coalesce(sum(tokens),0) FROM review_tokens WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
+            if used + max(1, tokens) > cfg.tokens_per_day:
+                raise QuotaError("review_quota_exhausted", end - now)
+        if cfg.tokens_per_minute:
+            used = db.execute("SELECT coalesce(sum(tokens),0) FROM review_tokens WHERE scope=? AND at>?", (self.scope, now - 60)).fetchone()[0]
+            if used + max(1, tokens) > cfg.tokens_per_minute:
+                raise QuotaError("review_rate_limited", minute[-1][0] + 60 - now if minute else 60)
         return start
 
     def check(self):
         with self._connection() as db:
             self._check(db, time.time())
 
-    def reserve(self):
+    def reserve(self, tokens=0):
         now = time.time()
         with self._connection(write=True) as db:
-            start = self._check(db, now)
-            db.execute("INSERT INTO review_calls VALUES(?,?)", (self.scope, now))
+            start = self._check(db, now, tokens)
+            db.execute("INSERT INTO review_calls(scope,at) VALUES(?,?)", (self.scope, now))
+            reservation = uuid.uuid4().hex if tokens else None
+            if reservation:
+                db.execute("INSERT INTO review_tokens VALUES(?,?,?,?)", (reservation, self.scope, now, tokens))
             db.execute("DELETE FROM review_calls WHERE at<?", (start - 86400,))
+            db.execute("DELETE FROM review_tokens WHERE at<?", (start - 86400,))
+            return reservation
 
-    def block(self, seconds=60, *, daily=False):
+    def settle(self, reservation, tokens):
+        if reservation is None or type(tokens) is not int or not 1 <= tokens <= 147456:
+            return
+        with self._connection(write=True) as db:
+            db.execute("UPDATE review_tokens SET tokens=? WHERE token_id=? AND scope=?",
+                       (tokens, reservation, self.scope))
+
+    def block(self, seconds=60, *, daily=False, reset_after=None):
         now = time.time()
         until = day_window(now, self.cfg)[1] if daily else now + max(1, min(seconds, 86400))
+        if reset_after is not None:
+            until = now + max(1, min(reset_after, 86400))
         code = "review_quota_exhausted" if daily else "review_rate_limited"
         with self._connection(write=True) as db:
             db.execute("""INSERT INTO review_cooldown VALUES(?,?,?) ON CONFLICT(scope) DO UPDATE SET

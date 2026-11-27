@@ -83,7 +83,8 @@ remain discoverable without switching those settings.
   If Google is unavailable, the configured `REVIEW_OPENROUTER_API_KEY` enables
   `nvidia/nemotron-3.5-super-vl:free` as a vision fallback. Saved compatible plans
   and evidence are reused, and the fallback still receives the original images.
-  If neither service has capacity, image reviews wait automatically. There is no
+  A verified Groq free-tier account can provide a third independent vision route
+  after Google and OpenRouter. If no compatible service has capacity, image reviews wait automatically. There is no
   automatic OpenAI fallback.
 - `openrouter_free`: explicitly pinned free vision models. The default is
   `nvidia/nemotron-3.5-super-vl:free`; `inclusionai/ling-3.2-flash:free` and
@@ -162,6 +163,39 @@ need at least 26 calls, with more groups for long inputs, images or retries.
 Independent web retrieval still takes time. Cached results remain available.
 A quota error does not mean zero
 harm, and keys/accounts are not rotated to bypass limits.
+
+### Third free vision service
+
+Set `REVIEW_GROQ_API_KEY` and `REVIEW_GROQ_FREE_TIER=1` only after checking that the
+key belongs to a **Free** organization in the Groq console. This confirmation is
+required because Groq also accepts keys from paid organizations. Keep that
+organization on the Free tier; the integration does not change its billing plan.
+The pinned model is `qwen/qwen3.8-27b`, with structured output and original image
+inputs. The health endpoint lists configured routes under `reviews.vision_services`.
+
+Local ceilings are `REVIEW_GROQ_DAILY_LIMIT=1000` (maximum 1000),
+`REVIEW_GROQ_RPM=10` (maximum 30), 8,000 tokens/minute and 200,000 tokens/day.
+Requests and tokens are reserved atomically in the shared SQLite cache; validated
+usage metadata settles estimates, and unknown/failed usage remains reserved.
+Upstream retry/reset headers take precedence when a limit is hit. The local daily
+window is conservative accounting, not a promise of the provider's reset schedule.
+
+Groq supports at most three images. The adapter preserves the entire item, schema,
+rubric and source evidence and estimates their token cost before making a call.
+It skips prompts that cannot leave at least 1,024 tokens for a response, bounds
+output to the remaining free-tier request budget, and never drops images or cuts
+evidence to fit. Ineligible items continue waiting for a compatible service.
+Some reviews need a minute between planning and synthesis because of the token
+limit; saved plans and evidence survive that wait. Completed reviews never rerun
+just because another provider was added.
+On worker startup, a changed configured vision-service list wakes pending quota
+waits so the newly available service can be tried. Provider counters and cooldowns
+are retained, and restarting with the same service list keeps existing wait times.
+
+Current provider references: [vision and image limits](https://console.groq.com/docs/vision),
+[free request/token limits](https://console.groq.com/docs/rate-limits),
+[strict JSON schemas](https://console.groq.com/docs/structured-outputs), and
+[Free versus paid billing](https://console.groq.com/docs/billing-faqs).
 
 Public page/image requests resolve and pin public IPs, validate every redirect,
 avoid ambient credentials/proxies, and cap body size/time. Unsupported or blocked

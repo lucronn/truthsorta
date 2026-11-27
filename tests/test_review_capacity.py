@@ -31,11 +31,17 @@ def vision_pool(monkeypatch):
         if google:
             schema = data["generationConfig"]["responseJsonSchema"]
             assert data["contents"][0]["parts"][1]["inlineData"]
-        else:
-            assert request.url.host == "openrouter.ai"
+        elif request.url.host == "openrouter.ai":
             assert data["model"] == "nvidia/nemotron-3.5-super-vl:free"
             assert data["provider"]["max_price"] == dict(prompt=0, completion=0, request=0, image=0)
             assert data["messages"][1]["content"][1]["image_url"]["url"] == PNG_URL
+            schema = data["response_format"]["json_schema"]["schema"]
+        else:
+            assert request.url.host == "api.groq.com"
+            assert data["model"] == "qwen/qwen3.8-27b" and data["reasoning_effort"] == "none"
+            assert data["messages"][1]["content"][1]["image_url"]["url"] == PNG_URL
+            assert data["response_format"]["json_schema"]["strict"] is True
+            assert "provider" not in data
             schema = data["response_format"]["json_schema"]["schema"]
         if "queries" in schema["properties"]:
             value = dict(claims=["Apollo 11 landed in 1969."], queries=["NASA Apollo date"],
@@ -48,7 +54,8 @@ def vision_pool(monkeypatch):
                                   images_assessed=not options.get("ignored_image", False)))
         if google:
             return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps(value)}]}}]})
-        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}]})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}],
+                                        "usage": options.get("usage", {"total_tokens": 1200})})
     monkeypatch.setattr(free_review, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
     monkeypatch.setattr(free_review, "retrieve", lambda queries: EvidenceBundle(documents=[EvidenceDocument(
         url="https://www.nasa.gov/apollo11/", title="NASA", text="Apollo 11 landed on the Moon on July 20, 1969.",

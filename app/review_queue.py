@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,7 +16,7 @@ from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
 from .review_quota import QUOTA_CODES
-from .settings import get_settings, get_review_settings
+from .settings import get_settings, get_review_candidates, get_review_settings
 
 MAX_ATTEMPTS = 3
 RECOVERABLE = {"agent_failed", "agent_timeout", "agent_invalid_response", "deadline_exceeded",
@@ -108,15 +109,22 @@ class ReviewQueue(ReviewRegistry):
         # Retry once through the provider pool; its persisted quotas still apply.
         if self._recovered:
             return
+        pool = json.dumps([(c.provider, c.model) for c in get_review_candidates(vision=True)])
         with self._connection(write=True) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS review_worker_config (name TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            previous = db.execute("SELECT value FROM review_worker_config WHERE name='vision_pool'").fetchone()
+            changed = previous is None or previous[0] != pool
             keys = [row[0] for row in db.execute("""SELECT q.key FROM review_queue q LEFT JOIN jobs j USING(key)
-                WHERE q.state='error' AND q.error_code IN ('review_quota_exhausted','review_rate_limited')
+                WHERE (q.state='error' OR (? AND q.state='pending' AND q.phase IN ('quota_wait','rate_wait')))
+                AND q.error_code IN ('review_quota_exhausted','review_rate_limited')
                 AND (j.owner IS NULL OR j.lease_until<=?)
-                AND NOT EXISTS (SELECT 1 FROM results r WHERE r.key=q.key)""", (time.time(),))]
+                AND NOT EXISTS (SELECT 1 FROM results r WHERE r.key=q.key)""", (changed, time.time()))]
             for key in keys:
                 db.execute("UPDATE jobs SET retry_at=0,error_code=NULL WHERE key=?", (key,))
-                db.execute("""UPDATE review_queue SET state='pending',phase='queued',attempts=0,
+                db.execute("""UPDATE review_queue SET state='pending',phase='queued',
+                    attempts=CASE WHEN state='error' THEN 0 ELSE attempts END,
                     error_code=NULL WHERE key=?""", (key,))
+            db.execute("INSERT OR REPLACE INTO review_worker_config VALUES('vision_pool',?)", (pool,))
         self._recovered = True
 
     def run_once(self):

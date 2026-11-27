@@ -41,6 +41,14 @@ def merge_saved_cache(source: Path, destination: Path) -> dict[str, int]:
             for scope, at in src.execute("SELECT DISTINCT scope,at FROM review_calls"):
                 dst.execute("INSERT INTO review_calls SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM review_calls WHERE scope=? AND at=?)", (scope, at, scope, at))
             counts["review_calls"] = dst.total_changes - before
+        if "review_tokens" in tables:
+            dst.execute("""CREATE TABLE IF NOT EXISTS review_tokens (
+                token_id TEXT PRIMARY KEY, scope TEXT NOT NULL, at REAL NOT NULL, tokens INTEGER NOT NULL)""")
+            before = dst.total_changes
+            for row in src.execute("SELECT token_id,scope,at,tokens FROM review_tokens"):
+                dst.execute("""INSERT INTO review_tokens VALUES(?,?,?,?) ON CONFLICT(token_id) DO UPDATE SET
+                    tokens=excluded.tokens WHERE excluded.tokens>tokens""", tuple(row))
+            counts["review_tokens"] = dst.total_changes - before
         if "review_cooldown" in tables:
             dst.execute("CREATE TABLE IF NOT EXISTS review_cooldown (scope TEXT PRIMARY KEY, until REAL NOT NULL, code TEXT NOT NULL)")
             for scope, until, code in src.execute("SELECT scope,until,code FROM review_cooldown"):

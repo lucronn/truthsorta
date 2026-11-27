@@ -35,7 +35,7 @@ from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchStat
 from .review_models import ItemReview, ReviewRequest
 from .rankings import Rankings, saved_rankings
 from .session import get_access_token, session_status
-from .settings import get_settings, get_review_settings
+from .settings import get_settings, get_review_candidates, get_review_settings
 from .truth_client import Descendants, TruthClient, TruthClientError
 
 _relay_client = httpx.AsyncClient
@@ -294,6 +294,8 @@ def create_app() -> FastAPI:
                             "search": "independent_web" if reviews.provider != "agent" else "provider_grounding",
                             "human_factcheck_configured": bool(reviews.factcheck_key), "paid_fallback": False,
                             "vision_model": vision.model, "vision_configured": bool(vision.api_key) if vision.provider != "agent" else settings.configured,
+                            "vision_services": [{"provider": cfg.provider, "model": cfg.model}
+                                                for cfg in get_review_candidates(vision=True)],
                             "batch_size": 8, "background_processing": True},
                 "cache": {"backend": "sqlite", "retention": "no_expiry", "persistent_path_configured": True},
                 "session": status, "transport": last_transport()}

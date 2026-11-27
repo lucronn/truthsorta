@@ -55,3 +55,18 @@ def test_rejects_self_transfer_and_unknown_schema(tmp_path):
         db.execute("PRAGMA user_version=99")
     with pytest.raises(ValueError):
         merge_saved_cache(source, tmp_path / "dest.db")
+
+
+def test_token_history_transfer_deduplicates_without_refunding_usage(tmp_path):
+    source = database(tmp_path / "source.db", "same")
+    destination = database(tmp_path / "destination.db", "same")
+    for path, amount in [(source, 1200), (destination, 2000)]:
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE review_tokens(token_id TEXT PRIMARY KEY,scope TEXT,at REAL,tokens INTEGER)")
+            db.execute("INSERT INTO review_tokens VALUES('shared','groq_free',100,?)", (amount,))
+    with sqlite3.connect(source) as db:
+        db.execute("INSERT INTO review_tokens VALUES('new','groq_free',200,500)")
+    assert merge_saved_cache(source, destination)["review_tokens"] == 1
+    assert merge_saved_cache(source, destination)["review_tokens"] == 0
+    with sqlite3.connect(destination) as db:
+        assert db.execute("SELECT sum(tokens) FROM review_tokens").fetchone()[0] == 2500

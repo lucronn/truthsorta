@@ -18,6 +18,7 @@ from .cache import ResultCache, cache_key
 from .comment_selection import routine_reply
 from .errors import CacheError, ServiceError
 from .evidence import EvidenceBundle, public_bytes, retrieve
+from .groq_review import ProviderInputError, rate_limit as groq_rate_limit, request_body as groq_request_body
 from .images import image_identities, validate_images
 from .harm import _LEVEL_THRESHOLDS
 from .models import Verdict
@@ -260,7 +261,7 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
     if not cfg.api_key:
         raise ServiceError("agent_unconfigured")
     quota = ReviewQuota(cfg)
-    quota.reserve()
+    token_reservation = 0
     schema = schema or model.model_json_schema()
     body = {"systemInstruction": {"parts": [{"text": instruction}]},
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}] + images}],
@@ -286,6 +287,11 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
                 "temperature": 0.5, "reasoning_effort": "low", "max_completion_tokens": tokens,
                 "response_format": {"type": "json_schema", "json_schema": {"name": model.__name__, "strict": True, "schema": schema}}}
+    elif cfg.provider == "groq_free":
+        endpoint = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {"authorization": "Bearer " + cfg.api_key}
+        body, token_reservation = groq_request_body(instruction, payload, images, schema, model.__name__, tokens, cfg)
+    reservation = quota.reserve(token_reservation)
     try:
         allowance = remaining(cap)
         deadline = time.monotonic() + allowance
@@ -313,6 +319,8 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
     except httpx.HTTPError:
         raise ServiceError("agent_failed") from None
     if response.status_code == 429:
+        if cfg.provider == "groq_free":
+            raise groq_rate_limit(response, quota)
         try:
             details = response.json().get("error", {}).get("details", [])
             daily = any("perday" in str(v.get("quotaId", "")).lower() for d in details for v in d.get("violations", []))
@@ -330,13 +338,17 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
         raise ServiceError("agent_failed")
     try:
         data = response.json()
-        if cfg.provider in {"openrouter_free", "mercury"}:
+        if cfg.provider in {"openrouter_free", "mercury", "groq_free"}:
             choice = data["choices"][0]
             if choice.get("message", {}).get("refusal"):
                 raise ServiceError("agent_refused")
             if choice.get("finish_reason") != "stop" or data.get("error"):
                 raise ValueError
-            return model.model_validate_json(choice["message"]["content"])
+            value = model.model_validate_json(choice["message"]["content"])
+            if cfg.provider == "groq_free":
+                usage = data.get("usage")
+                quota.settle(reservation, usage.get("total_tokens") if isinstance(usage, dict) else None)
+            return value
         if data.get("promptFeedback", {}).get("blockReason"):
             raise ServiceError("agent_refused")
         candidate = data["candidates"][0]
@@ -426,19 +438,24 @@ def free_review(body: ReviewRequest) -> FactReview:
     images, failures = None, []
     for cfg in candidates:
         try:
+            if len(body.image_urls) > cfg.max_images:
+                raise ProviderInputError()
             ReviewQuota(cfg).check()
             if images is None:
                 images = image_parts(body)
             return _free_review(body, cfg, candidates, images, started)
         except ServiceError as exc:
-            if exc.code not in QUOTA_CODES | {"agent_failed", "agent_timeout"}:
+            if exc.code not in QUOTA_CODES | {"agent_failed", "agent_timeout", "review_provider_ineligible"}:
                 raise
             failures.append(exc)
     # A provider that actually failed still needs the bounded failure policy.
-    errors = [exc for exc in failures if exc.code not in QUOTA_CODES]
+    errors = [exc for exc in failures if exc.code not in QUOTA_CODES | {"review_provider_ineligible"}]
     if errors:
         raise errors[0]
-    raise min(failures, key=lambda exc: exc.retry_after)
+    waits = [exc for exc in failures if exc.code in QUOTA_CODES]
+    if waits:
+        raise min(waits, key=lambda exc: exc.retry_after)
+    raise ProviderInputError()
 
 
 def _free_review(body, cfg, candidates, images, started):
