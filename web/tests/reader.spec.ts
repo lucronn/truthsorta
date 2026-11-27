@@ -15,27 +15,33 @@ test('saved item lookup skips new reviews and shows matched evidence passages', 
   await noOverflow(page);
 });
 
-test('Christ-like meter opens its own evidence while unscored items stay unscored', async ({page}) => {
-  const scored = review(posts[0].content_text);
-  scored.christlike = {score: 38, rubric_version: 'christlike-v1', signals: [
-    {trait: 'compassion', direction: 'clashes', excerpt: 'Fixture evidence for the content rubric.', source: 'text'},
+test('Christian teaching shows a qualitative reading, linked Scripture and an application', async ({page}) => {
+  const compared = review(posts[0].content_text);
+  const verse = 'https://www.biblegateway.com/passage/?search=Luke+6%3A27-28&version=NRSVUE';
+  compared.christlike = {verdict: 'in_tension', rubric_version: 'christian-alignment-v2', signals: [
+    {trait: 'mercy', behavior: 'Calling for retaliation', direction: 'clashes', excerpt: 'We should take revenge.',
+      source: 'text', scripture: {reference: 'Luke 6:27–28', url: verse, teaching: 'Jesus calls for kindness toward enemies.'},
+      application: 'Seek accountability while refusing retaliation.'},
   ]};
-  const unscored = review(posts[1].content_text, 1);
-  unscored.christlike = {score: null, rubric_version: 'christlike-v1', signals: []};
-  await mockAPI(page, {savedReads: true, savedReviews: {'501': scored, '500': unscored}});
+  const unclear = review(posts[1].content_text, 1);
+  unclear.christlike = {verdict: 'unclear', rubric_version: 'christian-alignment-v2', signals: []};
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': compared, '500': unclear}});
   await page.goto('/');
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
-  const meter = page.getByTestId('post-card').first().getByTestId('christlike-meter');
-  await expect(meter.locator('summary')).toContainText('38/100');
-  const evidence = meter.getByText('Fixture evidence for the content rubric.');
-  await expect(evidence).not.toBeVisible();
-  await meter.locator('summary').focus();
+  const comparison = page.getByTestId('post-card').first().getByTestId('christian-alignment');
+  await expect(comparison.locator('summary')).toContainText('In tension');
+  await expect(comparison.locator('summary')).not.toContainText('/100');
+  const scripture = comparison.getByRole('link', {name: 'Luke 6:27–28'});
+  await expect(scripture).not.toBeVisible();
+  await comparison.locator('summary').focus();
   await page.keyboard.press('Enter');
-  await expect(evidence).toBeVisible();
-  await expect(meter.getByText('Compassion', {exact: true})).toBeVisible();
-  await expect(page.getByTestId('post-card').nth(1).getByTestId('christlike-meter').locator('summary')).toContainText('No clear signal');
+  await expect(scripture).toBeVisible();
+  await expect(scripture).toHaveAttribute('href', verse);
+  await expect(comparison.getByText('We should take revenge.', {exact: true})).toBeVisible();
+  await expect(comparison.getByText('Seek accountability while refusing retaliation.', {exact: true})).toBeVisible();
+  await expect(page.getByTestId('post-card').nth(1).getByTestId('christian-alignment').locator('summary')).toContainText('No clear comparison');
   await page.getByTestId('harm-meter').first().click();
-  await expect(page.getByRole('dialog').getByTestId('christlike-meter')).toBeVisible();
+  await expect(page.getByRole('dialog').getByTestId('christian-alignment')).toBeVisible();
   await noOverflow(page);
 });
 

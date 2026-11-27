@@ -4,7 +4,7 @@ import { AlertCircle, ArrowUpRight, BookOpen, Check, ChevronRight, Clock3, Exter
 import { reviews, safeUrl } from './api';
 import { useModal } from './useModal';
 import { claimQuote } from './claimQuote';
-import { ChristlikeMeter } from './ChristlikeMeter';
+import { ChristianAlignment } from './ChristianAlignment';
 import { researchedVerdict, researchNote } from './claimResearch';
 import type { Harm, Post, ReviewEntry, Verdict } from './types';
 
@@ -106,7 +106,7 @@ export function Assessment({ item, entry, onOpen, compact = false }: { item: Pos
     <button className="fact-trigger" onClick={onOpen} aria-label="View fact check and sources"><FactBadge entry={entry} /></button>
     {hover && <HoverPreview rect={hover} harm={harm} entry={entry} />}
   </div>
-    <ChristlikeMeter assessment={entry?.result?.christlike} pending={!entry || entry.status === 'queued' || entry.status === 'checking'} />
+    <ChristianAlignment assessment={entry?.result?.christlike} pending={!entry || entry.status === 'queued' || entry.status === 'checking'} />
   </div>;
 }
 
@@ -156,7 +156,7 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
         {harm?.engine === 'heuristic' && <p className="small-note">{fact?.provider === 'local' ? 'Routine phrase · no model or search request needed.' : 'Rule-based fallback · AI scoring was unavailable.'}</p>}
         <div className="detail-meta">{entry?.result?.harm_scope === 'text_and_images' ? 'Text + images assessed' : 'Text assessed'}{harm?.cached && <><span>·</span><Check size={12} /> Saved result</>}</div>
       </section>
-      <ChristlikeMeter assessment={entry?.result?.christlike} pending={busy} />
+      <ChristianAlignment assessment={entry?.result?.christlike} pending={busy} />
       <details ref={originalDetails} className="original-item"><summary>Read the original {parent ? 'comment' : 'post'} · @{item.account.acct || item.account.username || 'unknown'}</summary><blockquote>{item.content_text || 'Image post; see the attachment in the feed.'}</blockquote></details>
       <section id="review-facts" className="fact-detail" aria-label="Detailed fact check">
         <div className="section-label"><BookOpen size={16} /><h3>Fact check</h3><FactBadge entry={entry} /></div>

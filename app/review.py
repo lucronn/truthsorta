@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from .agent import _release
 from .budget import remaining, wait_for_result, work_budget
-from .christlike import christlike_meter
+from .christlike import christian_alignment
 from .cache import ResultCache, cache_key
 from .errors import CacheError, ServiceError
 from .harm import score_text_heuristic
@@ -263,7 +263,7 @@ def review_item(body: ReviewRequest) -> ItemReview:
                 result.disposition = "skipped"
                 result.disposition_reason = "Routine acknowledgment or slogan without substantive content; no model work performed."
                 return result
-            result.christlike = christlike_meter(body, result.fact_check)
+            result.christlike = christian_alignment(body, result.fact_check)
             content = result.fact_check.content_harm
             result.content_harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                                            categories=content.categories, rationale=content.rationale,
@@ -327,7 +327,7 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
         composed.harm.cached = composed.composition.cached = True
         composed.composition.graded_at = None  # Derived on read; no persisted regrade took place.
     show = composed.harm.score > 0 and (any(f.status == "identified" for f in content.findings) or composed.composition.factuality_risk > 0)
-    return ItemReview(christlike=christlike_meter(body, fact), harm=composed.harm, content_harm=harm,
+    return ItemReview(christlike=christian_alignment(body, fact), harm=composed.harm, content_harm=harm,
                       harm_composition=composed.composition, fact_check=fact,
                       fact_check_status=fact.fact_check_status,
                       harm_scope="text_and_images" if body.image_urls else "text", disposition="show" if show else "hide",

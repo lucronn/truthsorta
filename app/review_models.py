@@ -251,21 +251,31 @@ class ComposedHarm(BaseModel):
     composition: HarmComposition
 
 
-class ChristlikeSignal(BaseModel):
-    trait: Literal["compassion", "humility", "mercy", "care_for_vulnerable"]
+class ScriptureReference(BaseModel):
+    reference: str
+    url: str
+    teaching: str
+
+
+class ChristianObservation(BaseModel):
+    trait: Literal["compassion", "humility", "mercy", "care_for_vulnerable", "truthful_speech"]
+    behavior: str
     direction: Literal["supports", "clashes"]
-    excerpt: str = Field(min_length=1, max_length=240)
-    source: Literal["text", "image"]
+    excerpt: str = Field(min_length=1, max_length=300)
+    source: Literal["text", "image", "reviewed_claim"]
+    scripture: ScriptureReference
+    application: str
+    fact_source_url: str | None = None
 
 
-class ChristlikeMeter(BaseModel):
-    score: int | None = Field(ge=0, le=100)
-    signals: list[ChristlikeSignal] = Field(max_length=8)
+class ChristianAlignment(BaseModel):
+    verdict: Literal["aligns", "in_tension", "mixed", "unclear"]
+    signals: list[ChristianObservation] = Field(max_length=12)
     rubric_version: str
 
 
 class ItemReview(BaseModel):
-    christlike: ChristlikeMeter | None = None
+    christlike: ChristianAlignment | None = None
     harm: HarmScore | None = None
     content_harm: HarmScore | None = None
     harm_composition: HarmComposition | None = None
