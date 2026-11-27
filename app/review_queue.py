@@ -16,7 +16,7 @@ from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
 from .review_quota import QUOTA_CODES
-from .settings import get_settings, get_review_candidates, get_review_settings
+from .settings import get_settings, get_openai_review_fallback, get_review_candidates, get_review_settings
 
 MAX_ATTEMPTS = 3
 RECOVERABLE = {"agent_failed", "agent_timeout", "agent_invalid_response", "deadline_exceeded",
@@ -109,7 +109,11 @@ class ReviewQueue(ReviewRegistry):
         # Retry once through the provider pool; its persisted quotas still apply.
         if self._recovered:
             return
-        pool = json.dumps([(c.provider, c.model) for c in get_review_candidates(vision=True)])
+        routes = get_review_candidates(vision=True)
+        paid = get_openai_review_fallback()
+        if paid:
+            routes = [*routes, paid]
+        pool = json.dumps([(c.provider, c.model) for c in routes])
         with self._connection(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS review_worker_config (name TEXT PRIMARY KEY,value TEXT NOT NULL)")
             previous = db.execute("SELECT value FROM review_worker_config WHERE name='vision_pool'").fetchone()
@@ -232,17 +236,24 @@ class ReviewWorkers:
         self.threads = []
 
     def start(self):
-        def run():
+        from .openai_review_fallback import process_saved_gap
+
+        def run(primary_worker):
             store = None
+            next_gap_check = 0.0
             while not self.stop_event.is_set():
                 try:
                     if store is None:
                         store = ReviewQueue()
+                    if primary_worker and time.monotonic() >= next_gap_check:
+                        next_gap_check = time.monotonic() + 15
+                        if process_saved_gap(store):
+                            continue
                     worked = store.run_once()
                 except Exception:
                     worked = False  # Durable work remains available after recovery.
                 self.stop_event.wait(0.2 if worked else 0.5)
-        self.threads = [threading.Thread(target=run, daemon=True, name=f"review-{i}") for i in range(2)]
+        self.threads = [threading.Thread(target=run, args=(i == 0,), daemon=True, name=f"review-{i}") for i in range(2)]
         for thread in self.threads:
             thread.start()
 

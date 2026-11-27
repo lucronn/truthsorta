@@ -26,7 +26,7 @@ upstream failures receive up to three attempts with
 persisted cooldowns. Retried groups split into individual items; successful stages
 are reused. When Mercury repeatedly fails on text, the final attempt can use the
 configured billing-disabled Google project, within Google's separate quota. The
-saved review identifies the model that completed it; no paid fallback is added.
+saved review identifies the model that completed it.
 The reader displays the scheduled recovery. Rate and daily limits remain pending
 in `rate_wait` or `quota_wait`, with a retry delay; these waits do not consume
 failure attempts. Workers resume automatically and recover old terminal quota
@@ -35,6 +35,26 @@ non-quota failures remain explicit and require a new submission after cooldown.
 Polling never initiates retries; the durable workers do. As with all provider integrations, a crash between receiving a response
 and committing it can repeat uncommitted work; this is not an exactly-once billing
 guarantee. The Vercel facade forwards both routes to the persistent relay.
+
+## OpenAI fallback
+
+Set `REVIEW_OPENAI_FALLBACK=1` on the relay to use GPT-6.1 Terra when existing
+providers cannot complete an observed review or leave factual claims
+unresolved. It uses the existing server-side OpenAI key, or a dedicated
+`REVIEW_OPENAI_API_KEY`. Full reviews reuse compatible saved plans and retrieved
+evidence. Targeted follow-ups search only unresolved assertions and accept
+sourced verdicts only when the quoted text can be read from a retrieved public
+page. The review retains the original content score and already resolved
+claims, with separate fallback metadata for the new research.
+
+The shared allowance defaults to 20 Responses calls per UTC day and three per
+minute. A full review can require a plan and synthesis; a claim research call
+can use up to four web search tool calls. These requests can incur OpenAI
+charges. Anonymous requests and routine replies cannot use the paid fallback.
+Completed results and targeted attempts are cached. The background worker also
+checks recent saved gaps as capacity returns, prioritizing posts. To revisit specific saved
+reviews, run `.venv/bin/python scripts/research-saved-claims.py ITEM_ID`. Add
+`--apply` to spend quota and attach a new revision to that item.
 
 ## Durable item reviews
 
@@ -98,14 +118,13 @@ rechecked or an editorial correction is attached to the relevant claim.
   `nvidia/nemotron-3.5-super-vl:free` as a vision fallback. Saved compatible plans
   and evidence are reused, and the fallback still receives the original images.
   A verified Groq free-tier account can provide a third independent vision route
-  after Google and OpenRouter. If no compatible service has capacity, image reviews wait automatically. There is no
-  automatic OpenAI fallback.
+  after Google and OpenRouter. If no compatible service has capacity, image reviews can wait or use the configured OpenAI fallback.
 - `openrouter_free`: explicitly pinned free vision models. The default is
   `nvidia/nemotron-3.5-super-vl:free`; `inclusionai/ling-3.2-flash:free` and
   `particle-ai/particle-1:free` are configurable alternatives. Set
   `REVIEW_OPENROUTER_API_KEY` and `REVIEW_MODEL`. Every request requires structured
   output support and sets prompt, completion, per-request and image price ceilings
-  to zero. No paid fallback is used. When used as Google's vision fallback,
+  to zero for the OpenRouter request. When used as Google's vision fallback,
   `REVIEW_OPENROUTER_DAILY_LIMIT` defaults to 50 (maximum 50) and
   `REVIEW_OPENROUTER_RPM` defaults to 10 (maximum 20), independently of Mercury's
   limits. All OpenRouter models share the same persistent service counter.

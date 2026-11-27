@@ -5,7 +5,7 @@ export interface Media { id?: string; type?: string; url?: string; preview_url?:
 export interface Harm { level: Level; score: number; ordinal: number; categories: string[]; rationale: string; engine: 'agent' | 'heuristic'; model?: string; cached: boolean; fallback_reason?: string }
 export interface RelatedComment { id: string; author: string; text: string }
 export interface Post { id: string; content_text: string; created_at?: string; url?: string; account: Account; media_attachments: Media[]; replies_count?: number; favourites_count?: number; reblogs_count?: number; harm?: Harm; related_comments?: RelatedComment[] }
-export interface Feed { posts: Post[]; next_cursor: string | null; account: string }
+export interface Feed { posts: Post[]; next_cursor: string | null; account: string; stale?: boolean }
 export interface Coverage { complete: boolean; pages_fetched: number; stop_reason: string; error_code: string | null }
 export interface Thread { post_id: string; comments: Post[]; comments_total: number; comments_fetched: number; comments_returned: number; comments_skipped: number; comments_coverage: Coverage }
 export interface Source { url: string; title: string }

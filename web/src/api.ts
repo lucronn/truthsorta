@@ -1,7 +1,8 @@
 import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings } from './types';
 import { routineReply } from './commentFilter';
 
-const base = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
+const base = (import.meta.env.VITE_API_BASE_URL || defaultAPIBase).replace(/\/$/, '');
 
 const reviewErrors: Record<string, string> = {
   cached_review_missing: 'No compatible saved evidence. No new analysis was performed.',

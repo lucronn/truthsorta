@@ -296,6 +296,10 @@ def _gemini_schema(schema: dict) -> dict:
 
 def _generate(instruction: str, payload: dict, images: list[dict], model: type[BaseModel], *, cap: float, tokens: int, schema: dict | None = None, cfg=None):
     cfg = cfg or get_review_settings(vision=bool(images))
+    if cfg.provider == "openai_fallback":
+        from .openai_review_fallback import request_openai
+        value, _ = request_openai(instruction, payload, images, model, cfg=cfg, cap=cap, tokens=tokens, schema=schema)
+        return value
     if not cfg.api_key:
         raise ServiceError("agent_unconfigured")
     quota = ReviewQuota(cfg)
@@ -468,8 +472,9 @@ def validate_evidence(data: EvidenceReview, bundle: EvidenceBundle, plan: Review
             raise ServiceError("agent_invalid_response")
 
 
-def free_review(body: ReviewRequest) -> FactReview:
-    candidates = get_review_candidates(vision=bool(body.image_urls))
+def free_review(body: ReviewRequest, *, candidates=None, reuse=None) -> FactReview:
+    if candidates is None:
+        candidates = get_review_candidates(vision=bool(body.image_urls))
     if not candidates:
         raise ServiceError("agent_unconfigured")
     started = time.perf_counter()
@@ -481,10 +486,13 @@ def free_review(body: ReviewRequest) -> FactReview:
             ReviewQuota(cfg).check()
             if images is None:
                 images = image_parts(body)
-            return _free_review(body, cfg, candidates, images, started)
+            return _free_review(body, cfg, reuse or candidates, images, started)
         except ServiceError as exc:
             if exc.code not in QUOTA_CODES | {"agent_failed", "agent_timeout", "review_provider_ineligible"}:
-                raise
+                from .openai_review_fallback import FALLBACK_ERRORS
+                from .settings import get_openai_review_fallback
+                if not (body.item_id and exc.code in FALLBACK_ERRORS and get_openai_review_fallback()):
+                    raise
             failures.append(exc)
     # A provider that actually failed still needs the bounded failure policy.
     errors = [exc for exc in failures if exc.code not in QUOTA_CODES | {"review_provider_ineligible"}]
@@ -534,7 +542,9 @@ def _free_review(body, cfg, candidates, images, started):
 
 
 def finish_review(data, plan, evidence, body, cfg, started):
-    data, extra_docs, research = _research_presidential_claims(data, evidence, body, cfg)
+    extra_docs, research = [], []
+    if cfg.provider != "openai_fallback":
+        data, extra_docs, research = _research_presidential_claims(data, evidence, body, cfg)
     limitations = list(dict.fromkeys(data.content_harm.limitations + ([plan.coverage_note] if plan.coverage_note else []) + evidence.limitations))
     data.content_harm.limitations = limitations[:4]
     cited = {source.url for source in data.sources}

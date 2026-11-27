@@ -166,6 +166,14 @@ class ClaimResearch(BaseModel):
     sources_reviewed: int = Field(ge=0, le=12)
 
 
+class ReviewFallback(BaseModel):
+    provider: Literal["openai"]
+    model: str
+    mode: Literal["full_review", "claim_research"]
+    checked_at: str
+    resolved_claim_indices: list[int] = Field(default_factory=list, max_length=8)
+
+
 class FactReview(ReviewContent):
     model: str
     checked_at: str
@@ -179,6 +187,7 @@ class FactReview(ReviewContent):
     evidence_quotes: list[EvidenceQuote] = Field(default_factory=list, max_length=40)
     evidence_audit: list[EvidenceAudit] = Field(default_factory=list, max_length=12)
     claim_research: list[ClaimResearch] = Field(default_factory=list, max_length=8)
+    review_fallback: ReviewFallback | None = None
 
 
 class SpeakerContext(BaseModel):

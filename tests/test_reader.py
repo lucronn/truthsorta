@@ -229,3 +229,25 @@ def test_feed_caps_overdelivered_upstream_page(monkeypatch):
     data = TestClient(main.create_app()).get('/feed?limit=2').json()
     assert [post['id'] for post in data['posts']] == ['20', '19']
     assert data['next_cursor'] == '19'
+
+
+def test_feed_serves_previous_posts_when_truth_is_unavailable(monkeypatch):
+    from app.truth_client import TruthClientError
+    upstream = FakeTruth()
+    rows = [{"id": str(i), "content": "Cached post", "account": {"acct": "realDonaldTrump"}} for i in (101, 100, 99)]
+    upstream.account_statuses = lambda *args, **kwargs: rows
+    monkeypatch.setattr(main, "_client", lambda: upstream)
+    api = TestClient(main.create_app())
+    assert api.get("/feed?limit=3").json()["stale"] is False
+
+    def unavailable(*args, **kwargs):
+        raise TruthClientError("truth_failed")
+
+    upstream.account_statuses = unavailable
+    page = api.get("/feed?limit=2").json()
+    assert page["stale"] is True and page["next_cursor"] == "100"
+    assert [post["id"] for post in page["posts"]] == ["101", "100"]
+    older = api.get("/feed?limit=2&max_id=100").json()
+    assert older["stale"] is True and older["next_cursor"] is None
+    assert [post["id"] for post in older["posts"]] == ["99"]
+    assert api.get("/feed?max_id=99").status_code == 502

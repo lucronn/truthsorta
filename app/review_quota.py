@@ -49,7 +49,7 @@ class ReviewQuota(ResultCache):
     @property
     def scope(self):
         cfg = self.cfg
-        return cfg.provider if cfg.provider in {"openrouter_free", "groq_free"} else cfg.provider + ":" + cfg.model
+        return cfg.provider if cfg.provider in {"openrouter_free", "groq_free", "openai_fallback"} else cfg.provider + ":" + cfg.model
 
     def _check(self, db, now, tokens=0):
         start, end = day_window(now, self.cfg)

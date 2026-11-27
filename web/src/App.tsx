@@ -93,6 +93,7 @@ export default function App() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => window.location.hash !== '#top20');
   const [error, setError] = useState(false);
+  const [stale, setStale] = useState(false);
   const [page, setPage] = useState<'feed' | 'saved' | 'rankings'>(() => window.location.hash === '#top20' ? 'rankings' : window.location.hash === '#saved' ? 'saved' : 'feed');
   const [tab, setTab] = useState<'all' | 'media'>('all');
   const [query, setQuery] = useState('');
@@ -112,6 +113,7 @@ export default function App() {
       const valid = response.posts.filter(post => !post.account.acct || post.account.acct.toLowerCase() === 'realdonaldtrump');
       setPosts(previous => { const map = new Map((reset ? [] : previous).map(p => [p.id, p])); valid.forEach(p => map.set(p.id, p)); return [...map.values()]; });
       setCursor(response.next_cursor); setUpdated(new Date());
+      setStale(previous => !!response.stale || (!reset && previous));
       valid.forEach(post => reviews.enqueue(post));
     } catch { setError(true); }
     finally { loadingRef.current = false; setLoading(false); }
@@ -153,6 +155,7 @@ export default function App() {
         <div className="feed-intro"><div className="intro-icon"><ShieldCheck size={20} /></div><div><strong>Trump’s public posts</strong><p>Fact checks and harm assessments for posts and comments.</p></div><button className="icon-button" aria-label="Learn about this feed" onClick={() => setAbout(true)}><Info size={18} /></button></div>
         <div className="mobile-search"><Search size={17} /><input ref={searchRef} aria-label="Search loaded posts" placeholder="Search Trump’s posts" value={query} onChange={e => setQuery(e.target.value)} />{query && <button className="icon-button" aria-label="Clear search" onClick={() => setQuery('')}><X size={15} /></button>}</div>
         <div className="feed-status"><span><span className={loading ? 'status-dot pulsing' : 'status-dot'} />{loading ? 'Loading posts…' : page === 'saved' ? `${Object.keys(saved).length} saved posts` : `${done} of ${posts.length} posts reviewed`}</span><span>{query ? 'Searching loaded posts' : updated ? 'Latest first' : 'Public feed'}</span></div>
+        {page === 'feed' && stale && !error && <div className="partial-notice" role="status"><Info size={15} />Showing recently saved posts while Truth Social is unavailable.</div>}
         {loading && !posts.length && <><Skeleton /><Skeleton /><Skeleton /></>}
         {error && <div className="feed-error" role="alert"><Info size={24} /><h2>The feed could not be loaded</h2><p>You can still read posts saved in this browser while the feed is unavailable.</p><button className="secondary-button" onClick={() => load(!posts.length)}><RefreshCw size={15} />Try again</button></div>}
         {shown.map(post => <PostCard key={post.id} post={post} entries={entries} saved={!!saved[post.id]} onSave={() => toggleSave(post)} onDetails={(item, parent) => setDetails({ item, parent })} />)}

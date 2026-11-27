@@ -257,3 +257,4 @@ class FeedPage(BaseModel):
     posts: list[PostItem]
     next_cursor: str | None = None
     account: str = "realDonaldTrump"
+    stale: bool = False

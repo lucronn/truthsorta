@@ -29,7 +29,7 @@ bun install --frozen-lockfile
 API_PROXY_TARGET=http://127.0.0.1:18787 bun run dev
 ```
 
-Open http://127.0.0.1:5173. Vite proxies `/api` to the local API. `API_PROXY_TARGET` can change that target. `VITE_API_BASE_URL` can select a separately hosted public API at build time. No provider or Truth credentials belong in frontend environment variables. The `/feed`, `/review`, and `/posts/{id}/review-candidates` routes must exist on the selected API; an older production API will show an explicit failure rather than sample content.
+Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during development. A production build uses the API at the same origin by default. `API_PROXY_TARGET` can change that target. `VITE_API_BASE_URL` can select a separately hosted public API at build time. No provider or Truth credentials belong in frontend environment variables. The `/feed`, `/review`, and `/posts/{id}/review-candidates` routes must exist on the selected API; an older production API will show an explicit failure rather than sample content.
 
 ## Checks
 

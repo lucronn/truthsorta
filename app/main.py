@@ -35,7 +35,7 @@ from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchStat
 from .review_models import ItemReview, ReviewRequest
 from .rankings import Rankings, saved_rankings
 from .session import get_access_token, session_status
-from .settings import get_settings, get_review_candidates, get_review_settings
+from .settings import get_settings, get_review_candidates, get_review_settings, get_openai_review_fallback
 from .truth_client import Descendants, TruthClient, TruthClientError
 
 _relay_client = httpx.AsyncClient
@@ -125,9 +125,19 @@ def _feed(limit: int, max_id: str | None) -> FeedPage:
         ReviewRegistry().observe([observed_input(post) for post in posts], posts)
         return FeedPage(posts=posts, next_cursor=str(rows[-1]["id"]) if len(rows) >= limit else None)
     except (ValidationError, KeyError, TypeError):
-        raise TruthClientError("truth_invalid_response") from None
+        error = TruthClientError("truth_invalid_response")
+    except ServiceError as exc:
+        if exc.code not in {"truth_failed", "truth_invalid_response", "session_unavailable", "session_unauthorized",
+                            "deadline_exceeded"}:
+            raise
+        error = exc
     finally:
         client.close()
+
+    saved = ReviewRegistry().cached_feed(limit, max_id)
+    if saved.posts:
+        return saved
+    raise error from None
 
 
 def _post_bundle(status_id, sort, max_pages, include_raw, min_harm, limit=None) -> PostWithComments:
@@ -285,6 +295,7 @@ def create_app() -> FastAPI:
         reviews = get_review_settings()
         vision = get_review_settings(vision=True)
         status = session_status()
+        paid = get_openai_review_fallback()
         return {"ok": True, "acct": settings.truth_acct,
                 "comments_auth_configured": status["credentials_configured"] or status["session_cached"],
                 "agent_configured": settings.configured, "agent_scoring": settings.scoring and settings.configured,
@@ -292,7 +303,8 @@ def create_app() -> FastAPI:
                 "reviews": {"provider": reviews.provider, "model": reviews.model if reviews.provider != "agent" else settings.model,
                             "configured": bool(reviews.api_key) if reviews.provider != "agent" else settings.configured,
                             "search": "independent_web" if reviews.provider != "agent" else "provider_grounding",
-                            "human_factcheck_configured": bool(reviews.factcheck_key), "paid_fallback": False,
+                            "human_factcheck_configured": bool(reviews.factcheck_key), "paid_fallback": bool(paid),
+                            "paid_fallback_model": paid.model if paid else None,
                             "vision_model": vision.model, "vision_configured": bool(vision.api_key) if vision.provider != "agent" else settings.configured,
                             "vision_services": [{"provider": cfg.provider, "model": cfg.model}
                                                 for cfg in get_review_candidates(vision=True)],

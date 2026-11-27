@@ -95,6 +95,20 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
             text[key] = body
     if not text:
         return
+
+    from .openai_review_fallback import recover_missing, supplement_review
+    complete_result = complete
+
+    def complete(key, result):
+        body = text[key]
+        if isinstance(result, ServiceError):
+            try:
+                result = recover_missing(body, result, failed_provider=cfg.provider)
+            except ServiceError as exc:
+                complete_result(key, exc)
+                return
+        complete_result(key, supplement_review(body, result))
+
     store = ResultCache(get_settings().cache_path)
     plans, items, identities, plan_keys = {}, {}, {}, {}
     config = {"version": PIPELINE_VERSION, "provider": cfg.provider, "model": cfg.model, "plan": _PLAN,

@@ -117,7 +117,12 @@ def _provider_review(body: ReviewRequest) -> FactReview:
     if local:
         return local
     if get_review_settings().provider in {"gemini_free", "openrouter_free", "mercury"}:
-        return free_review(body)
+        from .openai_review_fallback import recover_missing, supplement_review
+        try:
+            result = free_review(body)
+        except ServiceError as exc:
+            result = recover_missing(body, exc)
+        return supplement_review(body, result)
     cfg = get_settings()
     if not cfg.configured or cfg.provider not in {"openai", "gateway"}:
         raise ServiceError("agent_unconfigured")

@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 import time
 
-from .cache import ResultCache, StoredResult, cache_key
+from .cache import ResultCache, SCHEMA_VERSION, StoredResult, cache_key
 from .errors import CacheError, ServiceError
 from .images import image_identities, validate_images
-from .models import PostItem
+from .models import FeedPage, PostItem
 from .review_models import FactReview, ReviewRequest
 from .settings import get_settings
 
@@ -119,6 +119,16 @@ class ReviewRegistry(ResultCache):
                 count += 1
         return count
 
+    def cached_feed(self, limit: int, max_id: str | None) -> FeedPage:
+        with self._connection() as db:
+            rows = db.execute("""SELECT d.payload FROM item_display d JOIN observed_items o USING(item_id)
+                WHERE json_extract(o.input_json,'$.item_type')='post'
+                AND lower(json_extract(d.payload,'$.account.acct'))='realdonaldtrump'
+                AND (? IS NULL OR (length(d.item_id),d.item_id)<(length(?),?))
+                ORDER BY length(d.item_id) DESC,d.item_id DESC LIMIT ?""", (max_id, max_id, max_id, limit + 1)).fetchall()
+        posts = [PostItem.model_validate_json(row[0]) for row in rows[:limit]]
+        return FeedPage(posts=posts, next_cursor=posts[-1].id if len(rows) > limit else None, stale=True)
+
     def observed(self, item_id: str) -> ReviewRequest:
         with self._connection() as db:
             row = db.execute("SELECT input_json FROM observed_items WHERE item_id=?", (item_id,)).fetchone()
@@ -185,6 +195,29 @@ class ReviewRegistry(ResultCache):
                 db.execute("""INSERT OR IGNORE INTO review_history
                     SELECT key,generation,payload,completed_at FROM results WHERE key=? AND kind=?""", (claim.key, kind))
         return super().complete(claim, value, kind)
+
+    def publish_supplement(self, body, expected_key, expected_generation, value: FactReview) -> bool:
+        """Attach a separate research revision only if the observed item is current."""
+        digest = input_key(body)
+        payload = value.model_dump_json()
+        key = cache_key("supplemented-review", {"version": 1},
+                        {"item_id": body.item_id, "prior_key": expected_key, "prior_generation": expected_generation,
+                         "fallback": value.review_fallback.model_dump(mode="json") if value.review_fallback else None})
+        now = time.time()
+        with self._connection(write=True) as db:
+            live = db.execute("""SELECT i.input_key, i.result_key, o.input_json, r.generation, r.payload, r.completed_at
+                FROM item_reviews i JOIN observed_items o USING(item_id)
+                JOIN results r ON r.key=i.result_key WHERE i.item_id=?""", (body.item_id,)).fetchone()
+            if (not live or live["input_key"] != digest or live["result_key"] != expected_key
+                    or live["generation"] != expected_generation
+                    or input_key(ReviewRequest.model_validate_json(live["input_json"])) != digest):
+                return False
+            db.execute("INSERT OR IGNORE INTO review_history VALUES(?,?,?,?)",
+                       (expected_key, expected_generation, live["payload"], live["completed_at"]))
+            db.execute("INSERT INTO results VALUES(?,?,?,?,?,?)", (key, "sourced-review", payload, 1, now, SCHEMA_VERSION))
+            db.execute("INSERT INTO review_history VALUES(?,?,?,?)", (key, 1, payload, now))
+            db.execute("UPDATE item_reviews SET result_key=? WHERE item_id=?", (key, body.item_id))
+        return True
 
     def saved_input(self, item_id: str) -> ReviewRequest:
         with self._connection() as db:
