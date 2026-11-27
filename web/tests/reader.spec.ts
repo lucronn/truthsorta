@@ -26,6 +26,27 @@ test('free quota exhaustion is explicit and keeps unreviewed items unresolved', 
   await noOverflow(page);
 });
 
+test('capacity waits poll slowly while other reviews finish and resume without resubmission', async ({ page }) => {
+  const options = { quotaWaiting: true };
+  const stats = await mockAPI(page, options);
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.getByText('Waiting for free capacity', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 of 2 posts reviewed')).toBeVisible();
+  const polls = stats.pollCalls;
+  await page.clock.fastForward(30_000);
+  expect(stats.pollCalls).toBe(polls);
+  await page.getByTestId('harm-meter').first().click();
+  await expect(page.getByRole('dialog').getByText('This review is saved in the queue', {exact: false})).toBeVisible();
+  await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('—');
+  await noOverflow(page);
+  options.quotaWaiting = false;
+  await page.clock.fastForward(31_000);
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  expect(stats.batchCalls).toBe(1);
+  expect(stats.pollCalls).toBe(polls + 1);
+});
+
 test('saved regrade preserves evidence, exposes authority, and never requests fresh analysis', async ({ page }) => {
   const options = { verdict: 'disputed' as const, failRegrade: false };
   const stats = await mockAPI(page, options);

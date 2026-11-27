@@ -20,6 +20,7 @@ from .images import image_identities
 from .models import HARM_ORDINAL, HarmScore
 from .review_models import FactReview, ItemReview, ReviewContent, ReviewRequest, source_url
 from .review_registry import ReviewRegistry, input_key
+from .review_quota import QUOTA_CODES, quota_backoff
 from .settings import get_settings, get_review_settings
 
 _http_client = httpx.Client
@@ -225,6 +226,8 @@ def fact_review(body: ReviewRequest) -> FactReview:
                 wait_for_result()
                 continue
             if claim.state == "backoff":
+                if claim.error_code in QUOTA_CODES:
+                    raise quota_backoff(store, key, claim.error_code)
                 raise ServiceError(claim.error_code or "agent_failed")
             try:
                 result = _provider_review(body)

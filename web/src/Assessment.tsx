@@ -40,6 +40,8 @@ export function FactBadge({ entry }: { entry?: ReviewEntry }) {
   if (fact) return <span className={`fact-badge verdict-${fact.verdict}`}><BookOpen size={12} />{fact.fact_check_status === 'no_verifiable_claim' ? 'No factual claim' : verdicts[fact.verdict]}</span>;
   if (entry?.result?.error_code?.startsWith('review_quota') || entry?.result?.error_code === 'review_rate_limited') return <span className="fact-badge verdict-unverifiable"><Clock3 size={12} />Free quota paused</span>;
   if (entry?.status === 'error') return <span className="fact-badge verdict-unverifiable"><AlertCircle size={12} />Check unavailable</span>;
+  if (entry?.phase === 'quota_wait') return <span className="fact-badge verdict-unverifiable"><Clock3 size={12} />Waiting for free capacity</span>;
+  if (entry?.phase === 'rate_wait') return <span className="fact-badge verdict-unverifiable"><Clock3 size={12} />Waiting to retry</span>;
   const phase = entry?.phase === 'retrying' ? 'Retry scheduled' : entry?.phase === 'reconnecting' ? 'Reconnecting' : entry?.phase === 'planning' ? 'Reading claims' : entry?.phase === 'images' ? 'Reading images' : entry?.phase === 'reviewing' ? 'Assessing evidence' : entry?.phase === 'sources' ? 'Checking sources' : 'Review queued';
   return <span className="fact-badge pending"><LoaderCircle size={12} className={entry?.status === 'checking' ? 'spin' : ''} />{entry?.status === 'checking' ? phase : 'Review queued'}</span>;
 }
@@ -170,8 +172,8 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
           {!!fact.evidence_audit?.length && <p className="small-note">Evidence passages were matched to independently retrieved source text, although their interpretation may still be incorrect.</p>}
         </> : <div className={`review-wait ${busy ? '' : 'failed'}`}>
           {busy ? <LoaderCircle className="spin" size={24} /> : <AlertCircle size={24} />}
-          <strong>{busy ? entry?.phase === 'retrying' ? 'Retrying automatically' : entry?.phase === 'reconnecting' ? 'Reconnecting to saved progress' : entry?.status === 'queued' ? 'Your review is in the queue' : 'Review in progress' : 'Fact check unavailable'}</strong>
-          <p>{busy ? entry?.phase === 'retrying' ? `A temporary failure interrupted this review. The next attempt is scheduled${entry.retryAfter ? ` in about ${entry.retryAfter} seconds` : ''}. Completed work is saved.` : 'You can keep reading while the review updates automatically.' : entry?.error || 'There was not enough information to complete this check.'}</p>
+          <strong>{busy ? entry?.phase === 'quota_wait' ? 'Waiting for free capacity' : entry?.phase === 'rate_wait' ? 'Waiting to retry' : entry?.phase === 'retrying' ? 'Retrying automatically' : entry?.phase === 'reconnecting' ? 'Reconnecting to saved progress' : entry?.status === 'queued' ? 'Your review is in the queue' : 'Review in progress' : 'Fact check unavailable'}</strong>
+          <p>{busy ? ['quota_wait', 'rate_wait'].includes(entry?.phase || '') ? 'This review is saved in the queue and will resume automatically when a free service has capacity. Other reviews can continue in the meantime.' : entry?.phase === 'retrying' ? `A temporary failure interrupted this review. The next attempt is scheduled${entry.retryAfter ? ` in about ${entry.retryAfter} seconds` : ''}. Completed work is saved.` : 'You can keep reading while the review updates automatically.' : entry?.error || 'There was not enough information to complete this check.'}</p>
         </div>}
       </section>
       {!!fact?.content_harm?.findings.length && <section className="context-findings" aria-label="Contextual harm findings"><details className="findings-details explanation-panel">

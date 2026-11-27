@@ -15,6 +15,16 @@ class QuotaError(ServiceError):
         self.retry_after = max(1, math.ceil(seconds))
 
 
+QUOTA_CODES = {"review_quota_exhausted", "review_rate_limited"}
+
+
+def quota_backoff(store, key, code):
+    """Preserve a stage's persisted retry time when propagating its cooldown."""
+    with store._connection() as db:
+        row = db.execute("SELECT retry_at FROM jobs WHERE key=?", (key,)).fetchone()
+    return QuotaError(code, (row[0] if row else time.time() + 60) - time.time())
+
+
 def day_window(now, cfg=None):
     zone = "America/Los_Angeles" if (cfg or get_review_settings()).provider == "gemini_free" else "UTC"
     local = datetime.fromtimestamp(now, ZoneInfo(zone))
@@ -37,20 +47,28 @@ class ReviewQuota(ResultCache):
         cfg = self.cfg
         return "openrouter_free" if cfg.provider == "openrouter_free" else cfg.provider + ":" + cfg.model
 
-    def reserve(self):
-        now = time.time()
+    def _check(self, db, now):
         start, end = day_window(now, self.cfg)
         cfg = self.cfg
+        row = db.execute("SELECT until,code FROM review_cooldown WHERE scope=?", (self.scope,)).fetchone()
+        if row and row[0] > now:
+            raise QuotaError(row[1], row[0] - now)
+        count = db.execute("SELECT count(*) FROM review_calls WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
+        if count >= cfg.daily_requests:
+            raise QuotaError("review_quota_exhausted", end - now)
+        minute = db.execute("SELECT at FROM review_calls WHERE scope=? AND at>? ORDER BY at", (self.scope, now - 60)).fetchall()
+        if len(minute) >= cfg.requests_per_minute:
+            raise QuotaError("review_rate_limited", minute[0][0] + 60 - now)
+        return start
+
+    def check(self):
+        with self._connection() as db:
+            self._check(db, time.time())
+
+    def reserve(self):
+        now = time.time()
         with self._connection(write=True) as db:
-            row = db.execute("SELECT until,code FROM review_cooldown WHERE scope=?", (self.scope,)).fetchone()
-            if row and row[0] > now:
-                raise QuotaError(row[1], row[0] - now)
-            count = db.execute("SELECT count(*) FROM review_calls WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
-            if count >= cfg.daily_requests:
-                raise QuotaError("review_quota_exhausted", end - now)
-            minute = db.execute("SELECT at FROM review_calls WHERE scope=? AND at>? ORDER BY at", (self.scope, now - 60)).fetchall()
-            if len(minute) >= cfg.requests_per_minute:
-                raise QuotaError("review_rate_limited", minute[0][0] + 60 - now)
+            start = self._check(db, now)
             db.execute("INSERT INTO review_calls VALUES(?,?)", (self.scope, now))
             db.execute("DELETE FROM review_calls WHERE at<?", (start - 86400,))
 

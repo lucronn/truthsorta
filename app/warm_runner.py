@@ -120,6 +120,13 @@ class Runner:
     def __init__(self, config, client, *, now=time.time):
         self.config, self.client, self.now = config, client, now
         self.state = read_state(config)
+        # Previous versions paused every item after one provider hit its quota.
+        # Transport backoff lives separately in api_due and remains intact.
+        self.state["pause_until"] = 0
+        for item in self.state["items"].values():
+            if item.get("error") in QUOTA and item["status"] != "done":
+                # Reconcile old terminal waits through a read-only lookup first.
+                item.update(status="new", due=0, attempts=0, error=None)
 
     def checkpoint(self):
         self.state["heartbeat"] = self.now()
@@ -170,7 +177,7 @@ class Runner:
         self.state["posts"] = {k: v for k, v in self.state["posts"].items() if k in active}
         # Continue monitoring accepted old jobs; successful API results are never removed.
         self.state["items"] = {k: v for k, v in self.state["items"].items()
-                               if v["post"] in active or v["status"] == "pending"}
+                               if v["post"] in active or v["status"] in {"pending", "deferred"}}
 
     def seed_local(self, path):
         """Read-only post bootstrap; thread sampling still goes through the API."""
@@ -268,8 +275,12 @@ class Runner:
             if status == "done":
                 item.update(status="done", error=None, due=0)
             elif status == "pending":
-                item.update(status="pending", error=None, due=now + max(10, delay))
-                if submitted:
+                deferred = result.get("phase") in {"quota_wait", "rate_wait"}
+                if deferred and item["status"] == "pending":
+                    item["attempts"] = max(0, item["attempts"] - 1)
+                item.update(status="deferred" if deferred else "pending", error=None,
+                            due=now + max(10, min(60, delay) if deferred else delay))
+                if submitted and not deferred:
                     item["attempts"] += 1
             elif status == "error":
                 code = safe_code(result.get("error_code"))
@@ -286,13 +297,11 @@ class Runner:
                         wait = max(60, delay)
                     else:
                         wait = max(delay, min(3600, 900 * 2 ** min(item["attempts"], 2)))
-                    if item["attempts"] >= 3:
+                    if item["attempts"] >= 3 and code not in QUOTA:
                         item.update(status="blocked", error=code, due=0)
                     else:
                         item.update(status="ready" if elapsed else "error", error=code,
                                     due=now if elapsed else now + wait)
-                        if code in QUOTA and not elapsed:
-                            self.state["pause_until"] = max(self.state["pause_until"], now + wait)
             else:
                 raise APIError("invalid_review_status")
 
@@ -306,10 +315,9 @@ class Runner:
             self.apply_reviews(data, ids)
             self.checkpoint()
         now = self.now()  # Lookups assign due times after the cycle's first timestamp.
-        if now < self.state["pause_until"]:
-            return
         pending = sum(v["status"] == "pending" for v in self.state["items"].values())
         ready = [key for key, v in self.state["items"].items() if v["status"] == "ready" and v["due"] <= now]
+        ready.sort(key=lambda key: self.state["items"][key]["kind"] != "post")
         ids = ready[:max(0, self.config.max_pending - pending)]
         if ids:
             # Every ID was looked up this cycle; a crash here recovers through lookup.
@@ -332,7 +340,7 @@ class Runner:
             self.reviews()
             pending = sum(v["status"] == "pending" for v in self.state["items"].values())
             buffered = sum(v["status"] in {"new", "ready", "error"} for v in self.state["items"].values())
-            if now >= self.state["pause_until"] and pending < self.config.max_pending and buffered < 200:
+            if pending < self.config.max_pending and buffered < 200:
                 self.discover_feed()
                 self.fetch_thread()
                 self.reviews()

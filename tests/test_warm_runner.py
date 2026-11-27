@@ -134,19 +134,54 @@ def test_repeated_cursor_ends_history_without_looping(tmp_path):
     assert runner.state["history_done"]
 
 
-def test_quota_pauses_discovery_and_retries_after_cooldown(tmp_path):
+def test_quota_waits_per_item_without_pausing_discovery(tmp_path):
     api = FakeAPI()
     api.saved["300"] = {"status": "error", "error_code": "review_quota_exhausted", "retry_after_seconds": 3600}
     runner = api.runner(tmp_path)
     runner.add_post("300")
     runner.cycle()
     assert not api.submissions()
-    assert all(path != "/feed" for path, _ in api.calls)
-    assert runner.state["pause_until"] == api.now + 3600
+    assert any(path == "/feed" for path, _ in api.calls)
+    assert runner.state["pause_until"] == 0
+    assert runner.state["items"]["300"]["due"] == api.now + 3600
     api.now += 3601
     api.saved["300"]["retry_after_seconds"] = 1
     runner.cycle()
     assert api.submissions() == [["300"]]
+
+
+def test_deferred_items_release_slots_and_resume_from_lookup(tmp_path):
+    api = FakeAPI()
+    runner = api.runner(tmp_path, max_pending=1)
+    runner.add_post("299")
+    api.saved["299"] = {"status": "pending", "phase": "quota_wait", "retry_after_seconds": 86000}
+    runner.state["pause_until"] = api.now + 86000
+    runner.state["api_due"] = api.now - 1
+    runner.checkpoint()
+    runner = api.runner(tmp_path, max_pending=1)
+    runner.cycle()
+    assert runner.state["pause_until"] == 0
+    assert runner.state["items"]["299"]["status"] == "deferred"
+    assert runner.state["items"]["299"]["due"] == api.now + 60
+    assert api.submissions() == [["300"]]
+    api.saved["299"] = {"status": "done"}
+    api.now += 61
+    runner.reviews()
+    assert runner.state["items"]["299"]["status"] == "done"
+    assert api.submissions() == [["300"]]
+
+
+def test_legacy_blocked_quota_reconciles_saved_result_without_resubmission(tmp_path):
+    api = FakeAPI()
+    runner = api.runner(tmp_path)
+    runner.add_post("300")
+    runner.state["items"]["300"].update(status="blocked", error="review_quota_exhausted", attempts=3, due=api.now + 86000)
+    runner.checkpoint()
+    api.saved["300"] = {"status": "done"}
+    restarted = api.runner(tmp_path)
+    restarted.reviews()
+    assert restarted.state["items"]["300"]["status"] == "done"
+    assert not api.submissions()
 
 
 def test_retries_stop_after_three_submission_cycles(tmp_path):

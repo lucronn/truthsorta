@@ -189,7 +189,9 @@ def test_quota_error_persists_without_retry_loop(batch_provider, monkeypatch):
     store.snapshot(["1"], submit=True)
     store.run_once()
     for _ in range(3):
-        assert store.snapshot(["1"], submit=True).items["1"].error_code == "review_quota_exhausted"
+        state = store.snapshot(["1"], submit=True).items["1"]
+        assert state.status == "pending" and state.phase == "quota_wait"
+        assert state.error_code == "review_quota_exhausted" and state.retry_after_seconds > 0
         assert not store.run_once()
     assert len(batch_provider[0]) == 1
 

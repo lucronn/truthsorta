@@ -25,7 +25,7 @@ export function review(text: string, images = 0, override?: Verdict): Review {
       sources: opinion ? [] : [{ url: 'https://www.nasa.gov/mission/apollo-11/', title: 'Apollo 11 — NASA' }],
       checked_at: '2026-11-26T07:00:00Z', cached: true, model: 'gpt-6.1-terra', sources_checked: !opinion, verification_method: opinion ? 'no_external_evidence' : 'web_sources', images_included: images } };
 }
-export async function mockAPI(page: Page, options: { partial?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean } = {}) {
+export async function mockAPI(page: Page, options: { partial?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean } = {}) {
   const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
@@ -69,6 +69,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; failFeed
   const lanes = [Promise.resolve(), Promise.resolve()];
   let lane = 0;
   let lookupFailures = options.lookupFailures || 0;
+  const deferred = new Set<string>();
   const remember = (item: any, parent?: any) => inputs.set(item.id, {item_id: item.id, post_id: parent?.id || item.id,
     text: item.content_text, image_urls: (item.media_attachments || []).map((m: any) => m.url), item_type: parent ? 'comment' : 'post',
     context: `Author: @${item.account.acct}. Posted: ${item.created_at}. ${parent ? `Parent post: ${parent.content_text}` : ''}`});
@@ -85,6 +86,16 @@ export async function mockAPI(page: Page, options: { partial?: boolean; failFeed
         const input = inputs.get(id);
         if (submit && completed.get(id)?.error_code) { completed.delete(id); queued.delete(id); }
         if (!input) { items[id] = {status: 'error', error_code: 'review_item_unknown'}; continue; }
+        if (options.quotaWaiting && id === '501') {
+          queued.add(id);
+          deferred.add(id);
+          items[id] = {status: 'pending', phase: 'quota_wait', retry_after_seconds: 3600};
+          continue;
+        }
+        if (!options.quotaWaiting && !submit && deferred.has(id)) {
+          completed.set(id, review(input.text, input.image_urls.length));
+          deferred.delete(id);
+        }
         if ((options.savedReads || options.savedFirstOnly && id === '501') && !completed.has(id)) {
           stats.savedReads++;
           const result = review(input.text, input.image_urls.length);

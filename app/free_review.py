@@ -22,8 +22,8 @@ from .images import image_identities, validate_images
 from .harm import _LEVEL_THRESHOLDS
 from .models import Verdict
 from .review_models import DetailedHarm, EvidenceAudit, EvidenceQuote, FactReview, HarmFinding, ReviewContent, ReviewRequest
-from .review_quota import ReviewQuota
-from .settings import get_review_settings, get_settings
+from .review_quota import QUOTA_CODES, ReviewQuota, quota_backoff
+from .settings import get_review_candidates, get_review_settings, get_settings
 
 _http_client = httpx.Client
 PIPELINE_VERSION = "independent-evidence-v1"
@@ -368,6 +368,8 @@ def _stage(key, kind, model, compute, *, refresh=False):
             wait_for_result()
             continue
         if claim.state == "backoff":
+            if claim.error_code in QUOTA_CODES:
+                raise quota_backoff(store, key, claim.error_code)
             raise ServiceError(claim.error_code or "agent_failed")
         try:
             value = compute()
@@ -417,18 +419,42 @@ def validate_evidence(data: EvidenceReview, bundle: EvidenceBundle, plan: Review
 
 
 def free_review(body: ReviewRequest) -> FactReview:
-    from .review import _SYSTEM
-    cfg = get_review_settings(vision=bool(body.image_urls))
+    candidates = get_review_candidates(vision=bool(body.image_urls))
+    if not candidates:
+        raise ServiceError("agent_unconfigured")
     started = time.perf_counter()
-    images = image_parts(body)
+    images, failures = None, []
+    for cfg in candidates:
+        try:
+            ReviewQuota(cfg).check()
+            if images is None:
+                images = image_parts(body)
+            return _free_review(body, cfg, candidates, images, started)
+        except ServiceError as exc:
+            if exc.code not in QUOTA_CODES | {"agent_failed", "agent_timeout"}:
+                raise
+            failures.append(exc)
+    # A provider that actually failed still needs the bounded failure policy.
+    errors = [exc for exc in failures if exc.code not in QUOTA_CODES]
+    if errors:
+        raise errors[0]
+    raise min(failures, key=lambda exc: exc.retry_after)
+
+
+def _free_review(body, cfg, candidates, images, started):
+    from .review import _SYSTEM
     item = {"text": body.text, "context": body.context, "item_type": body.item_type,
             "media_present": body.media_present, "related_comments": [c.model_dump() for c in body.related_comments]}
     identity = {**item, "images": image_identities(body.image_urls)}
-    configuration = {"version": PIPELINE_VERSION, "provider": cfg.provider, "model": cfg.model, "plan": _PLAN,
-                     "schema": ReviewPlan.model_json_schema()}
-    plan_key = cache_key("free-review-plan", configuration, identity)
-    plan = _stage(plan_key, "free-review-plan", ReviewPlan,
-                  lambda: _generate(_PLAN, item, images, ReviewPlan, cap=25, tokens=4400))
+    def plan_key(candidate):
+        return cache_key("free-review-plan", {"version": PIPELINE_VERSION, "provider": candidate.provider,
+            "model": candidate.model, "plan": _PLAN, "schema": ReviewPlan.model_json_schema()}, identity)
+    keys = [plan_key(candidate) for candidate in candidates]
+    saved = ResultCache(get_settings().cache_path).read_many(keys, ReviewPlan, "free-review-plan")
+    plan = next((saved[key].value for key in keys if key in saved), None)
+    if plan is None:
+        plan = _stage(plan_key(cfg), "free-review-plan", ReviewPlan,
+                      lambda: _generate(_PLAN, item, images, ReviewPlan, cap=25, tokens=4400, cfg=cfg))
     evidence_key = cache_key("free-review-evidence", {"version": PIPELINE_VERSION, "search": "bing",
                              "human_lookup": bool(cfg.factcheck_key)}, {"item": identity, "queries": plan.queries})
     evidence = _stage(evidence_key, "free-review-evidence", EvidenceBundle, lambda: available_evidence(plan.queries), refresh=not body.use_cache)
@@ -444,7 +470,7 @@ def free_review(body: ReviewRequest) -> FactReview:
         schema["properties"]["verdict"]["enum"] = ["opinion", "satire"]
     prompt += f"\nRequired claim indexes: {list(range(len(plan.claims)))}. Return exactly {len(plan.claims)} claim assessments, one per index; never merge them."
     wire = _generate(prompt, {"item": item, "plan": plan.model_dump(), "evidence": evidence_payload,
-                              "as_of": _now()}, images, GroundedReview, cap=43, tokens=8500, schema=schema)
+                              "as_of": _now()}, images, GroundedReview, cap=43, tokens=8500, schema=schema, cfg=cfg)
     data = assemble_review(wire, plan, evidence)
     validate_evidence(data, evidence, plan, body)
     return finish_review(data, plan, evidence, body, cfg, started)

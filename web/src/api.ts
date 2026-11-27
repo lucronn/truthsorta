@@ -62,6 +62,8 @@ class ReviewQueue {
   private active = 0;
   private batchPending: { key: string; input: ReviewInput }[] = [];
   private polling = new Map<string, string>();
+  private nextPollAt = new Map<string, number>();
+  private pollingBusy = false;
   private pollFailures = new Map<string, number>();
   private batchTimer?: ReturnType<typeof setTimeout>;
   private pollTimer?: ReturnType<typeof setTimeout>;
@@ -106,6 +108,7 @@ class ReviewQueue {
   }
   private fail(key: string, code?: string) {
     this.polling.delete(key);
+    this.nextPollAt.delete(key);
     const previous = this.entries.get(key)?.result;
     const result: Review = previous ? { ...previous, error_code: code || 'agent_failed' } : {
       harm: null, content_harm: null, harm_composition: null, fact_check: null,
@@ -129,9 +132,12 @@ class ReviewQueue {
         const state = response.items[job.id];
         if (state?.status === 'done' && state.result) {
           this.polling.delete(job.key);
+          this.nextPollAt.delete(job.key);
           this.accept(job.key, state.result);
         } else if (state?.status === 'pending') {
           this.polling.set(job.key, job.id);
+          const waiting = ['quota_wait', 'rate_wait'].includes(state.phase || '');
+          this.nextPollAt.set(job.key, Date.now() + (waiting ? Math.max(1000, Math.min(60, state.retry_after_seconds || 60) * 1000) : 800));
           this.update(job.key, { ...this.entries.get(job.key), status: 'checking', phase: state.phase, retryAfter: state.retry_after_seconds });
         } else this.fail(job.key, state?.error_code);
       }
@@ -140,6 +146,7 @@ class ReviewQueue {
         const failures = (this.pollFailures.get(job.key) || 0) + 1;
         if (path.endsWith('/lookup') && failures < 4 && (!(error instanceof APIError) || error.status >= 500)) {
           this.pollFailures.set(job.key, failures);
+          this.nextPollAt.set(job.key, Date.now() + 800 * 2 ** failures);
           this.update(job.key, { ...this.entries.get(job.key), status: 'checking', phase: 'reconnecting' });
         } else this.fail(job.key, error instanceof APIError ? error.code : undefined);
       }
@@ -151,13 +158,22 @@ class ReviewQueue {
     this.schedulePoll();
   }
   private schedulePoll() {
-    if (!this.polling.size || this.pollTimer) return;
+    if (this.pollingBusy) return;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = undefined;
+    if (!this.polling.size) return;
+    const due = Math.min(...[...this.polling.keys()].map(key => this.nextPollAt.get(key) || 0));
     this.pollTimer = setTimeout(async () => {
-      const jobs = [...this.polling].map(([key, id]) => ({ key, id }));
-      for (let i = 0; i < jobs.length; i += 100) await this.batch('/reviews/lookup', jobs.slice(i, i + 100));
       this.pollTimer = undefined;
-      this.schedulePoll();
-    }, 800);
+      this.pollingBusy = true;
+      try {
+        const jobs = [...this.polling].filter(([key]) => (this.nextPollAt.get(key) || 0) <= Date.now()).map(([key, id]) => ({ key, id }));
+        for (let i = 0; i < jobs.length; i += 100) await this.batch('/reviews/lookup', jobs.slice(i, i + 100));
+      } finally {
+        this.pollingBusy = false;
+        this.schedulePoll();
+      }
+    }, Math.max(800, due - Date.now()));
   }
   private drain() {
     while (this.active < 2 && this.pending.length) {

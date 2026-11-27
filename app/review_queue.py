@@ -14,11 +14,16 @@ from .review import review_key, saved_review, compose_saved_review
 from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
+from .review_quota import QUOTA_CODES
 from .settings import get_settings, get_review_settings
 
 MAX_ATTEMPTS = 3
 RECOVERABLE = {"agent_failed", "agent_timeout", "agent_invalid_response", "deadline_exceeded",
-               "evidence_unavailable", "review_rate_limited"}
+               "evidence_unavailable"}
+
+
+def wait_phase(code):
+    return "quota_wait" if code == "review_quota_exhausted" else "rate_wait"
 
 
 class ReviewIDs(BaseModel):
@@ -41,6 +46,7 @@ class ReviewBatchState(BaseModel):
 class ReviewQueue(ReviewRegistry):
     def __init__(self, path=None):
         super().__init__(path, lease_seconds=150)
+        self._recovered = False
         with self._connection(write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS review_queue (
                 key TEXT PRIMARY KEY, input_json TEXT NOT NULL, state TEXT NOT NULL,
@@ -89,6 +95,7 @@ class ReviewQueue(ReviewRegistry):
                             retry_after_seconds=max(1, int((row["retry_at"] or time.time()) - time.time()) + 1))
                     elif row or submit:
                         result[item_id] = ReviewState(status="pending", phase=row["phase"] if row else "queued",
+                            error_code=row["error_code"] if row else None,
                             retry_after_seconds=max(1, int(row["retry_at"] - time.time()) + 1) if row and row["retry_at"] and row["retry_at"] > time.time() else None)
                     else:
                         result[item_id] = ReviewState(status="error", error_code="cached_review_missing")
@@ -96,13 +103,31 @@ class ReviewQueue(ReviewRegistry):
                 result[item_id] = ReviewState(status="error", error_code=exc.code)
         return ReviewBatchState(items=result)
 
+    def recover_quota_failures(self):
+        # Worker-only migration: a lookup must never enqueue or alter saved work.
+        # Retry once through the provider pool; its persisted quotas still apply.
+        if self._recovered:
+            return
+        with self._connection(write=True) as db:
+            keys = [row[0] for row in db.execute("""SELECT q.key FROM review_queue q LEFT JOIN jobs j USING(key)
+                WHERE q.state='error' AND q.error_code IN ('review_quota_exhausted','review_rate_limited')
+                AND (j.owner IS NULL OR j.lease_until<=?)
+                AND NOT EXISTS (SELECT 1 FROM results r WHERE r.key=q.key)""", (time.time(),))]
+            for key in keys:
+                db.execute("UPDATE jobs SET retry_at=0,error_code=NULL WHERE key=?", (key,))
+                db.execute("""UPDATE review_queue SET state='pending',phase='queued',attempts=0,
+                    error_code=NULL WHERE key=?""", (key,))
+        self._recovered = True
+
     def run_once(self):
+        self.recover_quota_failures()
         with work_budget(120):
             with self._connection() as db:
                 rows = db.execute("""SELECT q.* FROM review_queue q LEFT JOIN jobs j USING(key)
                     WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
                     AND coalesce(j.retry_at,0)<=?
-                    ORDER BY q.created_at LIMIT ?""", (time.time(), time.time(), MAX_BATCH)).fetchall()
+                    ORDER BY CASE WHEN json_extract(q.input_json,'$.item_type')='post' THEN 0 ELSE 1 END,
+                    q.created_at LIMIT ?""", (time.time(), time.time(), MAX_BATCH)).fetchall()
             bodies, size = {}, 0
             for row in rows:
                 body = ReviewRequest.model_validate_json(row["input_json"])
@@ -134,14 +159,15 @@ class ReviewQueue(ReviewRegistry):
                         db.execute("UPDATE review_queue SET state='done',phase='done' WHERE key=?", (key,))
                 elif claim.state == "backoff":
                     with self._connection(write=True) as db:
-                        db.execute("UPDATE review_queue SET state='error',error_code=? WHERE key=? AND state='pending'",
-                                   (claim.error_code, key))
+                        quota = claim.error_code in QUOTA_CODES
+                        db.execute("UPDATE review_queue SET state=?,phase=?,error_code=? WHERE key=? AND state='pending'",
+                                   ("pending" if quota else "error", wait_phase(claim.error_code) if quota else "failed", claim.error_code, key))
             finished = set()
 
             def progress(keys, phase):
                 with self._connection(write=True) as db:
                     for key in keys:
-                        db.execute("""UPDATE review_queue SET state='active',phase=? WHERE key=? AND EXISTS
+                        db.execute("""UPDATE review_queue SET state='active',phase=?,error_code=NULL WHERE key=? AND EXISTS
                             (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
                                    (phase, key, key, claims[key].owner, claims[key].generation, time.time()))
 
@@ -153,10 +179,12 @@ class ReviewQueue(ReviewRegistry):
                     # Fence queue failure before releasing the shared claim.
                     with self._connection(write=True) as db:
                         attempts = db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0]
-                        retry = value.code in RECOVERABLE and attempts < MAX_ATTEMPTS
-                        db.execute("""UPDATE review_queue SET state=?,phase=?,error_code=? WHERE key=? AND EXISTS
+                        quota = value.code in QUOTA_CODES
+                        retry = quota or value.code in RECOVERABLE and attempts < MAX_ATTEMPTS
+                        phase = wait_phase(value.code) if quota else "retrying" if retry else "failed"
+                        db.execute("""UPDATE review_queue SET state=?,phase=?,error_code=?,attempts=max(0,attempts-?) WHERE key=? AND EXISTS
                             (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
-                                   ("pending" if retry else "error", "retrying" if retry else "failed", value.code,
+                                   ("pending" if retry else "error", phase, value.code, int(quota),
                                     key, key, claim.owner, claim.generation, time.time()))
                     self.fail(claim, value.code, retry_delay=max(getattr(value, "retry_after", 0), get_settings().retry_delay))
                 elif self.complete(claim, value, "sourced-review"):

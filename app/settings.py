@@ -134,6 +134,18 @@ class ReviewSettings:
     requests_per_minute: int
 
 
+def get_review_candidates(*, vision: bool = False) -> list[ReviewSettings]:
+    primary = get_review_settings(vision=vision)
+    candidates = [primary] if primary.api_key else []
+    key = os.environ.get("REVIEW_OPENROUTER_API_KEY", "").strip()
+    if vision and primary.provider == "gemini_free" and key:
+        candidates.append(ReviewSettings(
+            "openrouter_free", "nvidia/nemotron-3.5-super-vl:free", key, primary.factcheck_key,
+            _number("REVIEW_OPENROUTER_DAILY_LIMIT", 50, 1, 50, integer=True),
+            _number("REVIEW_OPENROUTER_RPM", 10, 1, 20, integer=True)))
+    return candidates
+
+
 def get_review_settings(*, vision: bool = False) -> ReviewSettings:
     provider = os.environ.get("REVIEW_PROVIDER", "agent").strip().lower()
     if vision and provider == "mercury":

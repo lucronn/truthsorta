@@ -14,21 +14,24 @@ items share a planning call and a synthesis call, bounded further by 24,000 inpu
 characters and 24,000 source characters per item. Identical search queries within
 the group are retrieved once, while each item's distinct queries remain covered.
 Each result is independently validated and committed. Image items use a separate
-Google vision request pair. Progress distinguishes planning, source retrieval,
+vision request pair, preferring Google and falling back to configured free OpenRouter capacity. Progress distinguishes planning, source retrieval,
 image reading and synthesis. The reader polls in groups every 800 ms while work
-is pending. Routine phrases never consume model quota.
+is pending, slowing to at most once per minute for long capacity waits. Routine phrases never consume model quota.
 
 The workers use the existing final-result leases: simultaneous clients share
 work and completed scores never expire. A crashed worker's unfinished work can
 resume after its 150-second lease, while its completed items remain saved.
 Provider work has a 120-second overall budget. Transient timeouts, invalid output,
-upstream failures and short-term rate limits receive up to three attempts with
+upstream failures receive up to three attempts with
 persisted cooldowns. Retried groups split into individual items; successful stages
 are reused. When Mercury repeatedly fails on text, the final attempt can use the
 configured billing-disabled Google project, within Google's separate quota. The
 saved review identifies the model that completed it; no paid fallback is added.
-The reader displays the scheduled recovery. Exhausted retries or daily
-quota failures remain explicit and require a new submission after cooldown.
+The reader displays the scheduled recovery. Rate and daily limits remain pending
+in `rate_wait` or `quota_wait`, with a retry delay; these waits do not consume
+failure attempts. Workers resume automatically and recover old terminal quota
+failures on startup. Eligible posts take priority over comments. Exhausted
+non-quota failures remain explicit and require a new submission after cooldown.
 Polling never initiates retries; the durable workers do. As with all provider integrations, a crash between receiving a response
 and committing it can repeat uncommitted work; this is not an exactly-once billing
 guarantee. The Vercel facade forwards both routes to the persistent relay.
@@ -77,14 +80,20 @@ remain discoverable without switching those settings.
   It uses the account's existing allowance; this setting does not guarantee a
   permanently free service. Mercury-3 is text-only. Image items route explicitly
   to `REVIEW_GEMINI_API_KEY` and `REVIEW_VISION_MODEL=gemini-3.5-flash-lite`.
-  A missing Google key leaves image review unavailable rather than pretending
-  the image was assessed. There is no automatic OpenAI fallback.
+  If Google is unavailable, the configured `REVIEW_OPENROUTER_API_KEY` enables
+  `nvidia/nemotron-3.5-super-vl:free` as a vision fallback. Saved compatible plans
+  and evidence are reused, and the fallback still receives the original images.
+  If neither service has capacity, image reviews wait automatically. There is no
+  automatic OpenAI fallback.
 - `openrouter_free`: explicitly pinned free vision models. The default is
   `nvidia/nemotron-3.5-super-vl:free`; `inclusionai/ling-3.2-flash:free` and
   `particle-ai/particle-1:free` are configurable alternatives. Set
   `REVIEW_OPENROUTER_API_KEY` and `REVIEW_MODEL`. Every request requires structured
   output support and sets prompt, completion, per-request and image price ceilings
-  to zero. No automatic model or paid fallback is used.
+  to zero. No paid fallback is used. When used as Google's vision fallback,
+  `REVIEW_OPENROUTER_DAILY_LIMIT` defaults to 50 (maximum 50) and
+  `REVIEW_OPENROUTER_RPM` defaults to 10 (maximum 20), independently of Mercury's
+  limits. All OpenRouter models share the same persistent service counter.
 - `gemini_free`: set `REVIEW_GEMINI_API_KEY` from a billing-disabled project and
   select `gemini-2.5-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, or
   `gemini-3.8-flash`. Model availability does not establish free quota; confirm the

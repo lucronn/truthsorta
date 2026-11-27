@@ -30,7 +30,8 @@ anything. The Mac must be awake; this user service resumes at login after reboot
 - Newest **100 posts**, configurable with `--posts 1..1000`.
 - Earliest **100 comments per post**, using the candidate endpoint's existing
   routine-reply exclusion. This is a bounded sample, not every comment in a thread.
-- At most **64 outstanding reviews**, configurable with `--max-pending 1..100`.
+- At most **64 active reviews**, configurable with `--max-pending 1..100`.
+  Deferred capacity waits do not consume those slots; posts are submitted first.
   Existing API workers retain their own batch size, concurrency and quotas.
 - Latest feed every five minutes; one due thread per cycle. A full 100-comment
   sample refreshes daily; a smaller complete thread after 15 minutes. Partial
@@ -38,7 +39,8 @@ anything. The Mac must be awake; this user service resumes at login after reboot
   Feed pages request 20 raw statuses to match Truth's current page cap, then
   continue through its cursor until the configured Trump-post window is filled.
 - Review status is polled every ten seconds or after the server's cooldown.
-  Provider quota/rate errors pause discovery and submissions. Other transient
+  Provider quota/rate waits affect only their items and are checked at intervals
+  of 10–60 seconds. Discovery and unrelated reviews continue. Other transient
   review failures have at most three runner submission cycles, in addition to
   the API's own bounded internal retries. Changed content/unknown IDs and exhausted
   retries stay blocked for operator review; there is no automatic forced refresh.
@@ -57,10 +59,12 @@ partial until a scheduled retry successfully fills or exhausts the sample.
 ## Status and persistence
 
 `status` reports discovered posts, fetched/complete/partial samples, routine replies
-skipped, review counts (`done`, `pending`, `ready`, `error`, `blocked`), quota pause,
+skipped, review counts (`done`, `pending`, `deferred`, `ready`, `error`, `blocked`),
 API/feed errors, heartbeat age and next feed time. Counts describe the current
 window plus any older accepted jobs still being monitored. `done` means a saved
-assessment is available; `error` means waiting to retry; `blocked` needs attention.
+assessment is available; `deferred` means the API is waiting for free capacity;
+`error` means waiting to retry; `blocked` needs attention. The legacy `pause_until`
+field remains zero; API transport cooldowns are tracked separately.
 Unix timestamps are used for scheduled times. A running service with an old
 heartbeat may still be waiting for a source request (timeout 90 seconds).
 
