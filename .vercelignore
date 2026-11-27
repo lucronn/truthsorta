@@ -1,0 +1,14 @@
+.venv
+.env
+.env.*
+!.env.example
+__pycache__
+*.pyc
+.pytest_cache
+*.local.txt
+data
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+tests
+web

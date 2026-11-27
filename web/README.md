@@ -1,0 +1,80 @@
+# TruthSorta
+
+**Truth. With an asterisk.** Because all caps isn’t evidence.
+
+TruthSorta is an independent, read-only client for this API, with a Truth Social inspired layout and its own purple/teal wordmark and asterisk icon. Its dry, skeptical branding stays separate from evidence-focused scores and factual findings. It shows Trump's original posts and a filtered view of the earliest 100 available comments per opened thread. Routine acknowledgments and slogans are skipped before any model work. Other comments are reviewed in full and appear only when a completed review identifies harm. Reviews persist in the relay's database; the client runs at most two concurrent review requests.
+
+## Run locally
+
+On this Mac, start both services from the project root:
+
+```bash
+python3 scripts/preview.py start
+```
+
+Open http://127.0.0.1:5173. macOS launchd keeps the API and frontend alive after the launching command ends and restarts them if they exit. The matching API listens on `127.0.0.1:18787`; the existing `8787` service is left alone. Run `python3 scripts/preview.py status`, `restart`, or `stop` to manage only these preview services. Restart after backend code changes; frontend edits reload automatically.
+
+Configuration and logs stay in ignored `data/preview/`; credentials continue to load only from the server's existing `.env`. These jobs are local to the current macOS login session, so run `start` again after logout or reboot. Nothing is installed for automatic login startup or deployed publicly. Repeated `start` calls reuse the existing jobs; an unrelated listener on either required port causes a clear failure instead of being stopped.
+
+For manual startup (keep both terminals running, and stop the managed preview first):
+
+Start the API from the project root using the existing private `.env`:
+
+```bash
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18787
+```
+
+In another terminal, from `web/`:
+
+```bash
+bun install --frozen-lockfile
+API_PROXY_TARGET=http://127.0.0.1:18787 bun run dev
+```
+
+Open http://127.0.0.1:5173. Vite proxies `/api` to the local API. `API_PROXY_TARGET` can change that target. `VITE_API_BASE_URL` can select a separately hosted public API at build time. No provider or Truth credentials belong in frontend environment variables. The `/feed`, `/review`, and `/posts/{id}/review-candidates` routes must exist on the selected API; an older production API will show an explicit failure rather than sample content.
+
+## Checks
+
+```bash
+bun run build
+bun run test
+```
+
+Browser tests intercept API requests with clearly labeled fixtures, exercise desktop/mobile interactions, and save screenshots to ignored `test-results/`. They do not call Truth or model services. `PLAYWRIGHT_CHROMIUM_EXECUTABLE` can select an installed Chromium binary. Otherwise install the matching browser with `bunx playwright install chromium`.
+
+## Behavior
+
+- **Top 20** (`/#top20`) reads saved rankings of sourced factuality risk, combined post harm, and unique commenters with their highest-harm comment. Direct visits and ranking refreshes make no inference or feed requests. Usernames, public profile pictures where available, complete expandable text, score meters and review links appear together. Coverage and ordering are explained in the view; fewer than twenty matches are shown honestly. See [ranking methodology](../docs/rankings.md).
+- Reviews lead with a takeaway and claim counts. `CLAIM:` contains a relevant verbatim passage; a paraphrased assertion and the evidence assessment have separate labels. Local passage alignment handles wording variations and adjacent context, preserves negation, and rejects ambiguous matches or missing numeric anchors. Unmatched assertions stay labeled paraphrases with a button opening the shared original text instead of repeating the entire post. Preceding context for pronoun-led claims expands on demand. Image interpretations are not presented as verified quotes. The original item and score math expand on demand; claim/source details remain accessible on desktop and mobile without new processing.
+- Feed posts, bookmarks, ranked posts and comments highlight reviewed passages by harm/factuality family, with graded tint and an expandable color key. Hover opens a passage preview; click, Enter, Space or tap opens only that passage’s findings, verdicts and citations. Links stay clickable, long posts still expand, and Escape/close restores focus. Harm tint inherits the saved item’s content-harm level; individual sentence scores are not available. Unverified claims and possible findings remain explicitly uncertain. See [passage highlights](../docs/passage-highlights.md) for mapping and limitations. These controls reuse saved reviews without additional API calls.
+- Score explanations, calculations, harm findings, limitations, fact-check reasoning and ranking reasons start collapsed. The score, verdict, short takeaway, original claim passages, citation links and evidence-gap notice remain visible. “Why this score” opens the explanation directly. Disclosure controls use keyboard/touch and make no API requests; reopening a review restores its concise defaults. Hover previews omit calculation paragraphs, and longer feed briefs show two lines with the full text in the review.
+
+- Feed search searches loaded posts; bookmarks are saved in this browser.
+- Opening a thread retrieves the first 100 chronological comments through the unscored candidate API. Whole-message routine replies without attachments are skipped, using the shared catalog in `app/comment_policy.json`. Only identified harmful comments appear, with 10 visible initially; “Show more” reveals additional harmful matches. Counts disclose retrieval, exclusions, completion and failures. Unavailable reviews can be retried without displaying them as harm findings.
+- Hover a meter for a preview. Click, tap, or press Enter for the full explanation and cited sources. Escape closes dialogs and restores focus.
+- Review dialogs show the full original post in one scrolling body. Long text grows naturally instead of being clipped into a small nested scroll box; the close and recheck controls remain visible on desktop, mobile, and short screens.
+- The meter uses the `impact-v2` grading policy: disputed claims start at 30 points, mixed at 20, with each additional distinct cited claim's contribution halved. An eligible presidential post receives a separate 50% authority/potential-reach adjustment on identified risk. The original source check and citations are reused; actual audience size is unknown. Details expose all components, claim weights, evidence gaps, the grading date and any cap. Critical scores require an already-critical direct-content assessment; otherwise the derived ceiling is 69. These are product weights, not calibrated probabilities.
+- Unverified claims receive no falsehood penalty. Unverified claims or partial coverage produce an evidence-gap notice. Zero identified points with an evidence gap displays “Risk unresolved” instead of a green/minimal score.
+- “Regrade saved scores” in the feed header and “Regrade saved score” in a review use cached evidence only. They never trigger model calls, searches or image analysis. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” remains the separate, explicit fresh-analysis action.
+- A pending/failed fact check labels the meter “Content only.” Failed rechecks retain the previous complete score, evidence, and matching breakdown together with a failure notice. Successful compositions reuse durable server caches; composition reuses the completed contextual review. The contextual-harm-v2 evidence extraction persists without routine expiry; impact-v2 regrading does not invalidate it.
+- Completed reviews show their original check date. “Recheck sources” explicitly requests fresh work; ordinary navigation reuses saved results. Failed reviews have a retry control and never imply zero harm.
+- Contextual findings show exact passages or image evidence, targets, interpretation, certainty, citations, campaign scope and material limitations. Coded hate and dog-whistle interpretations require context; duplicate text alone is not proof of coordination, and falsehood alone is not deceptive intent.
+- Full text, supplied parent/repetition context and images participate in one combined harm/source review. Video/audio are displayed when supported but are not analyzed as images. Unsupported or failed assessments remain explicit.
+- The UI identifies itself as an independent reader. It does not implement authentication or post/like/follow actions.
+
+Visual reference: the local public-SPA archive at `../../../webpack/unpacked/src/` (collected 2026-10-31), including layout/color tokens. TruthSorta uses its own wordmark and icon. Inter is supplied through `@fontsource/inter`; UI icons use Lucide. The implementation is independent of the archived application's authentication and account code.
+
+No deployment occurs from build/test commands. Publish the frontend and matching API only during an explicitly requested rollout, preserving server credentials and cached data.
+# Free review behavior
+
+The reader first checks `GET /reviews/{item_id}`. Only missing results are submitted
+to `/review`, with the item's own ID and its root post ID. A cache outage does not
+trigger new inference. Completed reviews retain their original model/check date;
+provider changes do not reprocess the feed. Exact evidence passages are expandable
+under each checked claim when the backend supplies matched quotations.
+
+Free quotas can leave new items pending/unavailable while saved reviews keep
+working. The reader shows the quota state, never a completed zero-harm score for
+missing analysis. Retry is explicit; there is no automatic paid fallback.
+“Regrade saved score” uses saved evidence; “Recheck sources” explicitly spends
+new provider quota. Backend configuration is documented in `../docs/reviews.md`.

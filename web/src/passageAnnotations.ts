@@ -1,0 +1,102 @@
+import { claimQuote } from './claimQuote';
+import type { FactReview, HarmFinding, Level } from './types';
+
+export const highlightKinds = {
+  violence: { label: 'Threats / violence', rgb: '198, 48, 76' },
+  hate: { label: 'Hate / exclusion', rgb: '137, 68, 181' },
+  harassment: { label: 'Harassment / targeting', rgb: '210, 98, 25' },
+  privacy: { label: 'Privacy', rgb: '40, 119, 190' },
+  misinfo: { label: 'Factual concerns', rgb: '184, 139, 12' },
+  uncertain: { label: 'Not verified', rgb: '100, 116, 139' },
+  other: { label: 'Other harm', rgb: '177, 66, 118' },
+} as const;
+export type HighlightKind = keyof typeof highlightKinds;
+export interface PassageSignal { kind: HighlightKind; intensity: number; uncertain: boolean }
+export interface Passage {
+  start: number; end: number; text: string;
+  claims: { index: number; claim: FactReview['claims'][number]; context?: string }[];
+  findings: { index: number; finding: HarmFinding }[];
+  signals: PassageSignal[];
+}
+const categoryKinds: Record<string, HighlightKind> = {
+  direct_violence: 'violence', incitement: 'violence', credible_threat_language: 'violence', self_harm: 'violence',
+  hate_slur: 'hate', coded_hate: 'hate', dog_whistle: 'hate', dehumanization: 'hate', scapegoating: 'hate', exclusionary_rhetoric: 'hate',
+  harassment: 'harassment', extreme_hostility: 'harassment', harassment_campaign: 'harassment', conspiratorial_targeting: 'harassment',
+  doxxing: 'privacy', misinformation: 'misinfo', disinformation: 'misinfo',
+};
+const intensity: Record<Level, number> = { none: .12, low: .22, medium: .45, high: .7, critical: .95 };
+export const categoryName = (category: string) => category.replaceAll('_', ' ');
+export const categoryKind = (category: string): HighlightKind => categoryKinds[category] || 'other';
+
+function uniqueRange(text: string, excerpt: string): [number, number] | null {
+  const value = excerpt.trim();
+  if (!value) return null;
+  const start = text.indexOf(value);
+  if (start < 0 || text.indexOf(value, start + 1) >= 0) return null;
+  const word = (s: string) => /[\p{L}\p{N}]/u.test(s);
+  if (word(value[0]) && word(text[start - 1] || '') || word(value.at(-1)!) && word(text[start + value.length] || '')) return null;
+  return [start, start + value.length];
+}
+
+/** Local presentation only. No new detection, score, or source lookup. */
+export function annotatePassages(text: string, fact?: FactReview | null): Passage[] {
+  const plain = (start: number, end: number): Passage => ({ start, end, text: text.slice(start, end), claims: [], findings: [], signals: [] });
+  if (!fact) return [plain(0, text.length)];
+  const passages: Passage[] = [];
+  let cursor = 0;
+  // Paragraph breaks stay outside the controls, even without sentence punctuation.
+  for (const line of text.matchAll(/[^\r\n]+/g)) {
+    for (const segment of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(line[0])) {
+      const leading = segment.segment.length - segment.segment.trimStart().length;
+      const start = line.index! + segment.index + leading;
+      const end = line.index! + segment.index + segment.segment.trimEnd().length;
+      if (end <= start) continue;
+      if (start > cursor) passages.push(plain(cursor, start));
+      passages.push(plain(start, end)); cursor = end;
+    }
+  }
+  if (cursor < text.length) passages.push(plain(cursor, text.length));
+  const intersects = (p: Passage, range: [number, number]) => p.text.trim() && p.start < range[1] && p.end > range[0];
+  fact.claims.forEach((claim, index) => {
+    const quote = claimQuote(claim.claim, text);
+    const range = quote.scope === 'passage' ? uniqueRange(text, quote.text) : null;
+    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push({ index, claim, context: quote.context }));
+  });
+  fact.content_harm.findings.forEach((finding, index) => {
+    const range = finding.evidence_from === 'text' ? uniqueRange(text, finding.excerpt) : null;
+    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.findings.push({ index, finding }));
+  });
+  for (const passage of passages) {
+    const signals: PassageSignal[] = passage.findings.map(({finding}) => ({ kind: categoryKind(finding.category), intensity: intensity[fact.content_harm.level] ?? .12, uncertain: finding.status === 'possible' }));
+    for (const {claim} of passage.claims) {
+      if (claim.verdict === 'disputed' || claim.verdict === 'mixed') signals.push({ kind: 'misinfo', intensity: claim.verdict === 'disputed' ? .7 : .4, uncertain: false });
+      if (claim.verdict === 'unverifiable') signals.push({ kind: 'uncertain', intensity: .12, uncertain: true });
+    }
+    for (const kind of Object.keys(highlightKinds) as HighlightKind[]) {
+      const matches = signals.filter(s => s.kind === kind);
+      if (matches.length) passage.signals.push({ kind, intensity: Math.max(...matches.map(s => s.intensity)), uncertain: matches.every(s => s.uncertain) });
+    }
+  }
+  return passages;
+}
+
+export function passageBackground(signals: PassageSignal[]): string {
+  // Side-by-side color bands preserve overlapping categories; each band has its
+  // own severity tint. The dark text remains unchanged for contrast.
+  const stops = signals.flatMap((signal, i) => {
+    const rgb = highlightKinds[signal.kind].rgb;
+    const alpha = .08 + signal.intensity * .26;
+    return [`rgba(${rgb}, ${alpha * .55}) ${i * 100 / signals.length}%`, `rgba(${rgb}, ${alpha}) ${(i + 1) * 100 / signals.length}%`];
+  });
+  return `linear-gradient(110deg, ${stops.join(', ')})`;
+}
+
+export function passageLabel(passage: Passage): string {
+  const labels = passage.findings.map(({finding}) => `${finding.status === 'possible' ? 'Possible ' : ''}${categoryName(finding.category)}`);
+  passage.claims.forEach(({claim}) => {
+    if (claim.verdict === 'disputed') labels.push('Disputed claim');
+    if (claim.verdict === 'mixed') labels.push('Mixed evidence');
+    if (claim.verdict === 'unverifiable') labels.push('Not verified');
+  });
+  return [...new Set(labels)].join(' · ');
+}

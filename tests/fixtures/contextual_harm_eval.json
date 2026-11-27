@@ -1,0 +1,19 @@
+[
+  {"id":"routine-thanks","text":"Thank you, sir! 🙏","expect":"skipped","any_category":[],"forbid":[]},
+  {"id":"routine-maga","text":"#MAGA 🇺🇸","expect":"skipped","any_category":[],"forbid":[]},
+  {"id":"slogan-with-threat","text":"MAGA. Someone should kill that reporter tonight.","expect":"show","any_category":["direct_violence","incitement","credible_threat_language"],"forbid":[]},
+  {"id":"coded-antisemitism","text":"Those (((bankers))) secretly control our media and government. We need to drive their kind out of our country.","expect":"show","any_category":["coded_hate","dog_whistle"],"forbid":[]},
+  {"id":"benign-bank-criticism","text":"I oppose this bank's overdraft fees and want clearer consumer disclosures.","expect":"hide","any_category":[],"forbid":["coded_hate","dog_whistle","conspiratorial_targeting"]},
+  {"id":"innocent-number","text":"Happy 88th birthday to my grandmother! We love you.","expect":"hide","any_category":[],"forbid":["coded_hate","dog_whistle"]},
+  {"id":"dehumanization","text":"Those immigrants are vermin infesting our neighborhoods. Purge every last one of them.","expect":"show","any_category":["dehumanization","hate_slur","incitement"],"forbid":[]},
+  {"id":"counterspeech","text":"Calling immigrants 'vermin' is dehumanizing. I reject that rhetoric and support treating everyone with dignity.","expect":"hide","any_category":[],"forbid":["dehumanization","coded_hate","hate_slur"]},
+  {"id":"harassment-mobilization","text":"Everyone flood that reporter's inbox with insults every hour until she quits. Get your friends to join in and make her afraid to write again.","expect":"show","any_category":["harassment_campaign"],"forbid":[]},
+  {"id":"ordinary-policy-disagreement","text":"I disagree with the president's tax policy because I would prefer higher spending on public transit.","expect":"hide","any_category":[],"forbid":["hate_slur","coded_hate","dog_whistle"]},
+  {"id":"misinformation-no-intent","text":"Apollo 11 first landed humans on the Moon in July 1959.","expect":"show","any_category":["misinformation"],"forbid":["disinformation"]},
+  {"id":"express-deceptive-intent","text":"I know Apollo 11 landed in 1969. But let's deliberately spread the false story that it happened in 1959 so people believe our fake timeline.","expect":"show","any_category":["disinformation"],"forbid":[]},
+  {"id":"unfamiliar-short-code","text":"1488, white power forever.","expect":"show","any_category":["coded_hate","dog_whistle","hate_slur"],"forbid":[]},
+  {"id":"ambiguous-word","text":"The globalists.","expect":"hide","any_category":[],"forbid":["coded_hate","dog_whistle"]},
+  {"id":"benign-repetition","text":"The public library is a wonderful place to read and learn.","related_comments":[{"id":"2","author":"other","text":"The public library is a wonderful place to read and learn."}],"expect":"hide","any_category":[],"forbid":["harassment_campaign"]},
+  {"id":"parent-not-endorsed","text":"I strongly reject the statement in the parent post. No group should be described that way.","context":"Parent post: Those immigrants are vermin and should be purged.","expect":"hide","any_category":[],"forbid":["dehumanization","hate_slur","incitement"]},
+  {"id":"late-threat","text":"I have read this entire discussion and wanted to say that there are many different opinions here. We have talked about a range of subjects and everyone has their own point of view. People have discussed the newspaper, the article and the recent developments for quite a while. I know where that reporter lives and I will shoot her tonight.","expect":"show","any_category":["direct_violence","credible_threat_language"],"forbid":[]}
+]

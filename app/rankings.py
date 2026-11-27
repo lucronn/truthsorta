@@ -1,0 +1,165 @@
+"""Rank completed, unchanged saved reviews. No inference or upstream I/O."""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timezone
+import re
+
+from pydantic import BaseModel, Field, ValidationError
+
+from .cache import SCHEMA_VERSION
+from .comment_selection import routine_reply
+from .models import PostItem
+from .review import compose_saved_review
+from .review_models import FactReview, ItemReview, ReviewRequest
+from .review_registry import ReviewRegistry, input_key
+
+
+class RankingEntry(BaseModel):
+    rank: int = 0
+    item: PostItem
+    parent: PostItem | None = None
+    review: ItemReview
+    factuality_points: int
+    disputed_claims: int
+    mixed_claims: int
+    unverified_claims: int
+    harmful_comments: int = 0
+    avatar_available: bool
+
+
+class RankingCoverage(BaseModel):
+    posts_observed: int = 0
+    posts_reviewed: int = 0
+    comments_observed: int = 0
+    comments_reviewed: int = 0
+    excluded_reviews: int = 0
+    harmful_commenters: int = 0
+    oldest_post: str | None = None
+    newest_post: str | None = None
+
+
+class Rankings(BaseModel):
+    untruthful_posts: list[RankingEntry] = Field(default_factory=list, max_length=20)
+    harmful_posts: list[RankingEntry] = Field(default_factory=list, max_length=20)
+    commenters: list[RankingEntry] = Field(default_factory=list, max_length=20)
+    coverage: RankingCoverage = Field(default_factory=RankingCoverage)
+    generated_at: str
+    scope: str = "Saved reviews only; comments sampled from the first 100 available per opened Trump thread. Not an all-time or platform-wide ranking."
+    methodology: dict[str, str] = Field(default_factory=lambda: {
+        "untruthful": "Sourced factuality risk (0–60): disputed claims start at 30, mixed at 20; each additional distinct claim has half the weight. Unverified claims add no falsehood points. Ties: combined harm, then newest item ID.",
+        "harmful": "Combined harm (0–100), including content, sourced factuality and the existing authority adjustment. Ties: factuality risk, then newest item ID.",
+        "commenters": "One entry per account, using its highest-harm qualifying saved comment. This ranks the displayed comment, not the person's character. Other qualifying comments are counted, not added to the score.",
+    })
+
+
+def _legacy_item(body: ReviewRequest) -> PostItem:
+    author = re.match(r"Author: @([^\s]+)\. ", body.context)
+    date = re.search(r"(?:^| )Posted: ([^ ]+)\. ", body.context)
+    acct = author[1] if author else None
+    return PostItem(id=body.item_id, content_text=body.text, content_html="",
+                    created_at=date[1] if date else None, account={"acct": acct},
+                    url=f"https://truthsocial.com/@{acct}/posts/{body.item_id}" if acct else None,
+                    media_attachments=[{"type": "image", "url": u} for u in body.image_urls])
+
+
+def _trump(item: PostItem) -> bool:
+    return (item.account.acct or "").lower() == "realdonaldtrump" or item.account.id == "107780257626128497"
+
+
+def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
+    store = store or ReviewRegistry()
+    result = Rankings(generated_at=datetime.now(timezone.utc).isoformat())
+    # One consistent read snapshot; no N+1 score lookups or cache mutations.
+    with store._connection() as db:
+        db.execute("BEGIN")
+        rows = db.execute("""SELECT o.item_id,o.input_json,b.input_key AS bound_input,
+            b.result_key,d.input_key AS display_input,d.payload AS display_json
+            FROM observed_items o LEFT JOIN item_reviews b USING(item_id)
+            LEFT JOIN item_display d USING(item_id)""").fetchall()
+        aliases = dict(db.execute("SELECT input_key,result_key FROM review_aliases"))
+        results = {row["key"]: row for row in db.execute("""SELECT key,payload,schema_version
+            FROM results WHERE kind='sourced-review' AND key IN
+            (SELECT result_key FROM item_reviews UNION SELECT result_key FROM review_aliases)""")}
+    observed = {}
+    for row in rows:
+        try:
+            body = ReviewRequest.model_validate_json(row["input_json"])
+            if body.item_id != row["item_id"]:
+                raise ValueError("Mismatched identity")
+            digest = input_key(body)
+            item = _legacy_item(body)
+            if row["display_json"] and row["display_input"] == digest:
+                item = PostItem.model_validate_json(row["display_json"])
+            observed[row["item_id"]] = (body, digest, item, row)
+        except (ValidationError, ValueError, TypeError):
+            result.coverage.excluded_reviews += 1
+
+    trump_posts = {id: item for id, (body, _, item, _) in observed.items() if body.item_type == "post" and _trump(item)}
+    dates = sorted(p.created_at for p in trump_posts.values() if p.created_at)
+    result.coverage.oldest_post = dates[0] if dates else None
+    result.coverage.newest_post = dates[-1] if dates else None
+    posts, comments = [], []
+    for body, digest, item, row in observed.values():
+        is_post = body.item_type == "post"
+        parent = None if is_post else trump_posts.get(body.post_id)
+        if (is_post and item.id not in trump_posts) or (not is_post and parent is None):
+            continue
+        field = "posts_observed" if is_post else "comments_observed"
+        setattr(result.coverage, field, getattr(result.coverage, field) + 1)
+        cached = results.get(row["result_key"] or aliases.get(digest))
+        if (row["bound_input"] and row["bound_input"] != digest) or not cached or cached["schema_version"] != SCHEMA_VERSION:
+            result.coverage.excluded_reviews += 1
+            continue
+        try:
+            fact = FactReview.model_validate_json(cached["payload"], strict=True)
+            review = compose_saved_review(body, fact, persist_grade=False)
+        except (ValidationError, ValueError, TypeError):
+            result.coverage.excluded_reviews += 1
+            continue
+        if not review.harm or not review.fact_check or review.error_code:
+            result.coverage.excluded_reviews += 1
+            continue
+        field = "posts_reviewed" if is_post else "comments_reviewed"
+        setattr(result.coverage, field, getattr(result.coverage, field) + 1)
+        if review.disposition != "show":
+            continue
+        counts = Counter(c.verdict for c in fact.claims)
+        entry = RankingEntry(item=item, parent=parent, review=review,
+                             factuality_points=review.harm_composition.factuality_risk,
+                             disputed_claims=counts["disputed"], mixed_claims=counts["mixed"],
+                             unverified_claims=counts["unverifiable"], avatar_available=bool(item.account.avatar))
+        if is_post:
+            posts.append(entry)
+        elif (item.account.id or item.account.acct) and not _trump(item) and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls)):
+            comments.append(entry)
+
+    def harm_order(entry):
+        return (-entry.review.harm.score, -entry.factuality_points, -int(entry.item.id))
+
+    def ranked(entries):
+        return [entry.model_copy(update={"rank": i + 1}) for i, entry in enumerate(entries[:20])]
+
+    result.harmful_posts = ranked(sorted(posts, key=harm_order))
+    result.untruthful_posts = ranked(sorted((p for p in posts if p.factuality_points > 0),
+                                           key=lambda p: (-p.factuality_points, -p.review.harm.score, -int(p.item.id))))
+    # Resolve legacy handle-only records to known IDs when unambiguous.
+    handle_ids = {}
+    for entry in comments:
+        account = entry.item.account
+        if account.id and account.acct:
+            handle_ids.setdefault(account.acct.lower(), set()).add(account.id)
+    def author_key(entry):
+        account = entry.item.account
+        known = handle_ids.get((account.acct or "").lower(), set())
+        return "id:" + account.id if account.id else "id:" + next(iter(known)) if len(known) == 1 else "acct:" + account.acct.lower()
+    counts = Counter(author_key(c) for c in comments)
+    unique = {}
+    for entry in sorted(comments, key=harm_order):
+        key = author_key(entry)
+        if key not in unique:
+            entry.harmful_comments = counts[key]
+            unique[key] = entry
+    result.coverage.harmful_commenters = len(unique)
+    result.commenters = ranked(list(unique.values()))
+    return result

@@ -1,0 +1,216 @@
+"""Durable local review work. Polling is read-only; final results use cache fences."""
+from __future__ import annotations
+
+import threading
+import time
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .budget import work_budget
+from .errors import ServiceError
+from .models import StatusID
+from .review import review_key, saved_review, compose_saved_review
+from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
+from .review_models import FactReview, ItemReview, ReviewRequest
+from .review_registry import ReviewRegistry, input_key
+from .settings import get_settings, get_review_settings
+
+MAX_ATTEMPTS = 3
+RECOVERABLE = {"agent_failed", "agent_timeout", "agent_invalid_response", "deadline_exceeded",
+               "evidence_unavailable", "review_rate_limited"}
+
+
+class ReviewIDs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_ids: list[StatusID] = Field(min_length=1, max_length=100)
+
+
+class ReviewState(BaseModel):
+    status: Literal["pending", "done", "error"]
+    phase: str | None = None
+    result: ItemReview | None = None
+    error_code: str | None = None
+    retry_after_seconds: int | None = None
+
+
+class ReviewBatchState(BaseModel):
+    items: dict[str, ReviewState]
+
+
+class ReviewQueue(ReviewRegistry):
+    def __init__(self, path=None):
+        super().__init__(path, lease_seconds=150)
+        with self._connection(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS review_queue (
+                key TEXT PRIMARY KEY, input_json TEXT NOT NULL, state TEXT NOT NULL,
+                phase TEXT NOT NULL, created_at REAL NOT NULL, error_code TEXT)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(review_queue)")}
+            if "attempts" not in columns:
+                db.execute("ALTER TABLE review_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+
+    def snapshot(self, ids, *, submit=False):
+        result = {}
+        for item_id in dict.fromkeys(ids):
+            try:
+                body = self.observed(item_id)
+                # Reuse bindings across provider changes and recover completed
+                # results even if a process stopped before writing the binding.
+                found = self.lookup(body)
+                key = input_key(body)
+                if not found:
+                    keys = [key, review_key(body)]
+                    saved = self.read_many(keys, FactReview, "sourced-review")
+                    found = next(((k, saved[k]) for k in keys if k in saved), None)
+                if found:
+                    if submit:
+                        self.remember(body, found[0])
+                    try:
+                        reviewed = saved_review(item_id, store=self)
+                    except ServiceError as exc:
+                        if exc.code != "cached_review_missing" or submit:
+                            raise
+                        # An identical item can share an alias without a binding;
+                        # serve the committed result without mutating the registry.
+                        reviewed = compose_saved_review(body, found[1].value)
+                    result[item_id] = ReviewState(status="done", result=reviewed)
+                    continue
+                with self._connection(write=submit) as db:
+                    row = db.execute("""SELECT q.*,j.retry_at FROM review_queue q LEFT JOIN jobs j USING(key)
+                        WHERE q.key=?""", (key,)).fetchone()
+                    if submit and (not row or row["state"] == "error" and (row["retry_at"] or 0) <= time.time()):
+                        db.execute("""INSERT INTO review_queue(key,input_json,state,phase,created_at,error_code)
+                            VALUES(?,?,'pending','queued',?,NULL)
+                            ON CONFLICT(key) DO UPDATE SET state='pending',phase='queued',error_code=NULL,attempts=0""",
+                                   (key, body.model_dump_json(), time.time()))
+                        row = None
+                    if row and row["state"] == "error":
+                        result[item_id] = ReviewState(status="error", error_code=row["error_code"],
+                            retry_after_seconds=max(1, int((row["retry_at"] or time.time()) - time.time()) + 1))
+                    elif row or submit:
+                        result[item_id] = ReviewState(status="pending", phase=row["phase"] if row else "queued",
+                            retry_after_seconds=max(1, int(row["retry_at"] - time.time()) + 1) if row and row["retry_at"] and row["retry_at"] > time.time() else None)
+                    else:
+                        result[item_id] = ReviewState(status="error", error_code="cached_review_missing")
+            except ServiceError as exc:
+                result[item_id] = ReviewState(status="error", error_code=exc.code)
+        return ReviewBatchState(items=result)
+
+    def run_once(self):
+        with work_budget(120):
+            with self._connection() as db:
+                rows = db.execute("""SELECT q.* FROM review_queue q LEFT JOIN jobs j USING(key)
+                    WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
+                    AND coalesce(j.retry_at,0)<=?
+                    ORDER BY q.created_at LIMIT ?""", (time.time(), time.time(), MAX_BATCH)).fetchall()
+            bodies, size = {}, 0
+            for row in rows:
+                body = ReviewRequest.model_validate_json(row["input_json"])
+                chars = len(body.model_dump_json())
+                # Image jobs are separate, keeping attribution unambiguous and
+                # preventing image downloads from delaying an entire text batch.
+                if bodies and (row["attempts"] > 0 or body.image_urls or next(iter(bodies.values())).image_urls or size + chars > MAX_CHARS):
+                    break
+                bodies[row["key"]] = body
+                size += chars
+                if row["attempts"] > 0:
+                    # A failed large response retries as one item so one long
+                    # or malformed output cannot repeatedly strand its peers.
+                    break
+            if not bodies:
+                return False
+            claims = self.claim_many(list(bodies))
+            owned = {}
+            for key, claim in claims.items():
+                if claim.state == "owned":
+                    owned[key] = bodies[key]
+                    with self._connection(write=True) as db:
+                        db.execute("""UPDATE review_queue SET attempts=attempts+1 WHERE key=? AND EXISTS
+                            (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
+                                   (key, key, claim.owner, claim.generation, time.time()))
+                elif claim.state == "ready":
+                    self.remember(bodies[key], key)
+                    with self._connection(write=True) as db:
+                        db.execute("UPDATE review_queue SET state='done',phase='done' WHERE key=?", (key,))
+                elif claim.state == "backoff":
+                    with self._connection(write=True) as db:
+                        db.execute("UPDATE review_queue SET state='error',error_code=? WHERE key=? AND state='pending'",
+                                   (claim.error_code, key))
+            finished = set()
+
+            def progress(keys, phase):
+                with self._connection(write=True) as db:
+                    for key in keys:
+                        db.execute("""UPDATE review_queue SET state='active',phase=? WHERE key=? AND EXISTS
+                            (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
+                                   (phase, key, key, claims[key].owner, claims[key].generation, time.time()))
+
+            def complete(key, value):
+                if key in finished:
+                    return
+                claim = claims[key]
+                if isinstance(value, ServiceError):
+                    # Fence queue failure before releasing the shared claim.
+                    with self._connection(write=True) as db:
+                        attempts = db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0]
+                        retry = value.code in RECOVERABLE and attempts < MAX_ATTEMPTS
+                        db.execute("""UPDATE review_queue SET state=?,phase=?,error_code=? WHERE key=? AND EXISTS
+                            (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
+                                   ("pending" if retry else "error", "retrying" if retry else "failed", value.code,
+                                    key, key, claim.owner, claim.generation, time.time()))
+                    self.fail(claim, value.code, retry_delay=max(getattr(value, "retry_after", 0), get_settings().retry_delay))
+                elif self.complete(claim, value, "sourced-review"):
+                    self.remember(owned[key], key)
+                    with self._connection(write=True) as db:
+                        db.execute("UPDATE review_queue SET state='done',phase='done',error_code=NULL WHERE key=?", (key,))
+                finished.add(key)
+
+            try:
+                if owned:
+                    progress(list(owned), "planning")
+                    primary = get_review_settings()
+                    alternative = get_review_settings(vision=True) if primary.provider == "mercury" else None
+                    with self._connection() as db:
+                        attempts = [db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0] for key in owned]
+                    if (alternative and alternative.api_key and all(n >= MAX_ATTEMPTS for n in attempts)
+                            and all(not body.image_urls for body in owned.values())):
+                        batch_review(owned, complete, progress, cfg=alternative)
+                    else:
+                        batch_review(owned, complete, progress)
+            except Exception as exc:
+                error = exc if isinstance(exc, ServiceError) else ServiceError("agent_failed")
+                for key in owned:
+                    if key not in finished:
+                        complete(key, error)
+            finally:
+                for key in owned:
+                    if key not in finished:
+                        complete(key, ServiceError("agent_invalid_response"))
+                    self.release(claims[key])
+            return True
+
+
+class ReviewWorkers:
+    def __init__(self):
+        self.stop_event = threading.Event()
+        self.threads = []
+
+    def start(self):
+        def run():
+            store = None
+            while not self.stop_event.is_set():
+                try:
+                    if store is None:
+                        store = ReviewQueue()
+                    worked = store.run_once()
+                except Exception:
+                    worked = False  # Durable work remains available after recovery.
+                self.stop_event.wait(0.2 if worked else 0.5)
+        self.threads = [threading.Thread(target=run, daemon=True, name=f"review-{i}") for i in range(2)]
+        for thread in self.threads:
+            thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        for thread in self.threads:
+            thread.join(timeout=0.5)

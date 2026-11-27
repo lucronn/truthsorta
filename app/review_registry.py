@@ -1,0 +1,197 @@
+"""Observed item identities and append-only review revisions; never fetch Truth."""
+from __future__ import annotations
+
+import json
+import time
+
+from .cache import ResultCache, StoredResult, cache_key
+from .errors import CacheError, ServiceError
+from .images import image_identities, validate_images
+from .models import PostItem
+from .review_models import FactReview, ReviewRequest
+from .settings import get_settings
+
+
+def inputs(body: ReviewRequest) -> dict:
+    value = {"text": body.text, "context": body.context, "images": image_identities(body.image_urls),
+             "item_type": body.item_type, "media_present": body.media_present}
+    if not body.item_id and body.related_comments:
+        value["related_comments"] = [item.model_dump() for item in body.related_comments]
+    return value
+
+
+def input_key(body: ReviewRequest) -> str:
+    # Peer samples can grow on a rescrape; they must not repeatedly spend quota.
+    # The original sample remains in the stored input/provenance.
+    return cache_key("review-input", {"version": 1}, inputs(body))
+
+
+def observed_input(item: PostItem, parent: PostItem | None = None) -> ReviewRequest:
+    context = (f"Author: @{item.account.acct}. " if item.account.acct else "")
+    context += f"Posted: {item.created_at}. " if item.created_at else ""
+    if parent:
+        context += f"Parent post: {parent.content_text}"
+    if len(context) > 4000:
+        context = context[:3940] + " [Parent context truncated to fit the review limit.]"
+    images = []
+    for media in item.media_attachments:
+        url = media.url or media.preview_url
+        if media.type != "image" or not url:
+            continue
+        try:
+            url = validate_images([url])[0]
+        except ValueError:
+            continue
+        if url not in images:
+            images.append(url)
+    return ReviewRequest(item_id=item.id, post_id=parent.id if parent else item.id,
+                         text=item.content_text, context=context, image_urls=images[:4],
+                         item_type="comment" if parent else "post", media_present=bool(item.media_attachments),
+                         related_comments=getattr(item, "related_comments", []))
+
+
+class ReviewRegistry(ResultCache):
+    def __init__(self, path=None, **kwargs):
+        super().__init__(path or get_settings().cache_path, **kwargs)
+        with self._connection(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS observed_items (
+                item_id TEXT PRIMARY KEY, input_json TEXT NOT NULL, observed_at REAL NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS review_aliases (
+                input_key TEXT PRIMARY KEY, result_key TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS item_reviews (
+                item_id TEXT PRIMARY KEY, input_key TEXT NOT NULL, result_key TEXT NOT NULL,
+                input_json TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS review_history (
+                result_key TEXT NOT NULL, generation INTEGER NOT NULL, payload TEXT NOT NULL,
+                completed_at REAL NOT NULL, PRIMARY KEY(result_key,generation))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS item_display (
+                item_id TEXT PRIMARY KEY, input_key TEXT NOT NULL, payload TEXT NOT NULL)""")
+
+    def observe(self, bodies: list[ReviewRequest], items: list[PostItem] | None = None) -> None:
+        displays = {item.id: item for item in (items or [])}
+        with self._connection(write=True) as db:
+            for body in bodies:
+                if not body.item_id:
+                    raise ValueError("Observed items require IDs")
+                db.execute("""INSERT INTO observed_items VALUES(?,?,?) ON CONFLICT(item_id)
+                    DO UPDATE SET input_json=excluded.input_json,observed_at=excluded.observed_at""",
+                           (body.item_id, body.model_dump_json(), time.time()))
+                if body.item_id in displays:
+                    self._display(db, body, displays[body.item_id])
+
+    @staticmethod
+    def _display(db, body: ReviewRequest, item: PostItem) -> None:
+        if item.id != body.item_id or item.content_text != body.text:
+            raise ValueError("Display metadata must match observed input")
+        # Never retain upstream raw payloads or HTML in this public view.
+        value = PostItem.model_validate(item.model_dump()).model_copy(update={"raw": None, "content_html": ""})
+        previous = db.execute("SELECT input_key,payload FROM item_display WHERE item_id=?", (item.id,)).fetchone()
+        if previous and previous["input_key"] == input_key(body):
+            old = PostItem.model_validate_json(previous["payload"])
+            # Older captures omitted profile pictures; don't erase richer metadata.
+            account = {**old.account.model_dump(), **value.account.model_dump(exclude_none=True)}
+            value.account = type(value.account).model_validate(account)
+        db.execute("""INSERT INTO item_display VALUES(?,?,?) ON CONFLICT(item_id)
+            DO UPDATE SET input_key=excluded.input_key,payload=excluded.payload""",
+                   (item.id, input_key(body), value.model_dump_json()))
+
+    def backfill_display(self, items: list[PostItem]) -> int:
+        """Fill compatible public metadata without replacing canonical inputs/results."""
+        count = 0
+        with self._connection(write=True) as db:
+            for item in items:
+                row = db.execute("SELECT input_json FROM observed_items WHERE item_id=?", (item.id,)).fetchone()
+                if not row:
+                    continue
+                body = ReviewRequest.model_validate_json(row[0])
+                if item.content_text != body.text:
+                    continue
+                # Captures must agree with ingestion attribution, not just the ID.
+                author = f"Author: @{item.account.acct}. " if item.account.acct else ""
+                if not author or not body.context.startswith(author):
+                    continue
+                candidate = observed_input(item)
+                if not body.context.startswith(candidate.context):
+                    continue
+                if candidate.image_urls != body.image_urls or candidate.media_present != body.media_present:
+                    continue
+                self._display(db, body, item)
+                count += 1
+        return count
+
+    def observed(self, item_id: str) -> ReviewRequest:
+        with self._connection() as db:
+            row = db.execute("SELECT input_json FROM observed_items WHERE item_id=?", (item_id,)).fetchone()
+        if not row:
+            raise ServiceError("review_item_unknown")
+        try:
+            return ReviewRequest.model_validate_json(row[0])
+        except ValueError:
+            raise CacheError("cache_invalid") from None
+
+    def canonical(self, body: ReviewRequest) -> ReviewRequest:
+        if not body.item_id:
+            if body.post_id:
+                raise ServiceError("review_item_mismatch")
+            return body
+        observed = self.observed(body.item_id)
+        if (body.post_id and observed.post_id != body.post_id) or any(
+            getattr(observed, name) != getattr(body, name)
+            for name in ("text", "image_urls", "item_type", "media_present")
+        ):
+            raise ServiceError("review_item_mismatch")
+        # Attribution and peer context come from ingestion, not a public caller.
+        return observed.model_copy(update={"use_cache": body.use_cache, "regrade_only": body.regrade_only})
+
+    def lookup(self, body: ReviewRequest) -> tuple[str, StoredResult] | None:
+        digest = input_key(body)
+        with self._connection() as db:
+            bound = db.execute("SELECT * FROM item_reviews WHERE item_id=?", (body.item_id,)).fetchone() if body.item_id else None
+            if bound and bound["input_key"] != digest:
+                if body.use_cache or body.regrade_only:
+                    raise ServiceError("review_content_changed")
+                return None
+            alias = db.execute("SELECT result_key FROM review_aliases WHERE input_key=?", (digest,)).fetchone()
+        key = bound["result_key"] if bound else alias[0] if alias else None
+        if not key:
+            return None
+        row = self.read_many([key], FactReview, "sourced-review").get(key)
+        if row is None:
+            raise CacheError("cache_invalid")
+        return key, row
+
+    def remember(self, body: ReviewRequest, key: str, *, refresh=False) -> None:
+        with self._connection(write=True) as db:
+            row = db.execute("SELECT * FROM results WHERE key=? AND kind='sourced-review'", (key,)).fetchone()
+            if not row:
+                raise CacheError("cache_invalid")
+            db.execute("INSERT OR IGNORE INTO review_history VALUES(?,?,?,?)",
+                       (key, row["generation"], row["payload"], row["completed_at"]))
+            digest = input_key(body)
+            suffix = "DO UPDATE SET result_key=excluded.result_key" if refresh else "DO NOTHING"
+            db.execute("INSERT INTO review_aliases VALUES(?,?) ON CONFLICT(input_key) " + suffix, (digest, key))
+            if body.item_id:
+                suffix = ("DO UPDATE SET input_key=excluded.input_key,result_key=excluded.result_key,input_json=excluded.input_json"
+                          if refresh else "DO NOTHING")
+                db.execute("INSERT INTO item_reviews VALUES(?,?,?,?) ON CONFLICT(item_id) " + suffix,
+                           (body.item_id, digest, key, body.model_dump_json()))
+
+    def complete(self, claim, value, kind):
+        # Archive the old generation before ResultCache atomically advances it.
+        # Every previous value is already archived by remember; this also covers
+        # legacy values first encountered by an explicit refresh.
+        if kind == "sourced-review":
+            with self._connection(write=True) as db:
+                db.execute("""INSERT OR IGNORE INTO review_history
+                    SELECT key,generation,payload,completed_at FROM results WHERE key=? AND kind=?""", (claim.key, kind))
+        return super().complete(claim, value, kind)
+
+    def saved_input(self, item_id: str) -> ReviewRequest:
+        with self._connection() as db:
+            row = db.execute("SELECT input_json FROM item_reviews WHERE item_id=?", (item_id,)).fetchone()
+        if not row:
+            raise ServiceError("cached_review_missing")
+        try:
+            return ReviewRequest.model_validate_json(row[0]).model_copy(update={"use_cache": True, "regrade_only": True})
+        except ValueError:
+            raise CacheError("cache_invalid") from None

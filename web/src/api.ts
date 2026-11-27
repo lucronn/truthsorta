@@ -1,0 +1,192 @@
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings } from './types';
+import { routineReply } from './commentFilter';
+
+const base = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+
+const reviewErrors: Record<string, string> = {
+  cached_review_missing: 'No compatible saved evidence. No new analysis was performed.',
+  review_content_changed: 'This item changed since its saved review. Choose Recheck sources to review the new content.',
+  review_item_unknown: 'Reload the feed before reviewing this item.',
+  review_item_mismatch: 'This item changed while loading. Reload the feed.',
+  review_quota_exhausted: 'The free review allowance is used up for today. Saved reviews still work; new reviews can resume after the quota resets.',
+  review_rate_limited: 'Free reviews are temporarily rate limited. Saved reviews still work; retry this review shortly.',
+  evidence_unavailable: 'Sources could not be retrieved. This claim has not been verified.',
+};
+
+class APIError extends Error {
+  constructor(public status: number, public code?: string) { super(code && reviewErrors[code] || `Request unavailable (${status}). Please try again.`); }
+}
+
+export function safeUrl(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
+  } catch { return undefined; }
+}
+
+export async function request<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(base + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body), credentials: 'omit',
+    referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new APIError(response.status, typeof data?.detail?.code === 'string' ? data.detail.code : undefined);
+  }
+  return response.json();
+}
+
+export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
+export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
+export const fetchRankings = () => request<Rankings>('/rankings');
+
+export function reviewInput(item: Post, parent?: Post): ReviewInput {
+  const context = `${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`;
+  return {
+    item_id: item.id, post_id: parent?.id || item.id,
+    text: item.content_text,
+    context: context.length > 4000 ? context.slice(0, 3940) + ' [Parent context truncated to fit the review limit.]' : context,
+    image_urls: [...new Set((item.media_attachments || []).filter(m => m.type === 'image').map(m => safeUrl(m.url || m.preview_url)).filter((url): url is string => !!url && url.startsWith('https:')))].slice(0, 4),
+    item_type: parent ? 'comment' : 'post', media_present: !!item.media_attachments?.length,
+    related_comments: (item.related_comments || []).slice(0, 6),
+  };
+}
+export const reviewKey = (item: Post, parent?: Post) => JSON.stringify(reviewInput(item, parent));
+
+class ReviewQueue {
+  private entries = new Map<string, ReviewEntry>();
+  private pending: { key: string; input: ReviewInput }[] = [];
+  private active = 0;
+  private batchPending: { key: string; input: ReviewInput }[] = [];
+  private polling = new Map<string, string>();
+  private pollFailures = new Map<string, number>();
+  private batchTimer?: ReturnType<typeof setTimeout>;
+  private pollTimer?: ReturnType<typeof setTimeout>;
+  private listeners = new Set<() => void>();
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  snapshot = () => this.entries;
+  private update(key: string, entry: ReviewEntry) {
+    this.entries = new Map(this.entries).set(key, entry);
+    this.listeners.forEach(listener => listener());
+  }
+  seed(item: Post, parent: Post | undefined, result: Review) {
+    const key = reviewKey(item, parent);
+    // The saved ranking response is authoritative; never interrupt an active operation.
+    if (!['queued', 'checking'].includes(this.entries.get(key)?.status || '')) this.update(key, { status: 'done', result });
+  }
+  enqueue(item: Post, parent?: Post, refresh = false, regradeOnly = false) {
+    if (parent && routineReply(item)) return;
+    const key = reviewKey(item, parent);
+    const existing = this.entries.get(key);
+    if (existing && (!refresh || ['queued', 'checking'].includes(existing.status))) return;
+    // Retrying missing work is a cache-first submission, not a source refresh.
+    const fresh = refresh && (!!existing?.result?.fact_check || existing?.result?.error_code === 'review_content_changed');
+    this.pollFailures.delete(key);
+    this.update(key, { status: 'queued', result: existing?.result?.fact_check ? existing.result : undefined,
+      operation: regradeOnly ? 'regrade' : fresh ? 'refresh' : 'review' });
+    const job = { key, input: { ...reviewInput(item, parent), use_cache: regradeOnly || !fresh, regrade_only: regradeOnly } };
+    if (fresh || regradeOnly) {
+      this.pending.push(job);
+      this.drain();
+    } else {
+      this.batchPending.push(job);
+      if (!this.batchTimer) this.batchTimer = setTimeout(() => { this.batchTimer = undefined; void this.submit(); }, 25);
+    }
+  }
+  regradeAll() {
+    for (const [key, entry] of this.entries) {
+      if (!entry.result?.fact_check || ['queued', 'checking'].includes(entry.status)) continue;
+      this.update(key, { ...entry, status: 'queued', operation: 'regrade', error: undefined });
+      this.pending.push({ key, input: { ...JSON.parse(key), use_cache: true, regrade_only: true } });
+    }
+    this.drain();
+  }
+  private fail(key: string, code?: string) {
+    this.polling.delete(key);
+    const previous = this.entries.get(key)?.result;
+    const result: Review = previous ? { ...previous, error_code: code || 'agent_failed' } : {
+      harm: null, content_harm: null, harm_composition: null, fact_check: null,
+      error_code: code || 'agent_failed', harm_scope: JSON.parse(key).image_urls?.length ? 'text_and_images' : 'text',
+      disposition: 'unavailable', disposition_reason: 'Assessment has not completed.', rubric_version: 'contextual-harm-v2',
+    };
+    this.update(key, { ...this.entries.get(key), result, status: 'error', error: code && reviewErrors[code] || 'This review is unavailable. Please try again.' });
+  }
+  private accept(key: string, result: Review) {
+    const previous = this.entries.get(key)?.result;
+    const retained = result.error_code && !result.fact_check && previous?.fact_check
+      ? { ...previous, error_code: result.error_code } : result;
+    this.update(key, { ...this.entries.get(key), status: result.error_code ? 'error' : 'done', result: retained,
+      error: result.error_code ? reviewErrors[result.error_code] || 'Sources could not be checked. Try again in a minute.' : undefined });
+  }
+  private async batch(path: string, jobs: { key: string; id: string }[]) {
+    try {
+      const response = await request<{ items: Record<string, { status: string; result?: Review; phase?: string; error_code?: string; retry_after_seconds?: number }> }>(path, { item_ids: jobs.map(j => j.id) });
+      for (const job of jobs) {
+        this.pollFailures.delete(job.key);
+        const state = response.items[job.id];
+        if (state?.status === 'done' && state.result) {
+          this.polling.delete(job.key);
+          this.accept(job.key, state.result);
+        } else if (state?.status === 'pending') {
+          this.polling.set(job.key, job.id);
+          this.update(job.key, { ...this.entries.get(job.key), status: 'checking', phase: state.phase, retryAfter: state.retry_after_seconds });
+        } else this.fail(job.key, state?.error_code);
+      }
+    } catch (error) {
+      for (const job of jobs) {
+        const failures = (this.pollFailures.get(job.key) || 0) + 1;
+        if (path.endsWith('/lookup') && failures < 4 && (!(error instanceof APIError) || error.status >= 500)) {
+          this.pollFailures.set(job.key, failures);
+          this.update(job.key, { ...this.entries.get(job.key), status: 'checking', phase: 'reconnecting' });
+        } else this.fail(job.key, error instanceof APIError ? error.code : undefined);
+      }
+    }
+  }
+  private async submit() {
+    const jobs = this.batchPending.splice(0).map(j => ({ key: j.key, id: j.input.item_id! }));
+    for (let i = 0; i < jobs.length; i += 100) await this.batch('/reviews/batch', jobs.slice(i, i + 100));
+    this.schedulePoll();
+  }
+  private schedulePoll() {
+    if (!this.polling.size || this.pollTimer) return;
+    this.pollTimer = setTimeout(async () => {
+      const jobs = [...this.polling].map(([key, id]) => ({ key, id }));
+      for (let i = 0; i < jobs.length; i += 100) await this.batch('/reviews/lookup', jobs.slice(i, i + 100));
+      this.pollTimer = undefined;
+      this.schedulePoll();
+    }, 800);
+  }
+  private drain() {
+    while (this.active < 2 && this.pending.length) {
+      const job = this.pending.shift()!;
+      this.active++;
+      this.update(job.key, { ...this.entries.get(job.key), status: 'checking' });
+      const readThenReview = async () => {
+        if (job.input.item_id && job.input.use_cache !== false && !job.input.regrade_only) {
+          try { return await request<Review>(`/reviews/${encodeURIComponent(job.input.item_id)}`); }
+          catch (error) {
+            // A real cache failure must not turn into an uncached model request.
+            if (!(error instanceof APIError) || !(error.status === 404 || error.code === 'cached_review_missing')) throw error;
+          }
+        }
+        return request<Review>('/review', job.input);
+      };
+      readThenReview().then(result => {
+        const previous = this.entries.get(job.key)?.result;
+        // Keep a completed assessment together: a fresh content-only score must
+        // not replace its combined score while retaining the previous evidence.
+        const retained = result.error_code && !result.fact_check && previous?.fact_check
+          ? { ...previous, error_code: result.error_code } : result;
+        this.update(job.key, { ...this.entries.get(job.key), status: result.error_code ? 'error' : 'done', result: retained,
+          error: result.error_code ? reviewErrors[result.error_code] || 'Sources could not be checked. Try again in a minute.' : undefined });
+      }).catch((error: unknown) => {
+        this.update(job.key, { ...this.entries.get(job.key), status: 'error', result: this.entries.get(job.key)?.result,
+          error: error instanceof APIError ? error.message : 'This review is unavailable. Please try again.' });
+      }).finally(() => { this.active--; this.drain(); });
+    }
+  }
+}
+export const reviews = new ReviewQueue();

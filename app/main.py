@@ -1,0 +1,417 @@
+from __future__ import annotations
+
+import hmac
+import os
+from contextlib import asynccontextmanager
+from functools import lru_cache
+from typing import Literal
+
+import httpx
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+
+from .agent import analyze_thread
+from .budget import work_budget
+from .comment_selection import CandidatePage, candidates
+from .errors import MESSAGES, ServiceError
+from .harm import score_text, score_texts, summarize_levels
+from .http_transport import last_transport
+from .images import validate_images
+from .models import (
+    AnalyzeTextRequest, CommentCoverage, FeedPage, HarmScore, HARM_ORDINAL, PostItem,
+    PostWithComments, RankedCommentsResponse, ScoreBatchItem, ScoreBatchRequest,
+    ScoreBatchResponse, ScoreRequest, StatusID, ThreadBrief,
+)
+from .parse import html_to_text, parse_comment, parse_post
+from .public import PublicBoundaryMiddleware, public_safe
+from .review import review_item, saved_review
+from .review_registry import ReviewRegistry, observed_input
+from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchState
+from .review_models import ItemReview, ReviewRequest
+from .rankings import Rankings, saved_rankings
+from .session import get_access_token, session_status
+from .settings import get_settings, get_review_settings
+from .truth_client import Descendants, TruthClient, TruthClientError
+
+_relay_client = httpx.AsyncClient
+
+
+def _client() -> TruthClient:
+    return TruthClient()
+
+
+@lru_cache(maxsize=32)
+def _account_id(acct: str, base: str) -> str:
+    client = _client()
+    try:
+        return str(client.lookup_account(acct)["id"])
+    finally:
+        client.close()
+
+
+async def _local(function, *args, **kwargs):
+    with work_budget():
+        return await run_in_threadpool(function, *args, **kwargs)
+
+
+async def _relay(request: Request, *, body: dict | None = None, cron=False):
+    cfg = get_settings()
+    headers = {"accept": "application/json"}
+    if cron:
+        headers["authorization"] = "Bearer " + (os.environ.get("CRON_SECRET") or "").strip()
+    # Routing and validation happen before this call. No client authentication,
+    # cookies, cron headers, or forwarding headers are passed through.
+    url = cfg.relay_base + request.url.path
+    params = request.query_params.multi_items() if not cron else None
+    try:
+        with work_budget(cfg.relay_timeout):
+            async with _relay_client(http2=False, timeout=cfg.relay_timeout, follow_redirects=False) as client:
+                response = await client.request(request.method, url, params=params, headers=headers, json=body)
+    except httpx.TimeoutException:
+        raise ServiceError("relay_timeout") from None
+    except httpx.HTTPError:
+        raise ServiceError("relay_failed") from None
+    try:
+        data = response.json()
+    except ValueError:
+        raise ServiceError("relay_invalid_response") from None
+    if response.status_code >= 300:
+        detail = data.get("detail") if isinstance(data, dict) else None
+        code = detail.get("code") if isinstance(detail, dict) else None
+        if isinstance(code, str) and code in MESSAGES and MESSAGES[code][0] == response.status_code:
+            raise ServiceError(code)
+        if response.status_code == 404:
+            raise ServiceError("post_not_found" if request.url.path.startswith("/posts/") else "not_found")
+        raise ServiceError("relay_failed")
+    if not isinstance(data, (list, dict)):
+        raise ServiceError("relay_invalid_response")
+    outgoing_headers = {}
+    retry = response.headers.get("retry-after", "")
+    if retry.isdecimal() and 0 <= int(retry) <= 3600:
+        outgoing_headers["Retry-After"] = retry
+    return JSONResponse(public_safe(data), status_code=response.status_code, headers=outgoing_headers)
+
+
+def _posts(limit, max_id, include_raw, acct):
+    client = _client()
+    try:
+        aid = _account_id(acct, get_settings().truth_base)
+        return [parse_post(row, include_raw=include_raw) for row in client.account_statuses(aid, limit=limit, max_id=max_id)]
+    except (ValidationError, KeyError, TypeError):
+        raise TruthClientError("truth_invalid_response") from None
+    finally:
+        client.close()
+
+
+def _feed(limit: int, max_id: str | None) -> FeedPage:
+    client = _client()
+    try:
+        # Some upstream deployments return their default page size even when a
+        # smaller limit is requested. Advance from the rows we actually consume.
+        rows = client.account_statuses("107780257626128497", limit=limit, max_id=max_id)[:limit]
+        posts = []
+        for row in rows:
+            account = row.get("account") or {}
+            if row.get("reblog") or row.get("in_reply_to_id"):
+                continue
+            if str(account.get("id")) != "107780257626128497" and str(account.get("acct", "")).lower() != "realdonaldtrump":
+                continue
+            posts.append(parse_post(row))
+        ReviewRegistry().observe([observed_input(post) for post in posts], posts)
+        return FeedPage(posts=posts, next_cursor=str(rows[-1]["id"]) if len(rows) >= limit else None)
+    except (ValidationError, KeyError, TypeError):
+        raise TruthClientError("truth_invalid_response") from None
+    finally:
+        client.close()
+
+
+def _post_bundle(status_id, sort, max_pages, include_raw, min_harm, limit=None) -> PostWithComments:
+    client = _client()
+    try:
+        post = parse_post(client.status(status_id), include_raw=include_raw)
+        fetched = client.descendants(status_id, sort=sort, max_pages=max_pages, **({"limit_total": limit} if limit else {}))
+        harms = score_texts([html_to_text(row["content"]) for row in fetched.rows])
+        comments = [parse_comment(row, harm, include_raw=include_raw) for row, harm in zip(fetched.rows, harms) if harm.ordinal >= HARM_ORDINAL[min_harm]]
+        comments.sort(key=lambda comment: (-comment.harm.ordinal, -comment.harm.score, comment.created_at or ""))
+        return PostWithComments(
+            post=post, comments=comments,
+            comments_total=post.replies_count if post.replies_count is not None else len(fetched.rows),
+            comments_fetched=len(fetched.rows), comments_returned=len(comments),
+            comments_coverage=fetched.coverage,
+            comments_auth_required=fetched.coverage.stop_reason == "auth_required",
+            comments_error=fetched.error, harm_summary=summarize_levels([comment.harm for comment in comments]),
+        )
+    except (ValidationError, KeyError, TypeError):
+        raise TruthClientError("truth_invalid_response") from None
+    finally:
+        client.close()
+
+
+def _comments(status_id, sort, thread_sort, max_pages, include_raw, min_harm, limit=None):
+    bundle = _post_bundle(status_id, thread_sort, max_pages, include_raw, min_harm, limit)
+    comments = list(bundle.comments)
+    if sort in {"harm_desc", "harm_asc"}:
+        comments.sort(key=lambda comment: (comment.harm.ordinal, comment.harm.score), reverse=sort == "harm_desc")
+    else:
+        comments.sort(key=lambda comment: comment.created_at or "", reverse=sort == "newest")
+    return RankedCommentsResponse(
+        post_id=status_id, comments=comments, comments_total=bundle.comments_total,
+        comments_fetched=bundle.comments_fetched, comments_returned=len(comments),
+        comments_coverage=bundle.comments_coverage, comments_auth_required=bundle.comments_auth_required,
+        comments_error=bundle.comments_error, sort=sort,
+    )
+
+
+def _comment_candidates(status_id: str) -> CandidatePage:
+    client = _client()
+    try:
+        post = parse_post(client.status(status_id))
+        fetched = client.descendants(status_id, sort="oldest", max_pages=20, limit_total=100)
+        seen = set()
+        rows = []
+        for row in fetched.rows:
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                rows.append(parse_post(row))
+            if len(rows) == 100:
+                break
+        selected = candidates(rows)
+        ReviewRegistry().observe([observed_input(post)] + [observed_input(comment, post) for comment in selected], [post, *selected])
+        return CandidatePage(post_id=status_id, comments=selected,
+                             comments_total=post.replies_count if post.replies_count is not None else len(rows),
+                             comments_fetched=len(rows), comments_returned=len(selected),
+                             comments_skipped=len(rows) - len(selected), comments_coverage=fetched.coverage)
+    except (ValidationError, KeyError, TypeError):
+        raise TruthClientError("truth_invalid_response") from None
+    finally:
+        client.close()
+
+
+def _batch(body: ScoreBatchRequest) -> ScoreBatchResponse:
+    scores = score_texts(body.texts)
+    items = [ScoreBatchItem(input_index=i, text=text, harm=score) for i, (text, score) in enumerate(zip(body.texts, scores))]
+    items.sort(key=lambda item: (-item.harm.ordinal, -item.harm.score, item.input_index))
+    engines = {score.engine for score in scores}
+    engine = "mixed" if len(engines) > 1 else next(iter(engines), "heuristic")
+    return ScoreBatchResponse(count=len(items), engine=engine, items=items)
+
+
+def _brief(status_id, max_pages, max_comments, include_images, use_cache):
+    client = _client()
+    try:
+        post = parse_post(client.status(status_id))
+        fetched = client.descendants(status_id, sort="trending", max_pages=max_pages) if max_comments else Descendants(coverage=CommentCoverage(complete=False, stop_reason="not_requested"))
+    except (ValidationError, KeyError, TypeError):
+        raise TruthClientError("truth_invalid_response") from None
+    finally:
+        client.close()
+    texts = [html_to_text(row["content"]) for row in fetched.rows]
+    texts = [text for text in texts if text.strip()]
+    images = []
+    image_count = sum(media.type == "image" for media in post.media_attachments)
+    if include_images:
+        for media in post.media_attachments:
+            if media.type != "image" or len(images) == 4:
+                continue
+            candidate = media.url or media.preview_url
+            if not candidate:
+                continue
+            try:
+                url = validate_images([candidate])[0]
+            except ValueError:
+                continue
+            if url not in images:
+                images.append(url)
+    result = analyze_thread(
+        post_text=post.content_text, comments=texts[:max_comments], image_urls=images,
+        post_meta=f"id={post.id} acct={post.account.acct or ''} created={post.created_at or ''} replies={post.replies_count}",
+        use_cache=use_cache,
+    )
+    result.input_coverage = result.input_coverage.model_copy(update={
+        "comments_available": len(texts), "comments_complete": fetched.coverage.complete,
+        "comments_error_code": fetched.error, "comments_stop_reason": fetched.coverage.stop_reason,
+        "images_available": image_count, "images_omitted": image_count - len(images),
+        "images_enabled": include_images, "attachments_available": len(post.media_attachments),
+        "attachments_omitted": len(post.media_attachments) - len(images),
+    })
+    return result
+
+
+def _authenticate_cron(request: Request) -> None:
+    expected = (os.environ.get("CRON_SECRET") or "").strip()
+    if not expected:
+        raise ServiceError("not_found")
+    auth = request.headers.get("authorization", "")
+    provided = auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-cron-secret", "").strip()
+    if not provided or not hmac.compare_digest(provided.encode(), expected.encode()):
+        raise ServiceError("unauthorized")
+
+
+def create_app() -> FastAPI:
+    cfg = get_settings()
+    @asynccontextmanager
+    async def lifespan(app):
+        workers = ReviewWorkers()
+        if not get_settings().relay_base:
+            workers.start()
+        yield
+        workers.stop()
+
+    app = FastAPI(title="TruthSorta API", version="0.5.0", lifespan=lifespan,
+                  description="Public posts, comments, and model-based text/image triage. Account and model credentials remain on the server.")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        error = ServiceError("invalid_request")
+        payload = error.payload()
+        payload["detail"]["fields"] = [{"location": list(e["loc"]), "type": e["type"]} for e in exc.errors()[:10]]
+        return JSONResponse(payload, status_code=422)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        code = "not_found" if exc.status_code == 404 else "invalid_request"
+        return JSONResponse(ServiceError(code).payload(), status_code=exc.status_code)
+
+    @app.get("/health")
+    async def health(request: Request):
+        if get_settings().relay_base:
+            return await _relay(request)
+        settings = get_settings()
+        reviews = get_review_settings()
+        vision = get_review_settings(vision=True)
+        status = session_status()
+        return {"ok": True, "acct": settings.truth_acct,
+                "comments_auth_configured": status["credentials_configured"] or status["session_cached"],
+                "agent_configured": settings.configured, "agent_scoring": settings.scoring and settings.configured,
+                "agent": {"provider": settings.provider, "model": settings.model},
+                "reviews": {"provider": reviews.provider, "model": reviews.model if reviews.provider != "agent" else settings.model,
+                            "configured": bool(reviews.api_key) if reviews.provider != "agent" else settings.configured,
+                            "search": "independent_web" if reviews.provider != "agent" else "provider_grounding",
+                            "human_factcheck_configured": bool(reviews.factcheck_key), "paid_fallback": False,
+                            "vision_model": vision.model, "vision_configured": bool(vision.api_key) if vision.provider != "agent" else settings.configured,
+                            "batch_size": 8, "background_processing": True},
+                "cache": {"backend": "sqlite", "retention": "no_expiry", "persistent_path_configured": True},
+                "session": status, "transport": last_transport()}
+
+    @app.get("/feed", response_model=FeedPage)
+    async def reader_feed(request: Request, limit: int = Query(10, ge=1, le=40), max_id: StatusID | None = None):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_feed, limit, max_id)
+
+    @app.get("/rankings", response_model=Rankings)
+    async def rankings(request: Request):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_rankings)
+
+    @app.get("/posts", response_model=list[PostItem])
+    async def list_posts(request: Request, limit: int = Query(20, ge=1, le=40),
+                         max_id: StatusID | None = None, include_raw: bool = False,
+                         acct: str = Query(cfg.truth_acct, min_length=1, max_length=100)):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_posts, limit, max_id, include_raw, acct)
+
+    @app.get("/posts/{status_id}", response_model=PostWithComments)
+    async def get_post(request: Request, status_id: StatusID,
+                       sort: Literal["trending", "oldest", "newest"] = "trending",
+                       max_pages: int = Query(5, ge=1, le=20), include_raw: bool = False,
+                       min_harm: Literal["none", "low", "medium", "high", "critical"] = "none"):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_post_bundle, status_id, sort, max_pages, include_raw, min_harm)
+
+    @app.get("/posts/{status_id}/comments", response_model=RankedCommentsResponse)
+    async def comments(request: Request, status_id: StatusID,
+                       sort: Literal["harm_desc", "harm_asc", "newest", "oldest"] = "harm_desc",
+                       thread_sort: Literal["trending", "oldest", "newest"] = "trending",
+                       limit: int | None = Query(None, ge=1, le=100),
+                       max_pages: int = Query(5, ge=1, le=20), include_raw: bool = False,
+                       min_harm: Literal["none", "low", "medium", "high", "critical"] = "none"):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_comments, status_id, sort, thread_sort, max_pages, include_raw, min_harm, limit)
+
+    @app.post("/score", response_model=HarmScore)
+    async def score_one(request: Request, body: ScoreRequest):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(score_text, body.text)
+
+    @app.get("/posts/{status_id}/review-candidates", response_model=CandidatePage)
+    async def review_candidates(request: Request, status_id: StatusID):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_comment_candidates, status_id)
+
+    @app.post("/score/batch", response_model=ScoreBatchResponse)
+    async def score_batch(request: Request, body: ScoreBatchRequest):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(_batch, body)
+
+    @app.post("/review", response_model=ItemReview)
+    async def review(request: Request, body: ReviewRequest):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(review_item, body)
+
+    @app.get("/reviews/{item_id}", response_model=ItemReview)
+    async def read_saved_review(request: Request, item_id: StatusID):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_review, item_id)
+
+    @app.post("/reviews/batch", response_model=ReviewBatchState)
+    async def submit_reviews(request: Request, body: ReviewIDs):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(lambda: ReviewQueue().snapshot(body.item_ids, submit=True))
+
+    @app.post("/reviews/lookup", response_model=ReviewBatchState)
+    async def lookup_reviews(request: Request, body: ReviewIDs):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(lambda: ReviewQueue().snapshot(body.item_ids))
+
+    @app.post("/analyze", response_model=ThreadBrief)
+    async def analyze(request: Request, body: AnalyzeTextRequest):
+        if get_settings().relay_base:
+            return await _relay(request, body=body.model_dump())
+        return await _local(analyze_thread, **body.model_dump())
+
+    @app.get("/posts/{status_id}/brief", response_model=ThreadBrief)
+    async def brief(request: Request, status_id: StatusID,
+                    max_pages: int = Query(2, ge=1, le=5), max_comments: int = Query(10, ge=0, le=40),
+                    include_images: bool = True, use_cache: bool = True):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(_brief, status_id, max_pages, max_comments, include_images, use_cache)
+
+    @app.get("/internal/resignin", operation_id="resignin_get")
+    @app.post("/internal/resignin", operation_id="resignin_post")
+    async def resignin(request: Request):
+        _authenticate_cron(request)
+        if get_settings().relay_base:
+            return await _relay(request, cron=True)
+        await _local(get_access_token, force_refresh=True)
+        return {"ok": True, "session": session_status()}
+
+    @app.get("/")
+    async def root():
+        return {"service": "truth-trump-feed", "docs": "/docs", "health": "/health", "posts": "/posts", "brief": "/posts/{id}/brief", "analyze": "POST /analyze"}
+
+    app.add_middleware(PublicBoundaryMiddleware)
+    app.add_middleware(CORSMiddleware, allow_origins=list(cfg.cors_origins), allow_credentials=False,
+                       allow_methods=["GET", "POST", "OPTIONS", "HEAD"], allow_headers=["*"],
+                       expose_headers=["Retry-After"], max_age=86400)
+    return app
+
+
+app = create_app()

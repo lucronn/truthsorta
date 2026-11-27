@@ -1,0 +1,217 @@
+import pytest
+
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi.testclient import TestClient
+
+from app import harm_composition, main, review
+from app.cache import ResultCache
+from app.errors import CacheError, ServiceError
+from app.harm import score_text
+from app.harm_composition import composed_harm, composition_key
+from app.review_models import ComposedHarm, ReviewRequest
+from app.settings import get_settings
+from test_agent import item, provider
+from test_reader import source_provider, detailed_harm
+
+from app.harm_composition import compose_harm
+from app.models import HARM_ORDINAL, HarmScore
+from app.review_models import FactReview
+
+SOURCE = "https://example.org/evidence"
+
+
+def content(score=12, level="low", **kwargs):
+    return HarmScore(score=score, level=level, ordinal=HARM_ORDINAL[level],
+                     rationale="Content assessment.", engine="agent", model="gpt-6.1-terra", **kwargs)
+
+
+def fact(verdict="disputed", claim_verdicts=None, **kwargs):
+    return FactReview(
+        summary="Summary.", verdict=verdict, explanation="Evidence assessment.",
+        claims=[{"claim": f"Claim {i}.", "verdict": v, "explanation": "Source assessment.",
+                 "source_urls": [SOURCE] if v in {"supported", "disputed", "mixed"} else []}
+                for i, v in enumerate(claim_verdicts if claim_verdicts is not None else [verdict])],
+        sources=[{"url": SOURCE, "title": "Evidence"}], content_harm=detailed_harm(),
+        **{"model": "gpt-6.1-terra", "checked_at": "2026-11-26T00:00:00Z", "sources_checked": True,
+           "verification_method": "web_sources", "images_included": 0, "latency_ms": 1, **kwargs},
+    )
+
+
+@pytest.mark.parametrize("verdict,points,level", [
+    ("disputed", 30, "medium"), ("mixed", 20, "medium"), ("supported", 0, "low"),
+    ("unverifiable", 0, "low"), ("opinion", 0, "low"), ("satire", 0, "low"),
+])
+def test_factuality_contribution(verdict, points, level):
+    result = compose_harm(content(), fact(verdict))
+    assert result.harm.score == 12 + points
+    assert result.harm.level == level
+    assert result.composition.factuality_risk == result.composition.factuality_adjustment == points
+    assert result.composition.status == "complete"
+
+
+def test_distinct_claims_accumulate_with_diminishing_weights():
+    result = compose_harm(content(), fact("mixed", ["mixed", "disputed", "disputed", "unverifiable"]))
+    assert result.harm.score == 62
+    assert result.composition.basis == "disputed"
+    assert result.composition.claim_indices == [1, 2, 0]
+    assert compose_harm(content(), fact("mixed", ["mixed"] * 4)).harm.score == 50
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"sources_checked": False}, {"verification_method": "no_external_evidence"},
+])
+def test_no_penalty_without_web_verification(kwargs):
+    assert compose_harm(content(), fact(**kwargs)).harm.score == 12
+
+
+def test_missing_and_mismatched_citations_cannot_add_points():
+    # Defend against malformed legacy inputs in addition to provider validation.
+    for urls in ([], ["https://example.org/other"]):
+        evidence = fact()
+        evidence.claims[0].source_urls = urls
+        assert compose_harm(content(), evidence).harm.score == 12
+
+
+@pytest.mark.parametrize("overall", ["opinion", "satire"])
+def test_overall_label_does_not_erase_a_specific_sourced_claim(overall):
+    assert compose_harm(content(), fact(overall, ["disputed"])).harm.score == 42
+
+
+def test_uses_specific_claim_evidence_instead_of_overall_label():
+    assert compose_harm(content(), fact("disputed", ["supported"])).harm.score == 12
+    assert compose_harm(content(), fact("unverifiable", ["disputed"])).harm.score == 42
+
+
+@pytest.mark.parametrize("score,level,verdict,total,new_level,adjustment", [
+    (95, "critical", "disputed", 100, "critical", 5),
+    (100, "critical", "disputed", 100, "critical", 0),
+    (50, "high", "supported", 50, "high", 0),
+    (65, "high", "mixed", 69, "high", 4),
+    (20, "low", "disputed", 50, "high", 30),
+    (0, "none", "mixed", 20, "low", 20),
+    (0, "none", "disputed", 30, "medium", 30),
+    (12, "high", "disputed", 42, "high", 30),
+    (80, "medium", "supported", 80, "medium", 0),
+])
+def test_cap_thresholds_and_no_severity_downgrade(score, level, verdict, total, new_level, adjustment):
+    base = content(score, level)
+    result = compose_harm(base, fact(verdict))
+    assert result.harm.score == total
+    assert result.harm.level == new_level
+    assert result.harm.ordinal == HARM_ORDINAL[new_level]
+    assert result.composition.factuality_adjustment == adjustment
+    assert base.score == score and base.level == level
+
+
+def test_unavailable_fact_check_is_explicit_and_cannot_add_risk():
+    result = compose_harm(content(), None)
+    assert result.harm.score == 12
+    assert result.composition.status == result.composition.basis == "unavailable"
+    assert result.composition.factuality_adjustment == 0
+    assert "content score only" in result.composition.explanation
+
+
+def test_existing_paid_results_backfill_without_new_provider_calls(provider, source_provider, monkeypatch):
+    body = ReviewRequest(text="previously assessed")
+    score_text(body.text)
+    review.fact_review(body)
+    first = review.review_item(body)
+    assert first.content_harm.cached and first.fact_check.cached
+    assert not first.harm.cached
+    # A policy change affects only derived results, not the paid assessments.
+    monkeypatch.setattr(harm_composition, "POLICY_VERSION", "factuality-v2-test")
+    updated = review.review_item(body)
+    assert updated.harm_composition.policy_version == "factuality-v2-test"
+    assert not updated.harm_composition.cached
+    reused = review.review_item(body)
+    assert reused.harm.cached and reused.harm_composition.cached
+    assert len(provider) == len(source_provider) == 1
+
+
+def test_transient_flags_do_not_change_derived_identity():
+    base, evidence = content(), fact()
+    key = composition_key(base, evidence)
+    base.cached = evidence.cached = True
+    evidence.latency_ms += 100
+    assert composition_key(base, evidence) == key
+    evidence.checked_at = "2026-11-27T00:00:00Z"
+    assert composition_key(base, evidence) != key
+
+
+def test_derived_concurrency_only_computes_once(monkeypatch):
+    calls = []
+    original = harm_composition.compose_harm
+    def counted(*args):
+        calls.append(1)
+        return original(*args)
+    monkeypatch.setattr(harm_composition, "compose_harm", counted)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _: composed_harm(content(), fact()), range(3)))
+    assert len(calls) == 1
+    assert sum(r.harm.cached for r in results) == 2
+    assert all(r.harm.score == 42 for r in results)
+
+
+@pytest.mark.parametrize("images", [False, True])
+def test_review_combines_text_or_image_score_and_refreshes_only_sources(provider, monkeypatch, images):
+    calls = []
+    def source(body):
+        calls.append(body)
+        result = fact("disputed" if len(calls) == 1 else "supported", images_included=int(images))
+        if images:
+            result.content_harm.images_assessed = True
+        return result
+    monkeypatch.setattr(review, "_provider_review", source)
+    api = TestClient(main.create_app())
+    payload = {"text": "claim", "image_urls": ["https://example.com/image.png"] if images else []}
+    first = api.post("/review", json=payload)
+    assert first.status_code == 200, first.text
+    data = first.json()
+    assert data["harm"]["score"] == 42 and data["content_harm"]["score"] == 12
+    assert data["harm_composition"]["claim_indices"] == [0]
+    repeat = api.post("/review", json=payload).json()
+    assert repeat["harm"]["cached"] and repeat["fact_check"]["cached"]
+    refreshed = api.post("/review", json={**payload, "use_cache": False}).json()
+    assert refreshed["harm"]["score"] == 12 and refreshed["harm_composition"]["factuality_adjustment"] == 0
+    assert len(calls) == 2 and len(provider) == 0
+
+
+def test_failed_refresh_preserves_saved_components(provider, monkeypatch):
+    monkeypatch.setattr(review, "_provider_review", lambda body: fact())
+    body = ReviewRequest(text="saved disputed claim")
+    saved = review.review_item(body)
+    def unavailable(body):
+        raise ServiceError("agent_failed")
+    monkeypatch.setattr(review, "_provider_review", unavailable)
+    failed = review.review_item(body.model_copy(update={"use_cache": False}))
+    assert failed.error_code == "agent_failed" and failed.disposition == "unavailable"
+    assert failed.harm_composition.status == "unavailable" and not failed.harm.cached
+    again = review.review_item(body)
+    assert again.harm.score == saved.harm.score == 42
+    assert again.harm.cached and again.fact_check.checked_at == saved.fact_check.checked_at
+    assert len(provider) == 0
+
+
+def test_failed_components_never_save_composed_success(monkeypatch):
+    def no_store(*a, **kw):
+        raise AssertionError("Failed components must not be stored")
+    monkeypatch.setattr(harm_composition, "ResultCache", no_store)
+    assert composed_harm(content(), None).composition.status == "unavailable"
+    fallback = composed_harm(content(fallback_reason="agent_failed"), fact())
+    assert not fallback.harm.cached and fallback.harm.fallback_reason == "agent_failed"
+
+
+def test_cache_failure_is_explicit(monkeypatch):
+    def no_store(*a, **kw):
+        raise CacheError()
+    monkeypatch.setattr(harm_composition, "ResultCache", no_store)
+    with pytest.raises(CacheError):
+        composed_harm(content(), fact())
+
+
+def test_combined_score_is_persisted():
+    result = composed_harm(content(), fact())
+    store = ResultCache(get_settings().cache_path)
+    row = store.read_many([composition_key(content(), fact())], ComposedHarm, "composed-harm")
+    assert next(iter(row.values())).value == result

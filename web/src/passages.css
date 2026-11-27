@@ -1,0 +1,65 @@
+/* Inline marks preserve the original text flow, including line and paragraph breaks. */
+.original-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.passage-pill{display:inline-block;max-width:100%;padding:5px 9px;margin:3px 3px 3px 0;border:1px solid;border-radius:12px;vertical-align:baseline;cursor:pointer;box-shadow:inset 0 1px 0 #ffffff80;transition:box-shadow .12s}
+.passage-pill:hover,.passage-pill:focus-within{box-shadow:0 0 0 2px #51468744}
+.passage-pill.uncertain-passage{border-style:dashed}
+.passage-highlight{display:inline;color:inherit;cursor:pointer;border:0;padding:0;background:none}
+.passage-highlight:focus-visible{outline:2px solid #514687;outline-offset:2px;border-radius:3px}
+.highlighted-link{text-decoration:underline!important}
+.post-copy .passage-link-control{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;min-width:28px;min-height:28px;padding:3px;color:#67547e}
+.annotation-key{white-space:normal;font-size:11px;line-height:1.6;color:#76687f;margin:12px 0 2px}
+.annotation-key>summary{cursor:pointer;min-height:32px;padding:7px 0;font-weight:500;color:#756480}
+.annotation-key>summary svg{vertical-align:-2px;margin:0 5px 0 2px}
+.annotation-key[open]{padding:0 10px 10px;background:#faf8fc;border:1px solid #e9e2ef;border-radius:8px}
+.annotation-key-colors{display:flex;flex-wrap:wrap;gap:7px 13px;margin:5px 0 12px}
+.annotation-key-colors>span{display:inline-flex;align-items:center;gap:5px;font-size:11px}
+.annotation-key-colors i{display:inline-block;width:9px;height:9px;border-radius:2px}
+.annotation-key p{font-size:11px;line-height:1.65;margin-top:9px}
+.annotation-scale{display:flex;align-items:center;gap:8px;font-size:10px;color:#776781}
+.annotation-scale>i{width:90px;height:9px;border-radius:3px;background:linear-gradient(90deg,#f5eefb,#a377c9)}
+.kind-violence{color:#9f2540}.kind-hate{color:#713b98}.kind-harassment{color:#995018}.kind-privacy{color:#2867a0}.kind-misinfo{color:#80620c}.kind-uncertain{color:#58657a}.kind-other{color:#953864}
+.passage-preview,.passage-dialog{color:#30273d;background:#fff;border:1px solid #e2dbea;border-radius:16px;box-shadow:0 18px 65px #24133530;font-family:Inter,ui-sans-serif,system-ui,sans-serif;text-align:left}
+.passage-preview{position:fixed;z-index:1000;width:min(430px,calc(100vw - 24px));max-height:min(560px,calc(100dvh - 24px));display:flex;flex-direction:column;overflow:hidden}
+.passage-dialog{padding:0;width:min(600px,calc(100vw - 32px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 32px);margin:auto;overflow:hidden}
+.passage-dialog[open]{display:flex;flex-direction:column}
+.passage-dialog::backdrop{background:#1d123c61;backdrop-filter:blur(3px)}
+.passage-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;padding:14px 18px;border-bottom:1px solid #eee8f3;background:#fcfbfe}
+.passage-header>span{display:flex;gap:7px;align-items:center;font-size:10px;letter-spacing:1px;font-weight:700;color:#78658c}
+.passage-header h2{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:650;letter-spacing:-.3px;color:#534266}
+.passage-header .icon-button{width:36px;height:36px}
+.passage-body{padding:18px 22px 22px;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+.passage-type-list{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.passage-kind{font-size:11px;font-weight:600;border:1px solid #e7e1ed;background:#faf8fc;padding:3px 8px;border-radius:6px}
+.passage-attribution{color:#81718e;font-size:11px;margin-bottom:6px}
+.selected-passage{margin:0 0 18px;padding:13px 15px;background:#f7f4fb;border-left:3px solid #ac98c7;border-radius:0 8px 8px 0;font-size:15px;line-height:1.75;white-space:pre-wrap;color:#3a2d47}
+.passage-preview .selected-passage{font-size:13px;line-height:1.65}
+.passage-preview .selected-passage>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.passage-body section{padding:14px 0;border-top:1px solid #eee8f3}
+.passage-body section p{font-size:14px;line-height:1.7;color:#5b4c69;margin:9px 0}
+.passage-finding-heading{display:flex;flex-wrap:wrap;gap:5px 12px;justify-content:space-between;align-items:baseline}
+.passage-finding-heading h3{text-transform:capitalize;font-size:15px;font-weight:650}
+.passage-finding-heading>span{font-size:11px;color:#776782}
+.passage-finding-heading .possible-finding{font-weight:600;color:#7c662f}
+.passage-body .passage-target{font-size:12px;color:#82708c;margin:5px 0}
+.passage-body .passage-caveat{font-size:12px;color:#75602b;background:#fdf8e9;padding:8px 10px;border-radius:6px}
+.passage-body .passage-assertion{font-size:13px;color:#71617c}
+.passage-claim h3{font-size:13px;margin:3px 0 12px}
+.passage-sources{display:grid;gap:7px;margin:12px 0 0}
+.passage-sources a{display:flex;align-items:baseline;gap:7px;color:#6a4590;font-size:12px;line-height:1.6;text-decoration:underline;text-decoration-color:#c7b7d8;text-underline-offset:3px}
+.passage-sources svg{flex-shrink:0;align-self:flex-start;margin-top:4px}
+.passage-context,.passage-shading{font-size:12px;color:#786684;margin:8px 0 14px}
+.passage-context>summary,.passage-shading>summary{cursor:pointer;min-height:36px;padding:8px 0;font-weight:600}
+.passage-context blockquote{font-size:13px;margin:5px 0;padding:10px 13px;border-left:2px solid #c7b5da;white-space:pre-wrap;line-height:1.7;background:#faf8fc}
+.passage-context figure{margin:8px 0}
+.passage-shading{border-top:1px solid #eee8f3;padding-top:4px;margin-bottom:8px}
+.passage-shading p{font-size:12px;margin:5px 0 8px;line-height:1.7}
+.passage-date{font-size:11px;color:#8a7b94;margin-top:8px}
+.passage-footer{padding:10px 18px;border-top:1px solid #eee8f3;flex-shrink:0}
+.passage-footer>.text-button{min-height:30px}
+@media(max-width:760px){
+  .passage-dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 24px);border-radius:17px;margin:auto}
+  .passage-header{padding:10px 14px}.passage-body{padding:15px 17px 20px}.selected-passage{font-size:14px;padding:11px 12px}
+  .passage-header .icon-button{width:44px;height:44px}.passage-context>summary,.passage-shading>summary{min-height:44px;padding-block:11px}
+  .passage-body section p{font-size:13px}.passage-body .passage-target{font-size:12px}.annotation-key>summary{min-height:36px}
+}
+@media(forced-colors:active){.passage-pill{background:none!important;border-color:LinkText}.passage-kind{border:1px solid CanvasText}}

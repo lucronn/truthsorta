@@ -1,0 +1,205 @@
+# Saved reviews and fast processing
+
+## Batched reader requests
+
+The reader coalesces posts and comments into `POST /reviews/batch` with
+`{"item_ids":["123","124"]}` (at most 100 observed IDs). The response's `items`
+map contains `done` plus `result`, `pending` plus `phase`, or `error` plus a safe
+`error_code`. Cached results return immediately without waiting for missing items.
+`POST /reviews/lookup` accepts the same shape and only reads status/results; it
+cannot enqueue or start provider work. No input text or credentials are required.
+
+On a persistent relay, two local workers drain a SQLite queue. Up to eight text
+items share a planning call and a synthesis call, bounded further by 24,000 input
+characters and 24,000 source characters per item. Identical search queries within
+the group are retrieved once, while each item's distinct queries remain covered.
+Each result is independently validated and committed. Image items use a separate
+Google vision request pair. Progress distinguishes planning, source retrieval,
+image reading and synthesis. The reader polls in groups every 800 ms while work
+is pending. Routine phrases never consume model quota.
+
+The workers use the existing final-result leases: simultaneous clients share
+work and completed scores never expire. A crashed worker's unfinished work can
+resume after its 150-second lease, while its completed items remain saved.
+Provider work has a 120-second overall budget. Transient timeouts, invalid output,
+upstream failures and short-term rate limits receive up to three attempts with
+persisted cooldowns. Retried groups split into individual items; successful stages
+are reused. When Mercury repeatedly fails on text, the final attempt can use the
+configured billing-disabled Google project, within Google's separate quota. The
+saved review identifies the model that completed it; no paid fallback is added.
+The reader displays the scheduled recovery. Exhausted retries or daily
+quota failures remain explicit and require a new submission after cooldown.
+Polling never initiates retries; the durable workers do. As with all provider integrations, a crash between receiving a response
+and committing it can repeat uncommitted work; this is not an exactly-once billing
+guarantee. The Vercel facade forwards both routes to the persistent relay.
+
+## Durable item reviews
+
+The reader supplies `item_id` (post or comment ID) and `post_id` (root post ID) to
+`POST /review`. `/feed` and `/posts/{id}/review-candidates` register observed inputs.
+The server rejects unseen IDs and mismatched text/images, and uses the observed
+author, date, parent and peer context. Anonymous `/review` inputs remain supported.
+
+Default requests reuse completed evidence across provider/model changes. Results
+retain their original model and `checked_at`; this is not a fresh fact check.
+The SQLite registry has no routine expiry. Changing a peer sample does not restart
+an identified item's review. Changed text/images/context requires an explicit
+source recheck (`use_cache=false`). Successful rechecks retain immutable history;
+failed rechecks leave the previous binding intact. `regrade_only=true` never
+performs new model, search or image work.
+
+`GET /reviews/{item_id}` reads a saved assessment and derives its current harm
+composition without inference. Missing evidence returns `cached_review_missing`.
+If a later scrape observes an edit, it returns `review_content_changed`; the old
+revision remains in history and is not presented as verification of edited text.
+
+Import compatible older results from existing captures before switching providers:
+
+```sh
+.venv/bin/python scripts/import-review-cache.py data/regrades/current-feed.json
+```
+
+The importer disables network connections, matches the full historical review
+identity, never guesses missing content, and preserves original result rows.
+Repeat imports are idempotent. Back up SQLite with its backup API before migration.
+The original agent provider settings must still identify the old cache during an
+import. Free review routing has separate settings, so existing OpenAI identities
+remain discoverable without switching those settings.
+
+## Independent evidence and free inference
+
+`REVIEW_PROVIDER` selects only the sourced reader reviews; it does not change
+`AGENT_PROVIDER` for the existing scoring/brief endpoints. Supported values:
+
+- `agent`: the existing OpenAI/gateway review path.
+- `mercury`: direct Inception `mercury-3`, using `REVIEW_MERCURY_API_KEY` and
+  `REVIEW_MODEL=mercury-3`, with low reasoning and strict structured output.
+  It uses the account's existing allowance; this setting does not guarantee a
+  permanently free service. Mercury-3 is text-only. Image items route explicitly
+  to `REVIEW_GEMINI_API_KEY` and `REVIEW_VISION_MODEL=gemini-3.5-flash-lite`.
+  A missing Google key leaves image review unavailable rather than pretending
+  the image was assessed. There is no automatic OpenAI fallback.
+- `openrouter_free`: explicitly pinned free vision models. The default is
+  `nvidia/nemotron-3.5-super-vl:free`; `inclusionai/ling-3.2-flash:free` and
+  `particle-ai/particle-1:free` are configurable alternatives. Set
+  `REVIEW_OPENROUTER_API_KEY` and `REVIEW_MODEL`. Every request requires structured
+  output support and sets prompt, completion, per-request and image price ceilings
+  to zero. No automatic model or paid fallback is used.
+- `gemini_free`: set `REVIEW_GEMINI_API_KEY` from a billing-disabled project and
+  select `gemini-2.5-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, or
+  `gemini-3.8-flash`. Model availability does not establish free quota; confirm the
+  project's billing status. Enabling billing later changes that guarantee.
+
+Independent search uses DDGS's explicit Bing backend, followed by public page
+retrieval. Discovery snippets never establish a factual verdict. Optional
+`FACTCHECK_API_KEY` enables Google Fact Check Tools lookup first alongside search;
+it must belong to a project with that API enabled and permit that API. An existing
+Gemini-only key is insufficient. Do not loosen another app's key restrictions.
+
+The model plans claims over full text and images, then applies the contextual
+rubric to the retrieved evidence. Each factual claim citation needs a matching
+quotation from supplied evidence. The model selects numbered source passages;
+the server copies the original wording and URL, so model-generated paraphrases
+cannot masquerade as quotations. The synthesis schema requires exactly the
+planned claim count. Missing/duplicate claim indexes, unseen passage IDs and
+unseen source URLs are rejected. The API includes quotes,
+retrieval dates and content hashes. Models can still misinterpret sources; inspect
+the explanations, dates and links. Retrieval can miss relevant evidence, especially
+for recent events. Missing sources produce an unavailable/insufficient-evidence
+state, never a fabricated verified claim. Human fact-check ratings are attributed
+to their publishers rather than automatically copied onto similar claims.
+
+If an individual query fails, other successfully retrieved documents remain
+available. If all queries fail, content-harm analysis can still complete, but
+factual assertions remain unverified and the retrieval outage is disclosed.
+Source-dependent findings still require evidence; missing sources cannot justify
+misinformation, disinformation or a definite coded interpretation. A completed
+zero-point content assessment remains visible as **Content only**, with factual
+risk explicitly unresolved. A missing assessment still shows no numerical score.
+
+Image-only posts are planned from the image contents, even when their captions
+are empty. The citation wire format accepts up to five known passage references
+per claim, matching the saved claim's source capacity; unknown references remain
+invalid. Planning and synthesis have additional output-token headroom for complex
+posts, without extending their request deadlines.
+
+The application derives harm levels/categories from identified findings and the
+headline verdict from individual claims. Supported plus disputed becomes mixed;
+unresolved evidence cannot become an all-supported headline. No factual claims
+means opinion/satire, rather than a factual assertion that failed verification.
+Each claim also identifies whether its cited passages directly support or
+contradict it, conflict, or supply context only. Contextual documentation of a
+hate symbol can establish its meaning while leaving a separate political or
+economic allegation unverified; it cannot by itself add falsehood points.
+These label rules also apply when reading saved free reviews, without rewriting
+their original evidence or check date and without another model call.
+
+Exact routine phrases without media are cached locally as `no_verifiable_claim`.
+Routine comments remain excluded and receive no public score. Substantive insults,
+allegations, ambiguous symbols and image posts still get analysis. Successful
+planning and evidence stages survive retries. Source refresh explicitly renews
+retrieval; ordinary reads and regrading do not.
+
+`REVIEW_DAILY_REQUEST_LIMIT` caps model calls (not posts): defaults to 50 for
+OpenRouter, 250 for Gemini and 5,000 for Mercury. `REVIEW_REQUESTS_PER_MINUTE`
+defaults to 10 (30 for Mercury). Mercury's separate Google image route uses
+`REVIEW_VISION_DAILY_LIMIT=250` and `REVIEW_VISION_RPM=10`. These are local ceilings,
+not promises of provider capacity. The
+application counter is shared by processes in SQLite; provider quotas may be lower
+or already consumed by other apps. OpenRouter's allowance is shared across models.
+Daily windows follow UTC for OpenRouter/Mercury and Pacific time for Gemini. Eight
+compatible text items need two calls instead of sixteen; 100 short text comments
+need at least 26 calls, with more groups for long inputs, images or retries.
+Independent web retrieval still takes time. Cached results remain available.
+A quota error does not mean zero
+harm, and keys/accounts are not rotated to bypass limits.
+
+Public page/image requests resolve and pin public IPs, validate every redirect,
+avoid ambient credentials/proxies, and cap body size/time. Unsupported or blocked
+images do not become a complete text-only assessment. Search and free models have
+no availability guarantee; production can later replace the retrieval adapter.
+
+Google Search grounding was not selected: its shared-result retention restrictions
+conflict with this application's permanent shared review cache. No Google-grounded
+responses are imported into the new evidence pipeline.
+
+The local preview selects Mercury-3 for text and Google Flash-Lite for images.
+The Google key's project was verified billing-disabled before activation.
+Five live text fixtures using saved source documents completed in two calls in
+16.9 seconds; reading the saved results took 29 ms with no provider calls. The
+fixtures covered supported, disputed, opinion, unverified and coded-hate content.
+A synthetic image check took 2.3 seconds. These are small fixture measurements,
+not an accuracy equivalence claim or a live-feed latency guarantee.
+
+Inception documents an API wind-down on December 28, 2026:
+[provider documentation index](https://docs.inceptionlabs.ai/llms.txt).
+Before then, an operator can switch to the already configured Google project
+with `REVIEW_PROVIDER=gemini_free`, `REVIEW_MODEL=gemini-3.5-flash-lite`,
+`REVIEW_DAILY_REQUEST_LIMIT=250` and `REVIEW_REQUESTS_PER_MINUTE=10`, then restart
+the local service. This does not invalidate saved reviews. Provider model/quota
+availability must be checked at that time. Do not deploy changes to Kali or
+Vercel without an explicit deployment request.
+
+To repeat the bounded batch benchmark with saved source fixtures, choose an
+isolated cache (the script rejects the configured app cache):
+
+```sh
+.venv/bin/python scripts/benchmark-reviews.py \
+  --evidence-cache data/free-review-check.sqlite3 \
+  --cache data/benchmark-isolated.sqlite3 \
+  --output data/speed-review-check/benchmark.json
+```
+
+The second run reuses all successful results. No new Truth requests or search
+queries occur; only uncached synthetic fixture reviews consume provider calls.
+
+Run a deliberate small live check in an isolated cache (consumes free quota):
+
+```sh
+.venv/bin/python scripts/check-free-review.py --provider openrouter_free \
+  --model nvidia/nemotron-3.5-super-vl:free --name nasa-check
+```
+
+Provider responses and reports are written under ignored `data/free-review-check/`
+without request headers or keys. Repeat the same successful check to verify zero
+provider calls. This command never scrapes Truth or reprocesses the feed.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <title>TruthSorta asterisk</title>
+  <rect width="48" height="48" rx="13" fill="#5448EE"/>
+  <path d="M24 11v26M12.74 17.5l22.52 13M12.74 30.5l22.52-13" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="37" cy="38" r="4" fill="#2DD0B3"/>
+</svg>

@@ -1,0 +1,320 @@
+import { test, expect } from '@playwright/test';
+import { mockAPI } from './fixtures';
+
+test('saved item lookup skips new reviews and shows matched evidence passages', async ({ page }) => {
+  const stats = await mockAPI(page, {savedReads: true});
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  expect(stats.savedReads).toBe(2);
+  expect(stats.reviews).toHaveLength(0);
+  await page.getByTestId('harm-meter').first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Evidence passages', {exact: true}).click();
+  await expect(dialog.getByText('The lunar landing took place on July 20, 1969.', {exact: true})).toBeVisible();
+  await expect(dialog.getByText('nvidia/nemotron-3.5-super-vl:free', {exact: true})).toBeVisible();
+  await noOverflow(page);
+});
+
+test('free quota exhaustion is explicit and keeps unreviewed items unresolved', async ({ page }) => {
+  const stats = await mockAPI(page, {quota: true});
+  await page.goto('/');
+  await expect(page.getByText('Free quota paused')).toHaveCount(2);
+  expect(stats.ids.sort()).toEqual(['500', '501']);
+  await page.getByTestId('harm-meter').first().click();
+  await expect(page.getByRole('dialog').getByText('The free review allowance is used up for today.', {exact: false})).toBeVisible();
+  await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('—');
+  await noOverflow(page);
+});
+
+test('saved regrade preserves evidence, exposes authority, and never requests fresh analysis', async ({ page }) => {
+  const options = { verdict: 'disputed' as const, failRegrade: false };
+  const stats = await mockAPI(page, options);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByRole('button', { name: 'Regrade saved scores', exact: true }).click();
+  await expect.poll(() => stats.regradeCalls).toBe(2);
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByTestId('harm-meter').first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await expect(dialog.getByText('Speaker context:', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Role reference' })).toBeVisible();
+  await expect(dialog.getByText('Original source-check date retained below.', { exact: false })).toBeVisible();
+  options.failRegrade = true;
+  await page.getByRole('button', { name: 'Regrade saved score', exact: true }).click();
+  await expect(dialog.getByText('Regrade unavailable. Showing the previous saved review.')).toBeVisible();
+  await expect(dialog.locator('.detail-score')).toContainText('63');
+  await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
+  expect(stats.freshCalls).toBe(0);
+  await noOverflow(page);
+});
+
+test('known content scores stay visible while factual risk remains unresolved', async ({ page }, info) => {
+  await mockAPI(page, { unverified: true });
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  const meter = page.getByTestId('harm-meter').first();
+  await expect(meter).toContainText('Content only');
+  await expect(meter).toContainText('0/100');
+  await expect(meter).toHaveAttribute('aria-label', /factual risk unresolved/);
+  await meter.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Factual risk unresolved' })).toBeVisible();
+  await expect(dialog.locator('.detail-score')).toContainText('0');
+  await expect(dialog.getByText('CONTENT HARM', {exact: true})).toBeVisible();
+  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await expect(dialog.getByText('Evidence gap · Risk unresolved.', {exact: true})).toBeVisible();
+  await dialog.locator('.evidence-gap').scrollIntoViewIfNeeded();
+  await page.screenshot({path: info.outputPath('unresolved-risk.png')});
+  await noOverflow(page);
+});
+
+async function noOverflow(page: import('@playwright/test').Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+}
+
+test('a temporary polling outage recovers without resubmitting reviews', async ({ page }) => {
+  const stats = await mockAPI(page, {lookupFailures: 1});
+  await page.goto('/');
+  await expect(page.getByText('Reconnecting', {exact: true})).toHaveCount(2);
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  expect(stats.batchCalls).toBe(1);
+  expect(stats.reviews).toHaveLength(2);
+});
+
+test('scheduled recovery is visible and completes without clicking retry', async ({ page }) => {
+  const stats = await mockAPI(page, {retrying: true, delay: 2000});
+  await page.goto('/');
+  await expect(page.getByText('Retry scheduled', {exact: true})).toHaveCount(2);
+  await page.getByTestId('harm-meter').first().click();
+  await expect(page.getByRole('dialog').getByText('Retrying automatically', {exact: true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/next attempt is scheduled in about 60 seconds/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Sources consulted', {exact: true})).toBeVisible();
+  expect(stats.batchCalls).toBe(1);
+  await noOverflow(page);
+});
+
+test('retrying a missing review uses the batch cache guard rather than source refresh', async ({ page }) => {
+  const options = {failReviews: true};
+  const stats = await mockAPI(page, options);
+  await page.goto('/');
+  await expect(page.getByText('Check unavailable', {exact: true})).toHaveCount(2);
+  await page.getByTestId('harm-meter').first().click();
+  options.failReviews = false;
+  await page.getByRole('button', {name: 'Retry review', exact: true}).click();
+  await expect(page.getByRole('dialog').getByText('Sources consulted', {exact: true})).toBeVisible();
+  expect(stats.batchCalls).toBe(2);
+  expect(stats.freshCalls).toBe(0);
+});
+
+test('feed, pagination, search and saved posts', async ({ page }, info) => {
+  const stats = await mockAPI(page);
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
+  await noOverflow(page);
+  await page.getByRole('button', { name: 'Load more Truths' }).click();
+  await expect(page.getByTestId('post-card')).toHaveCount(3);
+  await page.getByRole('textbox', { name: 'Search loaded posts' }).fill('inspiring');
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Bookmark post', exact: true }).click();
+  await page.getByRole('button', { name: 'Bookmarks', exact: true }).filter({ visible: true }).click();
+  await expect(page.getByRole('heading', { name: 'Bookmarks', exact: true })).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await page.reload();
+  await page.getByRole('button', { name: /Bookmarks/ }).filter({ visible: true }).first().click();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  expect(stats.maxActive).toBeLessThanOrEqual(2);
+  expect(errors).toEqual([]);
+});
+
+test('all hundred comments get a queued review and details work', async ({ page }, info) => {
+  const stats = await mockAPI(page);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  const post = page.getByTestId('post-card').first();
+  await post.getByRole('button', { name: 'Show first 100 comments' }).click();
+  await expect(page.getByTestId('comment')).toHaveCount(10);
+  await expect(page.getByText('100 of 100 reviews complete')).toBeVisible();
+  expect(stats.reviews.filter(t => t.includes('Comment '))).toHaveLength(100);
+  expect(new Set(stats.reviews).size).toBe(stats.reviews.length);
+  expect(stats.maxActive).toBe(2);
+  const meter = page.getByTestId('comment').first().getByTestId('harm-meter');
+  if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('An expression of personal opinion, not a claim of fact.')).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: info.outputPath('comment-review.png') });
+  await page.getByRole('button', { name: 'Close review' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show 20 more comments' }).click();
+  await expect(page.getByTestId('comment')).toHaveCount(30);
+  await page.getByRole('button', { name: 'Collapse comments' }).click();
+  await post.getByRole('button', { name: 'Show first 100 comments' }).click();
+  expect(stats.commentCalls).toBe(1);
+  expect(stats.reviews).toHaveLength(102);
+  expect(stats.batchCalls).toBe(2);
+  expect(stats.pollCalls).toBeGreaterThan(0);
+});
+
+test('cached assessment appears while a different review is still pending', async ({ page }) => {
+  const stats = await mockAPI(page, {savedFirstOnly: true, delay: 3000});
+  await page.goto('/');
+  await expect(page.getByText('1 of 2 posts reviewed')).toBeVisible();
+  const first = page.getByTestId('post-card').first();
+  await expect(first.getByText('Supported', {exact: true})).toBeVisible();
+  await expect(page.getByText('Checking sources', {exact: true})).toBeVisible();
+  expect(stats.reviews).toHaveLength(1);
+  expect(stats.batchCalls).toBe(1);
+  await noOverflow(page);
+});
+
+test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
+  await mockAPI(page);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  const meter = page.getByTestId('post-card').first().getByTestId('harm-meter');
+  if (info.project.name === 'desktop') {
+    await meter.hover(); await expect(page.getByRole('tooltip')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('hover.png') });
+  }
+  await meter.focus(); await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
+  await expect(dialog.getByText(/Checked Nov/)).toBeVisible();
+  for (let i = 0; i < 8; i++) { await page.keyboard.press('Tab'); expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBeTruthy(); }
+  await page.screenshot({ path: info.outputPath('sources.png') });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0); await expect(meter).toBeFocused();
+  await noOverflow(page);
+});
+
+test('partial comments and review failures stay explicit', async ({ page }) => {
+  await mockAPI(page, { partial: true, failReviews: true });
+  await page.goto('/');
+  await expect(page.getByText('Check unavailable').first()).toBeVisible();
+  const textPost = page.getByTestId('post-card').first();
+  await expect(textPost.getByTestId('harm-meter')).toContainText('Content only');
+  await textPost.getByTestId('harm-meter').click();
+  await expect(page.getByRole('dialog').getByText(/Content score only · fact check unavailable/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByTestId('harm-breakdown')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close review' }).click();
+  await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
+  await expect(page.getByText(/This thread is incomplete/)).toBeVisible();
+  const imagePost = page.getByTestId('post-card').nth(1);
+  await expect(imagePost.getByText('Score unavailable')).toBeVisible();
+  await imagePost.getByTestId('harm-meter').click();
+  await expect(page.getByRole('dialog').getByText('Fact check unavailable')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry review' })).toBeEnabled();
+});
+
+test('API outage never becomes a sample feed', async ({ page }) => {
+  await mockAPI(page, { failFeed: true });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled();
+});
+
+test('failed recheck retains the previous cited review', async ({ page }) => {
+  const options = { failReviews: false, verdict: 'disputed' as const };
+  await mockAPI(page, options);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByTestId('harm-meter').first().click();
+  options.failReviews = true;
+  await page.getByRole('button', { name: 'Recheck sources' }).click();
+  await expect(page.getByText('Recheck failed. Showing the saved review and its original check date.')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
+  await expect(page.getByRole('dialog').locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 30, plus authority 21, equals combined harm 63');
+  await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('63');
+});
+
+test('factuality changes post, image and comment meters with a cited breakdown', async ({ page }, info) => {
+  await mockAPI(page, { verdict: 'disputed' });
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  const post = page.getByTestId('post-card').first();
+  const meter = post.getByTestId('harm-meter');
+  await expect(meter).toHaveAttribute('aria-label', /Combined harm, High harm, 63 out of 100/);
+  await expect(page.getByTestId('post-card').nth(1).getByTestId('harm-meter')).toContainText('63');
+  if (info.project.name === 'desktop') {
+    await meter.hover();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toContainText('63/100');
+    await expect(tooltip.getByText('Disputed', {exact: true})).toBeVisible();
+    await expect(tooltip.locator('.score-formula')).toHaveCount(0);
+    const bounds = await tooltip.boundingBox();
+    expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+    await page.screenshot({ path: info.outputPath('factuality-hover.png') });
+  }
+  if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 30, plus authority 21, equals combined harm 63');
+  await dialog.locator('.claim-assessment summary').first().click();
+  await expect(dialog.getByText('Used in the factuality adjustment')).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
+  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await dialog.locator('.harm-breakdown').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('factuality-detail.png') });
+  await noOverflow(page);
+  await page.getByRole('button', { name: 'Close review' }).click();
+  await post.getByRole('button', { name: 'Show first 100 comments' }).click();
+  await expect(page.getByText('100 of 100 reviews complete')).toBeVisible();
+  await expect(page.getByTestId('comment').first().getByTestId('harm-meter')).toHaveAttribute('aria-label', /Combined harm, Moderate harm, 42 out of 100/);
+});
+
+test('refresh updates the total and evidence together', async ({ page }) => {
+  const options: { verdict: 'disputed' | 'mixed' } = { verdict: 'disputed' };
+  await mockAPI(page, options);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByTestId('harm-meter').first().click();
+  options.verdict = 'mixed';
+  await page.getByRole('button', { name: 'Recheck sources' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 20, plus authority 16, equals combined harm 48');
+  await expect(dialog.locator('.detail-score')).toContainText('48');
+  await expect(dialog.locator('.claim-verdict')).toHaveText('Mixed evidence');
+});
+
+test('pending comments stay hidden until harm is identified', async ({ page }) => {
+  const options = { delay: 10, partial: true };
+  await mockAPI(page, options);
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  options.delay = 2500;
+  await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
+  await expect(page.getByText('Reviewing substantive comments. Matches appear as checks finish.')).toBeVisible();
+  await expect(page.getByTestId('comment')).toHaveCount(0);
+  await expect(page.getByTestId('comment')).toHaveCount(2);
+});
+
+test('routine, benign, uncertain and failed comments are excluded with honest counts', async ({ page }, info) => {
+  const stats = await mockAPI(page, { mixedComments: true });
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
+  await expect(page.getByText('3 of 4 reviews complete')).toBeVisible();
+  await expect(page.getByText('6 retrieved · 2 routine replies skipped · 2 without identified harm')).toBeVisible();
+  await expect(page.getByTestId('comment')).toHaveCount(1);
+  await expect(page.getByTestId('comment')).toContainText('Harmful targeted campaign');
+  expect(stats.reviews).not.toContain('Thank you, sir!');
+  expect(stats.reviews).not.toContain('#MAGA 🇺🇸');
+  await expect(page.getByRole('button', { name: 'Retry unavailable reviews' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('filtered-comments.png'), fullPage: true });
+  await page.getByTestId('comment').getByTestId('harm-meter').click();
+  const findings = page.getByRole('region', { name: 'Contextual harm findings' });
+  await expect(findings.locator('.finding-card').first()).not.toBeVisible();
+  await findings.getByText('Harm findings', {exact: false}).click();
+  await expect(findings.getByText('harassment campaign', { exact: true })).toBeVisible();
+  await expect(findings.getByText('A call to mobilize harassment; participation is not established.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Review limitations' })).toBeVisible();
+  await findings.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('contextual-findings.png') });
+  await noOverflow(page);
+});
