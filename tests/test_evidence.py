@@ -101,3 +101,37 @@ def test_human_lookup_preserves_attribution_dates_and_safe_failures(monkeypatch,
         assert document.kind == "human_fact_check"
         assert "2020-01-01" in document.text and "2020-02-01" in document.text
         assert "Example Fact Checker" in document.text and "Publisher rating: False" in document.text
+
+
+def test_each_claim_search_keeps_a_source_slot(monkeypatch):
+    from app.free_review import ReviewPlan, evidence_queries
+
+    claims = [f"Agency {i} reported a change." for i in range(7)]
+    claims[3] = "The White House was built in 1792."
+    plan = ReviewPlan(claims=claims, queries=["recent White House repairs", "agency data", "agency releases", "reported changes"],
+                      no_verifiable_claim=False, needs_context=False, coverage_note="")
+    queries = evidence_queries(plan)
+    assert len(queries) == 11
+    historical = "https://www.nps.gov/whho/planyourvisit/explore-the-northern-trail.htm"
+
+    def search(query):
+        if "1792" in query:
+            return [{"href": historical, "title": "National Park Service"}]
+        return [{"href": f"https://agency.gov/{queries.index(query)}/{i}", "title": "Agency"} for i in range(5)]
+
+    def fetch(url, title, queries):
+        return evidence.EvidenceDocument(url=url, title=title, text="Source passage", retrieved_at="2026-11-27")
+
+    monkeypatch.setattr(evidence, "search_web", search)
+    monkeypatch.setattr(evidence, "fetch_document", fetch)
+    result = evidence.retrieve(queries)
+    assert len(result.documents) == 12
+    assert historical in [document.url for document in result.documents]
+    assert all(any(f"/{i}/" in document.url for document in result.documents) for i in range(11) if i != 3)
+
+
+def test_budget_retains_construction_passage_after_long_intro():
+    paragraph = "Construction of the White House began in 1792 and was completed in 1800."
+    text = "\n".join(["A paragraph about other landmarks. " * 20] * 8 + [paragraph])
+    excerpt = evidence._excerpt(text, ["White House construction 1792"], limit=500)
+    assert paragraph in excerpt and len(excerpt) <= 500

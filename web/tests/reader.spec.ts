@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mockAPI } from './fixtures';
+import { mockAPI, posts, review } from './fixtures';
 
 test('saved item lookup skips new reviews and shows matched evidence passages', async ({ page }) => {
   const stats = await mockAPI(page, {savedReads: true});
@@ -12,6 +12,28 @@ test('saved item lookup skips new reviews and shows matched evidence passages', 
   await dialog.getByText('Evidence passages', {exact: true}).click();
   await expect(dialog.getByText('The lunar landing took place on July 20, 1969.', {exact: true})).toBeVisible();
   await expect(dialog.getByText('nvidia/nemotron-3.5-super-vl:free', {exact: true})).toBeVisible();
+  await noOverflow(page);
+});
+
+test('claim research separates contradiction from an interrupted search', async ({ page }) => {
+  const result = review(posts[0].content_text, 0, 'disputed');
+  const fact = result.fact_check!;
+  fact.claims.push({ claim: 'A separate unresolved claim.', verdict: 'unverifiable',
+    explanation: 'The first search found no decisive record.', source_urls: [] });
+  fact.claim_research = [
+    { claim_index: 0, status: 'concluded', query: 'Apollo landing date official records', sources_reviewed: 2 },
+    { claim_index: 1, status: 'incomplete', query: 'Follow-up public records', sources_reviewed: 0 },
+  ];
+  await mockAPI(page, { savedReads: true, savedReviews: { '501': result } });
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByTestId('harm-meter').first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Contradicted by sources', {exact: true})).toBeVisible();
+  await expect(dialog.getByText('Research incomplete', {exact: true})).toBeVisible();
+  const claim = dialog.locator('.claim').nth(1);
+  await claim.getByText('Why this verdict', {exact: true}).click();
+  await expect(claim.getByText(/The follow-up check could not be completed.*Follow-up public records/)).toBeVisible();
   await noOverflow(page);
 });
 

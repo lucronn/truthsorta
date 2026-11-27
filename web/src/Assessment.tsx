@@ -4,6 +4,7 @@ import { AlertCircle, ArrowUpRight, BookOpen, Check, ChevronRight, Clock3, Exter
 import { reviews, safeUrl } from './api';
 import { useModal } from './useModal';
 import { claimQuote } from './claimQuote';
+import { researchedVerdict, researchNote } from './claimResearch';
 import type { Harm, Post, ReviewEntry, Verdict } from './types';
 
 export const verdicts: Record<Verdict, string> = { supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence', unverifiable: 'Not verified', opinion: 'Opinion', satire: 'Satire' };
@@ -158,14 +159,17 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
         {fact && entry?.status === 'error' && <div className="evidence-note"><AlertCircle size={15} />{entry.operation === 'regrade' ? 'The score could not be recalculated, so the previous saved review is shown.' : 'The source recheck failed, so the saved review and its original check date are shown.'}</div>}
         {fact ? <>
           <details className="fact-explanation explanation-panel"><summary>Fact-check explanation</summary><p>{fact.explanation}</p></details>
-          {fact.claims.map((claim, i) => <div className="claim" key={i}>
-            <div className="claim-card-heading"><span>CLAIM {i + 1} OF {fact.claims.length}</span><span className={`claim-verdict verdict-${claim.verdict}`}>{verdicts[claim.verdict]}</span></div>
+          {fact.claims.map((claim, i) => {
+            const research = fact.claim_research?.find(check => check.claim_index === i);
+            return <div className="claim" key={i}>
+            <div className="claim-card-heading"><span>CLAIM {i + 1} OF {fact.claims.length}</span><span className={`claim-verdict verdict-${claim.verdict}`}>{researchedVerdict(claim.verdict, research) || verdicts[claim.verdict]}</span></div>
             <ClaimPassage claim={claim.claim} item={item} onShowOriginal={showOriginal} /><details className="claim-assessment explanation-panel"><summary>Why this verdict</summary><p>{claim.explanation}</p>
+              {research && <p className="small-note">{researchNote(research)}</p>}
               {entry?.result?.harm_composition?.claim_indices.includes(i) && <p className="claim-contribution"><ShieldCheck size={13} />Used in the factuality adjustment</p>}
             </details>
             {!!fact.evidence_quotes?.some(q => q.claim_index === i) && <details className="evidence-quotes"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === i).map((q, index) => <figure key={index}><blockquote>{q.quote}</blockquote>{safeUrl(q.source_url) && <figcaption><a className="inline-source" href={safeUrl(q.source_url)} target="_blank" rel="noreferrer">{fact.sources.find(s => s.url === q.source_url)?.title || new URL(q.source_url).hostname}<ExternalLink size={12} /></a></figcaption>}</figure>)}</details>}
             {claim.source_urls.map(url => { const source = fact.sources.find(s => s.url === url); return safeUrl(url) && <a key={url} className="inline-source" href={safeUrl(url)} target="_blank" rel="noreferrer">{source?.title || new URL(url).hostname}<ArrowUpRight size={13} /></a>; })}
-          </div>)}
+          </div>; })}
           {!!fact.sources.length && <div className="sources"><h4>Sources consulted</h4>{fact.sources.map((source, i) => safeUrl(source.url) && <a key={source.url} href={safeUrl(source.url)} target="_blank" rel="noreferrer"><span className="source-number">{i + 1}</span><span><strong>{source.title}</strong><small>{new URL(source.url).hostname.replace(/^www\./, '')}</small></span><ExternalLink size={15} /></a>)}</div>}
           {!fact.sources_checked && <div className="evidence-note"><Info size={15} />{fact.verdict === 'opinion' || fact.verdict === 'satire' ? 'No factual claim requiring external verification was identified.' : 'No external evidence supports a factual conclusion for this item.'}</div>}
           <div className="checked-date"><Clock3 size={13} /> Checked {fullDate(fact.checked_at)}{fact.cached ? ' · Saved review' : ''}</div>

@@ -71,6 +71,20 @@ remain discoverable without switching those settings.
 
 ## Independent evidence and free inference
 
+Each extracted factual claim gets its own search. The planner's contextual
+queries supplement those searches. Source selection rotates through queries to
+give each claim a chance to contribute evidence. When a document must be
+shortened, passages that match the search take priority.
+
+For an observed first-party Trump post, an unresolved factual claim gets a
+second search oriented toward official records and published fact checks. A
+single claim-only inference call can assess the newly retrieved passages. It
+preserves the original content-harm findings. The reader shows the query and
+whether the follow-up concluded, remained inconclusive, or could not be
+completed. A contradiction requires evidence about the same claim and scope.
+Previously saved reviews only acquire this detail when their sources are
+rechecked or an editorial correction is attached to the relevant claim.
+
 `REVIEW_PROVIDER` selects only the sourced reader reviews; it does not change
 `AGENT_PROVIDER` for the existing scoring/brief endpoints. Supported values:
 

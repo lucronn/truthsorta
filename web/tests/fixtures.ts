@@ -25,7 +25,7 @@ export function review(text: string, images = 0, override?: Verdict): Review {
       sources: opinion ? [] : [{ url: 'https://www.nasa.gov/mission/apollo-11/', title: 'Apollo 11 — NASA' }],
       checked_at: '2026-11-26T07:00:00Z', cached: true, model: 'gpt-6.1-terra', sources_checked: !opinion, verification_method: opinion ? 'no_external_evidence' : 'web_sources', images_included: images } };
 }
-export async function mockAPI(page: Page, options: { partial?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean } = {}) {
+export async function mockAPI(page: Page, options: { partial?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean; savedReviews?: Record<string, Review> } = {}) {
   const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
@@ -98,7 +98,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; failFeed
         }
         if ((options.savedReads || options.savedFirstOnly && id === '501') && !completed.has(id)) {
           stats.savedReads++;
-          const result = review(input.text, input.image_urls.length);
+          const result = options.savedReviews?.[id] || review(input.text, input.image_urls.length);
           result.fact_check!.model = 'nvidia/nemotron-3.5-super-vl:free';
           result.fact_check!.provider = 'openrouter_free';
           result.fact_check!.evidence_quotes = [{claim_index: 0, source_url: 'https://www.nasa.gov/mission/apollo-11/', quote: 'The lunar landing took place on July 20, 1969.'}];
@@ -118,7 +118,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; failFeed
       stats.savedReads++;
       const post = posts.find(p => url.pathname.endsWith('/' + p.id));
       if (options.savedReads && post) {
-        const result = review(post.content_text, post.media_attachments.length);
+        const result = options.savedReviews?.[post.id] || review(post.content_text, post.media_attachments.length);
         result.fact_check!.model = 'nvidia/nemotron-3.5-super-vl:free';
         result.fact_check!.provider = 'openrouter_free';
         result.fact_check!.evidence_quotes = [{claim_index: 0, source_url: 'https://www.nasa.gov/mission/apollo-11/', quote: 'The lunar landing took place on July 20, 1969.'}];

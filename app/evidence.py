@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextvars import copy_context
 from datetime import datetime, timezone
+from itertools import zip_longest
 import http.client
 import ipaddress
 import re
@@ -135,22 +136,35 @@ def public_bytes(url: str, *, image=False) -> tuple[str, str, bytes]:
     raise ServiceError("evidence_unavailable")
 
 
-def _excerpt(text: str, queries: list[str]) -> str:
-    paragraphs = [" ".join(p.split()) for p in text.splitlines() if p.strip()]
-    if len("\n".join(paragraphs)) <= 9000:
-        return "\n".join(paragraphs)
-    terms = set(re.findall(r"[a-z0-9]{4,}", " ".join(queries).lower()))
-    ranked = sorted(range(len(paragraphs)), key=lambda i: (-len(terms & set(re.findall(r"[a-z0-9]{4,}", paragraphs[i].lower()))), i))
-    keep, size = set(), 0
-    for index in [0, 1] + ranked:
-        if index >= len(paragraphs) or index in keep:
-            continue
+def _excerpt(text: str, queries: list[str], limit: int = 9000) -> str:
+    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+    if len("\n".join(lines)) <= limit:
+        return "\n".join(lines)
+    # Long plain-text paragraphs must remain eligible instead of being dropped.
+    paragraphs = []
+    for line in lines:
+        while len(line) >= limit:
+            cut = line.rfind(" ", 0, limit - 1)
+            cut = cut if cut > 0 else limit - 1
+            paragraphs.append(line[:cut])
+            line = line[cut:].lstrip()
+        if line:
+            paragraphs.append(line)
+    query_terms = [set(re.findall(r"[a-z0-9]{3,}", q.lower())) for q in queries]
+
+    def relevance(index):
+        words = set(re.findall(r"[a-z0-9]{3,}", paragraphs[index].lower()))
+        return max((len(terms & words) for terms in query_terms), default=0)
+
+    ranked = sorted(range(len(paragraphs)), key=relevance, reverse=True)
+    keep, size = [], 0
+    for index in ranked:
         length = len(paragraphs[index]) + 1
-        if size + length > 8800:
+        if size + length > limit:
             continue
-        keep.add(index)
+        keep.append(index)
         size += length
-    return "\n".join(paragraphs[i] for i in sorted(keep))[:9000]
+    return "\n".join(paragraphs[i] for i in sorted(keep))
 
 
 def fetch_document(url: str, title: str, queries: list[str]) -> EvidenceDocument:
@@ -175,7 +189,7 @@ def fetch_document(url: str, title: str, queries: list[str]) -> EvidenceDocument
 def search_web(query: str) -> list[dict]:
     from ddgs import DDGS
     try:
-        return DDGS(timeout=min(4, remaining(4))).text(query, max_results=5, backend="bing", region="us-en", safesearch="off")
+        return DDGS(timeout=remaining(4)).text(query, max_results=5, backend="auto", region="us-en", safesearch="off")
     except Exception:
         raise ServiceError("evidence_unavailable") from None
 
@@ -219,8 +233,8 @@ def _priority(url: str) -> int:
 def retrieve(queries: list[str]) -> EvidenceBundle:
     if not queries:
         return EvidenceBundle()
-    queries = list(dict.fromkeys(queries))[:4]
-    links, documents, limitations = {}, {}, []
+    queries = list(dict.fromkeys(queries))[:12]
+    ranked_links, factchecks, limitations = [], {}, []
     # Each callable gets its own deadline context. Each provider has a hard timeout.
     jobs = [("search", query) for query in queries]
     if get_review_settings().factcheck_key:
@@ -232,23 +246,31 @@ def retrieve(queries: list[str]) -> EvidenceBundle:
                 rows = future.result()
                 if kind == "factcheck":
                     for document in rows:
-                        documents.setdefault(document.url, document)
+                        factchecks.setdefault(document.url, document)
                 else:
-                    for row in rows:
-                        url, title = row.get("href", ""), row.get("title", "")
-                        if url and title:
-                            links.setdefault(url, title)
+                    links = {row["href"]: row["title"] for row in rows if row.get("href") and row.get("title")}
+                    ranked_links.append(sorted(links.items(), key=lambda link: _priority(link[0])))
             except ServiceError:
                 limitations.append("Some independent search or human fact-check lookups were unavailable; coverage is partial.")
-    ordered = sorted(links, key=_priority)[:8]
+    # Allocate a slot to each query before taking more results from any one.
+    ordered = {}
+    for group in zip_longest(*ranked_links):
+        for link in group:
+            if link:
+                ordered.setdefault(*link)
+    fetch_limit = 3 if len(queries) == 1 else 12
+    documents = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(copy_context().run, fetch_document, url, links[url], queries) for url in ordered]
+        futures = [pool.submit(copy_context().run, fetch_document, url, title, queries)
+                   for url, title in list(ordered.items())[:fetch_limit]]
         for future in futures:
             try:
                 document = future.result()
                 documents.setdefault(document.url, document)
             except ServiceError:
                 limitations.append("Some source pages could not be read; snippets were not treated as verification.")
+    for url, document in factchecks.items():
+        documents.setdefault(url, document)
     if not documents:
         raise ServiceError("evidence_unavailable")
     limitations.append("Source coverage is bounded; retrieved page excerpts may omit relevant material. Check the original links.")

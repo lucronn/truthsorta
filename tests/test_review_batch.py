@@ -79,7 +79,7 @@ def observed(store, count=8):
     return bodies
 
 
-def test_eight_reviews_two_calls_one_search_then_zero_calls(batch_provider):
+def test_eight_reviews_share_searches_and_reuse_completed_results(batch_provider):
     calls, searches, _ = batch_provider
     store = ReviewQueue()
     bodies = observed(store)
@@ -90,7 +90,8 @@ def test_eight_reviews_two_calls_one_search_then_zero_calls(batch_provider):
     result = store.snapshot(ids)
     assert all(s.status == "done" for s in result.items.values())
     assert all(s.result.fact_check.provider == "mercury" for s in result.items.values())
-    assert len(calls) == 2 and len(searches) == 1
+    assert len(calls) == 2
+    assert sorted(searches) == ["Apollo 11 landed in 1969", "NASA Apollo 11 date"]
     store.snapshot(ids, submit=True)
     assert not store.run_once()
     assert len(calls) == 2
@@ -252,7 +253,7 @@ def test_every_items_queries_are_retrieved_without_first_four_truncation(batch_p
     observed(store, 2)
     store.snapshot(["1", "2"], submit=True)
     store.run_once()
-    assert len(set(batch_provider[1])) == 8
+    assert set(batch_provider[1]) == {"Apollo 11 landed in 1969", *(f"query {i}-{j}" for i in range(2) for j in range(4))}
     assert all(s.status == "done" for s in store.snapshot(["1", "2"]).items.values())
 
 
@@ -310,7 +311,7 @@ def test_failed_query_preserves_other_queries(batch_provider, monkeypatch):
     result = store.snapshot(["1"]).items["1"].result
     assert result and result.fact_check.sources_checked
     assert any("unavailable" in n for n in result.fact_check.content_harm.limitations)
-    assert len(batch_provider[1]) == 3
+    assert len(batch_provider[1]) == 4
 
 
 def test_all_queries_unavailable_still_completes_unverified_review(batch_provider, monkeypatch):
@@ -345,7 +346,7 @@ def test_transient_retry_survives_restart_and_reuses_completed_stages(batch_prov
     restarted = ReviewQueue()
     assert restarted.run_once()
     assert restarted.snapshot(["1"]).items["1"].status == "done"
-    assert len(calls) == 3 and len(searches) == 1
+    assert len(calls) == 3 and len(searches) == 2
 
 
 def test_automatic_retry_stops_after_three_attempts(batch_provider):

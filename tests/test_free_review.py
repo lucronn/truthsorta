@@ -55,6 +55,7 @@ def test_independent_grounding_no_paid_fallback_and_cache(free_provider, monkeyp
     assert first.fact_check.evidence_quotes[0].quote == QUOTE
     assert first.fact_check.evidence_audit[0].content_sha256
     assert len(calls) == 2 and len(searches) == 1
+    assert searches == [["Apollo 11 landed in 1969", "Apollo 11 landing date NASA"]]
     assert all("tools" not in call for call in calls)
     monkeypatch.setenv("REVIEW_MODEL", "gemini-3.8-flash")
     monkeypatch.delenv("REVIEW_GEMINI_API_KEY")
@@ -264,3 +265,56 @@ def test_contextual_documentation_cannot_make_a_claim_false(free_provider):
     assert reviewed.fact_check.claims[0].verdict == "unverifiable"
     assert reviewed.fact_check.verdict == "unverifiable"
     assert reviewed.harm_composition.factuality_risk == 0
+
+
+@pytest.mark.parametrize(("mode", "verdict", "status"), [
+    ("contradiction", "disputed", "concluded"),
+    ("unrelated", "unverifiable", "inconclusive"),
+    ("bad_citation", "unverifiable", "incomplete"),
+    ("unavailable", "unverifiable", "incomplete"),
+])
+def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypatch, mode, verdict, status):
+    _, searches, data, plan = free_provider
+    claim = "The White House was completed in 1792."
+    plan["claims"] = [claim]
+    data["claims"][0].update(verdict="unverifiable", evidence_basis="no_evidence")
+    data["evidence_quotes"] = []
+    data["verdict"] = "unverifiable"
+    quote = "White House construction began in 1792 and was completed in 1800."
+    url = "https://www.nps.gov/whho/"
+    original_retrieve = free_review.retrieve
+    original_generate = free_review._generate
+
+    def retrieve(queries):
+        if not queries[0].endswith("official records fact check"):
+            return original_retrieve(queries)
+        searches.append(queries)
+        if mode == "unavailable":
+            raise ServiceError("evidence_unavailable")
+        return EvidenceBundle(documents=[EvidenceDocument(url=url, title="National Park Service",
+            text=quote, retrieved_at="2026-11-27T00:00:00Z")])
+
+    def generate(prompt, payload, images, model, **kwargs):
+        if model is not free_review.ClaimResearchResult:
+            return original_generate(prompt, payload, images, model, **kwargs)
+        assert payload["claims"][0]["evidence"]["documents"][0]["passages"][0]["text"] == quote
+        return model(claims=[free_review.GroundedClaim(claim_index=0, verdict="disputed",
+            evidence_basis="no_evidence" if mode == "unrelated" else "direct_contradiction",
+            explanation="The National Park Service gives 1800 as the completion date.",
+            evidence_ids=[] if mode == "unrelated" else ["INVENTED" if mode == "bad_citation" else "S1P1"])])
+
+    monkeypatch.setattr(free_review, "retrieve", retrieve)
+    monkeypatch.setattr(free_review, "_generate", generate)
+    from app.review_registry import ReviewRegistry
+    body = ReviewRequest(item_id="123", text=claim, context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
+    ReviewRegistry().observe([body])
+    fact = review.fact_review(body)
+    assert claim.strip(".") in searches[0]
+    assert len(searches) == 2
+    assert fact.claims[0].verdict == verdict
+    assert fact.claim_research[0].status == status
+    assert bool(fact.evidence_quotes) == (mode == "contradiction")
+    if mode == "contradiction":
+        assert fact.evidence_quotes[0].quote == quote
+        assert fact.evidence_audit[0].url == url
+    assert review.fact_review(body).cached and len(searches) == 2

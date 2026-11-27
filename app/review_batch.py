@@ -12,13 +12,13 @@ from .errors import ServiceError
 from .evidence import EvidenceBundle, retrieve
 from .free_review import (PIPELINE_VERSION, ReviewPlan, GroundedReview, _PLAN, _EVIDENCE_RULES,
                           _generate, _stage, _now, assemble_review, evidence_passages,
-                          finish_review, free_review, routine_review, validate_evidence)
+                          finish_review, free_review, routine_review, validate_evidence,
+                          _bounded_evidence, evidence_cache_key, evidence_queries)
 from .images import image_identities
 from .settings import get_settings, get_review_settings
 
 MAX_BATCH = 8
 MAX_CHARS = 24000
-MAX_EVIDENCE_CHARS = 24000
 
 
 class BatchEnvelope(BaseModel):
@@ -73,16 +73,6 @@ def _merge(bundles):
     return EvidenceBundle(documents=docs[:12], limitations=notes[:4])
 
 
-def _bounded_evidence(bundle):
-    """Keep each source represented while bounding the aggregate model prompt."""
-    if sum(len(doc.text) for doc in bundle.documents) <= MAX_EVIDENCE_CHARS:
-        return bundle
-    allowance = MAX_EVIDENCE_CHARS // len(bundle.documents)
-    documents = [doc.model_copy(update={"text": doc.text[:allowance]}) for doc in bundle.documents]
-    return EvidenceBundle(documents=documents,
-        limitations=(["Source passages were shortened to bound the review request; omitted details may affect coverage."] + bundle.limitations)[:4])
-
-
 def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=None):
     """Caller owns fenced final-result claims. Callback receives FactReview or error."""
     from .review import _SYSTEM, _provider_review
@@ -133,25 +123,25 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
             for key in missing:
                 complete(key, exc)
     evidence, evidence_keys, queries = {}, {}, {}
-    for key, plan in plans.items():
-        evidence_keys[key] = cache_key("free-review-evidence", {"version": PIPELINE_VERSION, "search": "bing",
-            "human_lookup": bool(cfg.factcheck_key)}, {"item": identities[key], "queries": plan.queries})
+    item_queries = {key: evidence_queries(plan) for key, plan in plans.items()}
+    for key, searches in item_queries.items():
+        evidence_keys[key] = evidence_cache_key(identities[key], searches, human_lookup=bool(cfg.factcheck_key))
     saved = store.read_many(list(evidence_keys.values()), EvidenceBundle, "free-review-evidence")
     progress(list(plans), "sources")
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for key, plan in plans.items():
+        for key, searches in item_queries.items():
             if evidence_keys[key] in saved:
                 evidence[key] = saved[evidence_keys[key]].value
             else:
-                for query in plan.queries:
+                for query in searches:
                     if query not in queries:
                         queries[query] = pool.submit(copy_context().run, retrieve, [query])
-        for key, plan in plans.items():
+        for key, searches in item_queries.items():
             if key in evidence:
                 continue
             try:
                 bundles = []
-                for query in plan.queries:
+                for query in searches:
                     try:
                         bundles.append(queries[query].result())
                     except ServiceError as exc:
@@ -162,7 +152,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
                 evidence[key] = _stage(evidence_keys[key], "free-review-evidence", EvidenceBundle, lambda b=bundle: b)
             except ServiceError as exc:
                 complete(key, exc)
-    evidence = {key: _bounded_evidence(bundle) for key, bundle in evidence.items()}
+    evidence = {key: _bounded_evidence(bundle, item_queries[key]) for key, bundle in evidence.items()}
     payload = {key: {"item": items[key], "plan": plans[key].model_dump(),
                      "evidence": evidence_passages(bundle)[0]} for key, bundle in evidence.items()}
     if not payload:

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, Highlighter, X } from 'lucide-react';
 import { safeUrl } from './api';
 import { useModal } from './useModal';
+import { researchedVerdict, researchNote } from './claimResearch';
 import { categoryKind, categoryName, highlightKinds, type Passage } from './passageAnnotations';
 import type { FactReview } from './types';
 
@@ -69,14 +70,17 @@ function PassageBody({ selection }: { selection: PassageSelection }) {
       {finding.campaign_scope && <p className="passage-caveat">{({mobilization_call: 'A call to mobilize harassment; participation is not established.', observed_repetition: 'Repeated text observed; coordination is not established.', documented_campaign: 'Campaign context is supported by the cited evidence.'})[finding.campaign_scope]}</p>}
       <PassageSources urls={finding.source_urls} fact={fact} />
     </section>)}
-    {passage.claims.map(({claim, index}) => <section className="passage-claim" key={`claim-${index}`}>
-      <h3><span className={`claim-verdict verdict-${claim.verdict}`}>{verdictLabel[claim.verdict]}</span></h3>
+    {passage.claims.map(({claim, index}) => {
+      const research = fact.claim_research?.find(check => check.claim_index === index);
+      return <section className="passage-claim" key={`claim-${index}`}>
+      <h3><span className={`claim-verdict verdict-${claim.verdict}`}>{researchedVerdict(claim.verdict, research) || verdictLabel[claim.verdict]}</span></h3>
       {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
       <p>{claim.explanation}</p>
-      {claim.verdict === 'unverifiable' && <p className="passage-caveat">Not verified does not mean false.</p>}
+      {research && <p className="passage-caveat">{researchNote(research)}</p>}
+      {claim.verdict === 'unverifiable' && !research && <p className="passage-caveat">Not verified does not mean false.</p>}
       <PassageSources urls={claim.source_urls} fact={fact} />
       {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><PassageSources urls={[q.source_url]} fact={fact} /></figure>)}</details>}
-    </section>)}
+    </section>; })}
     <details className="passage-shading"><summary>How to read the shading</summary>
       {!!passage.findings.length && <p>Harm shading uses the saved item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>. This passage has no separate numerical score. Confidence and possible interpretations are shown separately.</p>}
       {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Gold is stronger for disputed claims than mixed evidence. It is not a numerical harm score or probability.</p>}

@@ -159,6 +159,13 @@ class EvidenceAudit(BaseModel):
     kind: Literal["page", "human_fact_check"]
 
 
+class ClaimResearch(BaseModel):
+    claim_index: int = Field(ge=0, le=7)
+    query: str = Field(min_length=3, max_length=200)
+    status: Literal["concluded", "inconclusive", "incomplete"]
+    sources_reviewed: int = Field(ge=0, le=12)
+
+
 class FactReview(ReviewContent):
     model: str
     checked_at: str
@@ -171,6 +178,7 @@ class FactReview(ReviewContent):
     fact_check_status: Literal["checked", "no_verifiable_claim", "insufficient_evidence"] | None = None
     evidence_quotes: list[EvidenceQuote] = Field(default_factory=list, max_length=40)
     evidence_audit: list[EvidenceAudit] = Field(default_factory=list, max_length=12)
+    claim_research: list[ClaimResearch] = Field(default_factory=list, max_length=8)
 
 
 class SpeakerContext(BaseModel):
