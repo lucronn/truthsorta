@@ -16,7 +16,14 @@ export interface FactReview { claim_research?: ClaimResearch[]; summary: string;
 export interface SpeakerContext { role: 'us_president' | 'ordinary_or_unknown'; basis: string; role_source: string | null; potential_reach: string; uplift: number }
 export interface ClaimContribution { claim_index: number; verdict: 'disputed' | 'mixed'; base_points: number; weight: number; weighted_points: number }
 export interface HarmComposition { policy_version: string; status: 'complete' | 'unavailable'; content_score: number; factuality_risk: number; factuality_adjustment: number; authority_risk?: number; authority_adjustment?: number; speaker?: SpeakerContext; contributions?: ClaimContribution[]; uncertain_claim_indices?: number[]; evidence_status?: 'complete' | 'gaps' | 'unavailable'; evidence_note?: string; severity_ceiling?: number; ceiling_applied?: boolean; graded_at?: string | null; combined_score: number; basis: 'disputed' | 'mixed' | 'no_adjustment' | 'unavailable'; claim_indices: number[]; explanation: string; cached: boolean }
-export interface Review { harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
+export interface ChristlikeSignal {
+  trait: 'compassion' | 'humility' | 'mercy' | 'care_for_vulnerable';
+  direction: 'supports' | 'clashes';
+  excerpt: string;
+  source: 'text' | 'image';
+}
+export interface ChristlikeAssessment { score: number | null; signals: ChristlikeSignal[]; rubric_version: string }
+export interface Review { christlike?: ChristlikeAssessment | null; harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
 export interface ReviewInput { item_id?: string; post_id?: string; text: string; context: string; image_urls: string[]; item_type: 'post' | 'comment'; media_present: boolean; related_comments: RelatedComment[]; use_cache?: boolean; regrade_only?: boolean }
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
 export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean }

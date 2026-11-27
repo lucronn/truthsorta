@@ -18,7 +18,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   let reads = 0;
   await page.route('**/api/rankings', route => { reads++; return route.fulfill({json: fixture()}); });
   await page.goto('/#top20');
-  await expect(page.getByRole('heading', {name: 'Most untruthful posts'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Claims at odds with the record'})).toBeVisible();
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
   await expect(page.getByText('Showing 1 of up to 20 posts', {exact: false})).toBeVisible();
   await expect(page.getByTestId('ranked-card')).toContainText('30/60');
@@ -39,7 +39,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(card.locator('.avatar img')).toHaveAttribute('src', 'https://fixtures.invalid/avatar.svg');
   await expect(card).toContainText('You are a worthless fool and should be ashamed.');
   await expect(card).toContainText('4 harmful comments in the reviewed sample');
-  await page.getByText('How this ranking works · saved reviews only', {exact: true}).click();
+  await page.getByText('How the receipts were counted', {exact: true}).click();
   await expect(page.getByText('Not a character assessment.', {exact: false})).toBeVisible();
   await page.screenshot({path: info.outputPath('ranked-commenters.png'), fullPage: true});
   await card.getByRole('button', {name: 'Read the review & sources'}).click();
@@ -74,8 +74,8 @@ test('top20 navigation and empty/error states stay explicit', async ({page}) => 
   await page.goto('/');
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   const before = stats.reviews.length;
-  await page.getByRole('button', {name: 'Top 20', exact: true}).filter({visible: true}).click();
-  await expect(page.getByRole('alert')).toContainText('Rankings couldn’t be loaded.');
+  await page.getByRole('button', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
+  await expect(page.getByRole('alert')).toContainText('The Hall of Claims couldn’t be loaded.');
   fail = false;
   await page.getByRole('button', {name: 'Try again', exact: true}).click();
   await expect(page.getByText('No qualifying posts yet.')).toBeVisible();
@@ -84,7 +84,7 @@ test('top20 navigation and empty/error states stay explicit', async ({page}) => 
   await expect(page.getByText('No qualifying comments yet.')).toBeVisible();
   expect(stats.reviews.length).toBe(before);
   await page.reload();
-  await expect(page.getByRole('heading', {name: 'Top 20', exact: true})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Hall of Claims', exact: true})).toBeVisible();
   expect(stats.feedCalls).toBe(1);
 });
 

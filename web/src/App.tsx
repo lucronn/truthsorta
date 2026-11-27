@@ -65,7 +65,7 @@ function PostCard({ post, entries, saved, onSave, onDetails }: { post: Post; ent
       <button onClick={share} aria-label="Copy post link">{copied ? <Check size={18} /> : <Share2 size={18} />}</button>
     </div>
     <Assessment item={post} entry={entry} onOpen={() => onDetails(post)} />
-    {entry?.result?.fact_check && <button className="brief-line" onClick={() => onDetails(post)}><span className="brief-mark">Brief</span><span>{entry.result.fact_check.summary}</span><ChevronRight size={14} /></button>}
+    {entry?.result?.fact_check && <button className="brief-line" onClick={() => onDetails(post)}><span className="brief-mark">In brief</span><span>{entry.result.fact_check.summary}</span><ChevronRight size={14} /></button>}
     {open && <section className="thread" aria-label="Comments" data-testid="thread">
       <div className="thread-heading"><div><h3>Comments with identified harm <span>{harmful.length}</span></h3><p>From the first 100 · Oldest first</p></div><button className="icon-button" onClick={() => setOpen(false)} aria-label="Collapse comments"><ChevronDown size={19} className="rotate" /></button></div>
       {loading && <div className="thread-loading"><LoaderCircle size={18} className="spin" />Loading comments…</div>}
@@ -88,13 +88,20 @@ function Comment({ item, entry, onOpen }: { item: Post; entry?: ReviewEntry; onO
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
 function loadSaved(): Record<string, Post> { try { const value = JSON.parse(localStorage.getItem('truth-reader-bookmarks') || '{}'); return Object.fromEntries(Object.entries(value).filter(([, p]) => typeof p === 'object' && p && 'id' in p && 'account' in p && 'content_text' in p)) as Record<string, Post>; } catch { return {}; } }
 
+type ReaderPage = 'feed' | 'saved' | 'rankings';
+function pageFromHash(): ReaderPage {
+  const hash = window.location.hash;
+  if (hash === '#hall-of-claims' || hash === '#top20') return 'rankings';
+  return hash === '#saved' ? 'saved' : 'feed';
+}
+
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(() => window.location.hash !== '#top20');
+  const [loading, setLoading] = useState(() => pageFromHash() !== 'rankings');
   const [error, setError] = useState(false);
   const [stale, setStale] = useState(false);
-  const [page, setPage] = useState<'feed' | 'saved' | 'rankings'>(() => window.location.hash === '#top20' ? 'rankings' : window.location.hash === '#saved' ? 'saved' : 'feed');
+  const [page, setPage] = useState<ReaderPage>(pageFromHash);
   const [tab, setTab] = useState<'all' | 'media'>('all');
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState<Record<string, Post>>(loadSaved);
@@ -119,7 +126,7 @@ export default function App() {
     finally { loadingRef.current = false; setLoading(false); }
   }
   useEffect(() => { if (page !== 'rankings' && !initial.current) { initial.current = true; void load(true); } }, [page]);
-  useEffect(() => { const changed = () => setPage(window.location.hash === '#top20' ? 'rankings' : window.location.hash === '#saved' ? 'saved' : 'feed'); window.addEventListener('hashchange', changed); return () => window.removeEventListener('hashchange', changed); }, []);
+  useEffect(() => { const changed = () => setPage(pageFromHash()); window.addEventListener('hashchange', changed); return () => window.removeEventListener('hashchange', changed); }, []);
   useEffect(() => { try { localStorage.setItem('truth-reader-bookmarks', JSON.stringify(saved)); } catch { /* Reading still works without browser storage. */ } }, [saved]);
   useEffect(() => { if (page === 'saved') Object.values(saved).forEach(post => reviews.enqueue(post)); }, [page, saved]);
   useEffect(() => {
@@ -132,27 +139,27 @@ export default function App() {
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
   function toggleSave(post: Post) { setSaved(previous => { const next = { ...previous }; if (next[post.id]) delete next[post.id]; else next[post.id] = post; return next; }); }
-  function navigate(next: 'feed' | 'saved' | 'rankings') { setPage(next); window.location.hash = next === 'rankings' ? 'top20' : next === 'saved' ? 'saved' : 'home'; setQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  function navigate(next: ReaderPage) { setPage(next); window.location.hash = next === 'rankings' ? 'hall-of-claims' : next === 'saved' ? 'saved' : 'home'; setQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   function focusSearch() { if (page === 'rankings') { navigate('feed'); setTimeout(() => searchRef.current?.focus(), 50); return; } searchRef.current?.focus(); searchRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   const shown = (page === 'saved' ? Object.values(saved) : posts).filter(post => (tab === 'all' || post.media_attachments?.length) && post.content_text.toLowerCase().includes(query.toLowerCase()));
   const profile = posts[0]?.account || { display_name: 'Donald J. Trump', acct: 'realDonaldTrump', verified: true };
   const done = posts.filter(post => entries.get(reviewKey(post))?.status === 'done').length;
   return <>
     <div className="app-layout">
-      <aside className="left-sidebar"><div className="left-top"><a href="#" className="brand" onClick={e => { e.preventDefault(); navigate('feed'); }} aria-label="TruthSorta home"><span className="brand-wordmark">Truth<span>Sorta</span><sup aria-hidden="true">*</sup></span></a><span className="reader-label">INDEPENDENT READER</span><nav aria-label="Main navigation">
+      <aside className="left-sidebar"><div className="left-top"><a href="#" className="brand" onClick={e => { e.preventDefault(); navigate('feed'); }} aria-label="TruthSorta home"><span className="brand-wordmark">Truth<span>Sorta</span><sup aria-hidden="true">*</sup></span></a><span className="reader-label">THE ANNOTATED RECORD</span><nav aria-label="Main navigation">
         <button className={page === 'feed' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('feed')}><Home size={23} fill={page === 'feed' ? 'currentColor' : 'none'} /><span>Home</span><span className="nav-dot" /></button>
-        <button className={page === 'rankings' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('rankings')} aria-label="Top 20"><Trophy size={23} /><span>Top 20</span></button>
+        <button className={page === 'rankings' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('rankings')} aria-label="Hall of Claims"><Trophy size={23} /><span>Hall of Claims</span></button>
         <button className="nav-item" onClick={focusSearch}><Search size={23} /><span>Search</span></button>
         <button aria-label="Bookmarks" className={page === 'saved' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('saved')}><Bookmark size={23} fill={page === 'saved' ? 'currentColor' : 'none'} /><span>Bookmarks</span>{Object.keys(saved).length > 0 && <small>{Object.keys(saved).length}</small>}</button>
         <a className="nav-item" href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer"><UserRound size={23} /><span>Trump’s profile</span><ArrowUpRight size={14} /></a>
         <button className="nav-item" onClick={() => setAbout(true)}><ShieldCheck size={23} /><span>About the scores</span></button>
       </nav><button className="primary-button refresh-button" onClick={() => { navigate('feed'); void load(true); }} disabled={loading}><RefreshCw size={18} className={loading ? 'spin' : ''} />Refresh feed</button></div>
-      <div className="sidebar-bottom"><div className="reader-avatar"><BookOpen size={21} /></div><div><strong>TruthSorta</strong><span>Independent post reviews</span></div><button className="icon-button" onClick={() => setAbout(true)} aria-label="About this reader"><MoreHorizontal size={19} /></button></div></aside>
+      <div className="sidebar-bottom"><div className="reader-avatar"><BookOpen size={21} /></div><div><strong>TruthSorta</strong><span>Posts with marginalia</span></div><button className="icon-button" onClick={() => setAbout(true)} aria-label="About this reader"><MoreHorizontal size={19} /></button></div></aside>
       <main className="feed-column">
-        <header className="feed-header"><div><img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="" /><h1>{page === 'rankings' ? 'Top 20' : page === 'saved' ? 'Bookmarks' : 'TruthSorta'}</h1><span className="feed-tag">POST REVIEWS</span></div><div className="feed-header-actions"><button className="icon-button" onClick={() => reviews.regradeAll()} aria-label="Regrade saved scores" title="Regrade saved scores without new source checks"><RefreshCw size={18} /></button><button className="icon-button" onClick={() => setAbout(true)} aria-label="How this feed works"><SlidersHorizontal size={20} /></button></div></header>
+        <header className="feed-header"><div><img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="" /><h1>{page === 'rankings' ? 'Hall of Claims' : page === 'saved' ? 'Bookmarks' : 'TruthSorta'}</h1>{page !== 'rankings' && <span className="feed-tag">ANNOTATED</span>}</div><div className="feed-header-actions"><button className="icon-button" onClick={() => reviews.regradeAll()} aria-label="Regrade saved scores" title="Regrade saved scores without new source checks"><RefreshCw size={18} /></button><button className="icon-button" onClick={() => setAbout(true)} aria-label="How this feed works"><SlidersHorizontal size={20} /></button></div></header>
         {page === 'rankings' ? <RankingsView entries={entries} onDetails={(item, parent) => setDetails({item, parent})} /> : <>
         <div className="feed-tabs" role="tablist" aria-label="Post type"><button role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'active' : ''} onClick={() => setTab('all')}>Posts</button><button role="tab" aria-selected={tab === 'media'} className={tab === 'media' ? 'active' : ''} onClick={() => setTab('media')}>Media</button></div>
-        <div className="feed-intro"><div className="intro-icon"><ShieldCheck size={20} /></div><div><strong>Trump’s public posts</strong><p>Fact checks and harm assessments for posts and comments.</p></div><button className="icon-button" aria-label="Learn about this feed" onClick={() => setAbout(true)}><Info size={18} /></button></div>
+        <div className="feed-intro"><div className="intro-icon"><ShieldCheck size={20} /></div><div><strong>Trump’s public posts</strong><p>The posts as written, with room in the margins for the evidence.</p></div><button className="icon-button" aria-label="Learn about this feed" onClick={() => setAbout(true)}><Info size={18} /></button></div>
         <div className="mobile-search"><Search size={17} /><input ref={searchRef} aria-label="Search loaded posts" placeholder="Search Trump’s posts" value={query} onChange={e => setQuery(e.target.value)} />{query && <button className="icon-button" aria-label="Clear search" onClick={() => setQuery('')}><X size={15} /></button>}</div>
         <div className="feed-status"><span><span className={loading ? 'status-dot pulsing' : 'status-dot'} />{loading ? 'Loading posts…' : page === 'saved' ? `${Object.keys(saved).length} saved posts` : `${done} of ${posts.length} posts reviewed`}</span><span>{query ? 'Searching loaded posts' : updated ? 'Latest first' : 'Public feed'}</span></div>
         {page === 'feed' && stale && !error && <div className="partial-notice" role="status"><Info size={15} />Showing recently saved posts while Truth Social is unavailable.</div>}
@@ -163,17 +170,17 @@ export default function App() {
         {cursor && page === 'feed' && <button className="load-more" disabled={loading} onClick={() => load()}>{loading ? <LoaderCircle size={18} className="spin" /> : <ArrowDown size={17} />}Load more posts</button>}
         {!cursor && shown.length > 0 && <div className="end-of-feed">You’ve reached the end of the available posts.</div>}
         </>}
-        <footer className="feed-footer">TruthSorta · Independent reader<br />Public Truth Social posts with AI-assisted reviews.</footer>
+        <footer className="feed-footer">TruthSorta · The annotated record<br />Public Truth Social posts with AI-assisted reviews.</footer>
       </main>
       <aside className="right-sidebar"><div className="right-sticky">
         <button className="right-search" onClick={focusSearch} aria-label="Search loaded posts"><Search size={18} /><span>Search Trump’s posts</span><kbd>/</kbd></button>
-        <section className="profile-panel"><div className="profile-cover"><span>PUBLIC ACCOUNT</span><ShieldCheck size={46} /></div><div className="profile-content"><Avatar account={profile} size="profile-avatar" /><div className="profile-name"><h2>Donald J. Trump</h2><Verified /></div><span className="profile-handle">@realDonaldTrump</span><p>Read Donald Trump’s posts alongside reviews of their claims and potential harm.</p><div className="profile-tags"><span><UserRound size={12} />One public account</span><span><MessageCircle size={12} />First 100 comments</span></div><a className="profile-link" href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer">View on Truth Social<ArrowUpRight size={16} /></a></div></section>
-        <button className="rankings-promo" onClick={() => navigate('rankings')}><Trophy size={21} /><span><strong>Top 20 rankings</strong><small>Posts and comments ranked by their saved reviews.</small></span><ChevronRight size={17} /></button>
-        <section className="signals-panel"><div className="panel-heading"><ShieldCheck size={18} /><h2>Understanding the scores</h2></div><p>Select a harm meter to read the assessment and its sources.</p><div className="legend-row"><span className="legend-dot green" /><strong>Minimal · Low</strong><span>Lower risk</span></div><div className="legend-row"><span className="legend-dot amber" /><strong>Moderate</strong><span>Elevated risk</span></div><div className="legend-row"><span className="legend-dot red" /><strong>High · Critical</strong><span>Severe risks</span></div><p className="legend-note">The breakdown shows how content risks and factuality findings contribute to the harm score.</p><div className="signals-divider" /><div className="source-note"><BookOpen size={18} /><div><strong>Sources and evidence</strong><p>Reviews link to the sources used to assess each claim and explain where evidence is missing.</p></div></div><button className="text-button" onClick={() => setAbout(true)}>How reviews work<ChevronRight size={14} /></button></section>
+        <section className="profile-panel"><div className="profile-cover"><span>PUBLIC ACCOUNT</span><ShieldCheck size={46} /></div><div className="profile-content"><Avatar account={profile} size="profile-avatar" /><div className="profile-name"><h2>Donald J. Trump</h2><Verified /></div><span className="profile-handle">@realDonaldTrump</span><p>The source material comes straight from Trump’s public account. The commentary has citations.</p><div className="profile-tags"><span><UserRound size={12} />One public account</span><span><MessageCircle size={12} />First 100 comments</span></div><a className="profile-link" href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer">View on Truth Social<ArrowUpRight size={16} /></a></div></section>
+        <button className="rankings-promo" onClick={() => navigate('rankings')}><Trophy size={21} /><span><strong>Hall of Claims</strong><small>The top 20 in each category, with the receipts attached.</small></span><ChevronRight size={17} /></button>
+        <section className="signals-panel"><div className="panel-heading"><ShieldCheck size={18} /><h2>Notes on the scoring</h2></div><p>Open a harm meter for its evidence or the Christ-like meter for a separate reading of the rhetoric.</p><div className="legend-row"><span className="legend-dot green" /><strong>Minimal · Low</strong><span>Lower risk</span></div><div className="legend-row"><span className="legend-dot amber" /><strong>Moderate</strong><span>Elevated risk</span></div><div className="legend-row"><span className="legend-dot red" /><strong>High · Critical</strong><span>Severe risks</span></div><p className="legend-note">The breakdown shows how content risks and factuality findings contribute to the harm score.</p><div className="signals-divider" /><div className="source-note"><BookOpen size={18} /><div><strong>Sources and evidence</strong><p>Reviews link to the sources used to assess each claim and explain where evidence is missing.</p></div></div><button className="text-button" onClick={() => setAbout(true)}>How reviews work<ChevronRight size={14} /></button></section>
         <div className="aside-footer"><span>Independent project</span><span>Not affiliated with Truth Social</span></div>
       </div></aside>
     </div>
-    <nav className="bottom-nav" aria-label="Mobile navigation"><button aria-label="Home" className={page === 'feed' ? 'selected' : ''} onClick={() => navigate('feed')}><Home size={22} /><span>Home</span></button><button aria-label="Top 20" className={page === 'rankings' ? 'selected' : ''} onClick={() => navigate('rankings')}><Trophy size={22} /><span>Top 20</span></button><button aria-label="Search" onClick={focusSearch}><Search size={22} /><span>Search</span></button><button aria-label="Bookmarks" className={page === 'saved' ? 'selected' : ''} onClick={() => navigate('saved')}><Bookmark size={22} /><span>Saved</span></button><button aria-label="About scores" onClick={() => setAbout(true)}><ShieldCheck size={22} /><span>About</span></button></nav>
+    <nav className="bottom-nav" aria-label="Mobile navigation"><button aria-label="Home" className={page === 'feed' ? 'selected' : ''} onClick={() => navigate('feed')}><Home size={22} /><span>Home</span></button><button aria-label="Hall of Claims" className={page === 'rankings' ? 'selected' : ''} onClick={() => navigate('rankings')}><Trophy size={22} /><span>Hall of Claims</span></button><button aria-label="Search" onClick={focusSearch}><Search size={22} /><span>Search</span></button><button aria-label="Bookmarks" className={page === 'saved' ? 'selected' : ''} onClick={() => navigate('saved')}><Bookmark size={22} /><span>Saved</span></button><button aria-label="About scores" onClick={() => setAbout(true)}><ShieldCheck size={22} /><span>About</span></button></nav>
     {details && <ReviewDialog key={reviewKey(details.item, details.parent)} {...details} entry={entries.get(reviewKey(details.item, details.parent))} onClose={() => setDetails(null)} />}
     {about && <About onClose={() => setAbout(false)} />}
   </>;
@@ -184,15 +191,18 @@ function About({ onClose }: { onClose: () => void }) {
   return <dialog className="about-dialog" ref={ref} aria-labelledby="about-title" onCancel={onClose}>
     <button className="icon-button about-close" onClick={onClose} aria-label="Close about"><X size={21} /></button>
     <div className="about-icon"><ShieldCheck size={30} /></div>
-    <h2 id="about-title">About TruthSorta</h2>
+    <h2 id="about-title">TruthSorta’s methodology</h2>
     <p>TruthSorta is an independent reader of Donald Trump’s public Truth Social posts. It reviews the earliest 100 available comments on each post, skips routine acknowledgments and slogans, and displays substantive comments whose completed reviews identify harm.</p>
-    <h3>How harm is scored</h3>
+    <h3>The harm ledger</h3>
     <p>The harm score combines contextual risks such as coded hate, dog whistles, dehumanization, targeted harassment, and harmful campaigns with sourced findings about factual claims. Disputed claims with cited evidence start at 30 points, and mixed claims start at 20. Each additional distinct claim receives half the weight of the previous one, while repeated claims do not add points.</p>
     <p>Presidential posts receive a separate 50% adjustment for authority and potential reach, although actual exposure is unknown. The combined score is capped at 69 unless the content assessment is already critical, and supported facts do not reduce harm identified in the content. The score breakdown shows these contributions and any cap.</p>
-    <h3>How claims are checked</h3>
+    <h3>The fact-checking desk</h3>
     <p>AI reviews examine text, images when supported, and available context, using web searches to assess factual claims and coded meanings. Each finding explains its evidence and uncertainty. Repeated wording alone does not establish coordination, and a false claim alone does not establish deliberate deception.</p>
     <p>Opinions, satire, and unverified claims receive no falsehood penalty. When evidence is missing or coverage is incomplete, a score of zero leaves factual risk unresolved. Scores reflect the application’s grading rules and are not measured probabilities of harm; the linked sources help readers assess the findings for themselves.</p>
-    <h3>Saved reviews</h3>
+    <h3>What the Christ-like meter reads</h3>
+    <p>The meter looks for specific expressions of compassion, humility, mercy, and care for vulnerable people. Its rubric draws on <a href="https://bible.usccb.org/bible/matthew/5" target="_blank" rel="noreferrer">Matthew 5</a>, <a href="https://bible.usccb.org/bible/matthew/25" target="_blank" rel="noreferrer">Matthew 25</a>, and <a href="https://bible.usccb.org/bible/luke/6" target="_blank" rel="noreferrer">Luke 6</a>. An expression of faith alone contributes no points.</p>
+    <p>When there is evidence, the meter starts at 50 and moves 12.5 points for each trait that aligns or clashes. Opposing signals cancel within a trait. Explicit text cues and identified findings from the saved review can contribute. The meter can miss sarcasm and nuance. It measures the rhetoric in this item, and the displayed score says nothing about the author’s faith.</p>
+    <h3>What stays on file</h3>
     <p>Completed reviews are saved across visits, with their check dates shown so readers can judge how current the evidence is. “Regrade saved scores” recalculates from existing evidence without new model or source checks, while “Recheck sources” requests a new review.</p>
     <p>Comments with pending or unavailable reviews are excluded from the list of harmful comments, with their counts and retry status shown separately. An incomplete review does not establish zero harm.</p>
     <div className="evidence-note"><Info size={16} /><span>TruthSorta is not affiliated with Truth Social. You can use it without logging in, and it cannot post, like, or follow on your behalf.</span></div>

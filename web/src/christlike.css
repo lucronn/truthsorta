@@ -1,0 +1,43 @@
+.christlike-meter {
+  min-width: 0;
+  width: 100%;
+  margin: 5px 0 2px;
+  color: #514661;
+  background: #f7f4fb;
+  border: 1px solid #e7deef;
+  border-radius: 10px;
+}
+.christlike-meter > summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.christlike-meter > summary::-webkit-details-marker { display: none; }
+.christlike-meter > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 9px; }
+.christlike-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.christlike-label svg { color: #7557a1; flex: none; }
+.christlike-track { flex: 1; min-width: 25px; max-width: 130px; height: 5px; background: #dfd5ea; border-radius: 8px; overflow: hidden; margin-left: auto; }
+.christlike-track > span { display: block; height: 100%; background: #7860a8; border-radius: inherit; }
+.christlike-value { flex: none; white-space: nowrap; font-size: 13px; }
+.christlike-value small { margin-left: 2px; font-size: 10px; }
+.christlike-state { margin-left: auto; font-size: 11px; line-height: 1.25; text-align: right; }
+.christlike-chevron { flex: none; }
+.christlike-meter[open] .christlike-chevron { transform: rotate(180deg); }
+.christlike-detail { padding: 2px 11px 12px; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.christlike-signals { display: grid; gap: 7px; margin: 9px 0; padding: 0; list-style: none; }
+.christlike-signals li { padding: 7px 9px; background: #fff; border-radius: 6px; }
+.christlike-signals blockquote { margin: 3px 0 0; padding-inline-start: 8px; border-inline-start: 2px solid #cfc0dd; }
+.christlike-supports { color: #365d52; }
+.christlike-clashes { color: #865133; }
+.christlike-rule, .christlike-empty { margin-top: 7px; }
+.dialog-body > .christlike-meter { margin: 0 0 18px; }
+.assessment-stack { min-width: 0; }
+@media (max-width: 420px) {
+  .christlike-meter > summary { gap: 6px; padding-inline: 8px; }
+  .christlike-label { font-size: 11px; }
+  .bottom-nav button span { line-height: 1.1; }
+}

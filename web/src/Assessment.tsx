@@ -4,6 +4,7 @@ import { AlertCircle, ArrowUpRight, BookOpen, Check, ChevronRight, Clock3, Exter
 import { reviews, safeUrl } from './api';
 import { useModal } from './useModal';
 import { claimQuote } from './claimQuote';
+import { ChristlikeMeter } from './ChristlikeMeter';
 import { researchedVerdict, researchNote } from './claimResearch';
 import type { Harm, Post, ReviewEntry, Verdict } from './types';
 
@@ -83,7 +84,7 @@ function HoverPreview({ rect, harm, entry }: { rect: DOMRect; harm?: Harm | null
     <div className="preview-top"><ShieldCheck size={18} /><strong>{unresolved(entry) ? 'Content only · facts unresolved' : harm ? levels[harm.level] : 'Assessment in progress'}</strong><b>{harm ? `${harm.score}/100` : '—'}</b></div>
     {fact ? <><FactBadge entry={entry} /><p className="preview-summary">{fact.summary}</p></> : <p>{harm ? 'Content score only; the fact check is incomplete.' : 'A score appears when the review is complete.'}</p>}
     {entry?.result?.harm_composition?.evidence_status === 'gaps' && <p className="preview-uncertainty">Evidence gaps · not verified doesn’t mean false.</p>}
-    <div className="preview-foot">Click for the full review and sources <ChevronRight size={14} /></div>
+    <div className="preview-foot">Open the review and its sources <ChevronRight size={14} /></div>
   </div>, document.body);
 }
 
@@ -94,7 +95,7 @@ export function Assessment({ item, entry, onOpen, compact = false }: { item: Pos
   const combined = entry?.result?.harm_composition?.status === 'complete';
   useEffect(() => { const clear = () => setHover(null); window.addEventListener('scroll', clear, true); return () => { window.removeEventListener('scroll', clear, true); if (timer.current) clearTimeout(timer.current); }; }, []);
   function hide() { if (timer.current) clearTimeout(timer.current); setHover(null); }
-  return <div className={`assessment ${compact ? 'compact' : ''}`}>
+  return <div className="assessment-stack"><div className={`assessment ${compact ? 'compact' : ''}`}>
     <button className="assessment-trigger" data-testid="harm-meter" aria-label={`${unresolved(entry) ? `Content harm, ${harm?.score} out of 100; factual risk unresolved` : harm ? `${combined ? 'Combined harm' : 'Content score only'}, ${levels[harm.level]}, ${harm.score} out of 100` : 'Harm review pending'}. View score and fact check`}
       onPointerEnter={event => { if (event.pointerType !== 'mouse') return; const rect = event.currentTarget.getBoundingClientRect(); timer.current = setTimeout(() => setHover(rect), 250); }}
       onPointerLeave={hide} onBlur={hide} onClick={() => { hide(); onOpen(); }}>
@@ -104,6 +105,8 @@ export function Assessment({ item, entry, onOpen, compact = false }: { item: Pos
     </button>
     <button className="fact-trigger" onClick={onOpen} aria-label="View fact check and sources"><FactBadge entry={entry} /></button>
     {hover && <HoverPreview rect={hover} harm={harm} entry={entry} />}
+  </div>
+    <ChristlikeMeter assessment={entry?.result?.christlike} pending={!entry || entry.status === 'queued' || entry.status === 'checking'} />
   </div>;
 }
 
@@ -132,11 +135,11 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
   useModal(ref);
   return createPortal(<dialog ref={ref} className="review-dialog" aria-labelledby="review-title" onCancel={onClose} onClick={e => { if (e.target === e.currentTarget) { const rect = e.currentTarget.getBoundingClientRect(); if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose(); } }}>
     <div className="dialog-grip" />
-    <header className="dialog-header"><div className="eyebrow"><ShieldCheck size={15} /> CONTENT REVIEW</div><button className="icon-button" onClick={onClose} aria-label="Close review"><X size={21} /></button></header>
+    <header className="dialog-header"><div className="eyebrow"><ShieldCheck size={15} /> CASE FILE</div><button className="icon-button" onClick={onClose} aria-label="Close review"><X size={21} /></button></header>
     <div className="dialog-body">
-      <h2 id="review-title">{parent ? 'Comment review' : 'Post review'}</h2>
-      <p className="dialog-subtitle">Fact checks, supporting sources, and an assessment of potential harm.</p>
-      {fact && <section className="review-takeaway" aria-label="Review at a glance"><div className="takeaway-heading"><span>SUMMARY</span><FactBadge entry={entry} /></div><p>{fact.summary}</p><ClaimTally entry={entry} />{entry?.result?.harm_composition?.evidence_status === 'gaps' && <p className="takeaway-gap"><Info size={14} />Some factual risk remains unresolved. Not verified does not mean false.</p>}</section>}
+      <h2 id="review-title">{parent ? 'The comment under examination' : 'The post under examination'}</h2>
+      <p className="dialog-subtitle">The evidence, the harm, and how the rhetoric treats other people.</p>
+      {fact && <section className="review-takeaway" aria-label="Review at a glance"><div className="takeaway-heading"><span>THE FINDINGS</span><FactBadge entry={entry} /></div><p>{fact.summary}</p><ClaimTally entry={entry} />{entry?.result?.harm_composition?.evidence_status === 'gaps' && <p className="takeaway-gap"><Info size={14} />Some factual risk remains unresolved. Not verified does not mean false.</p>}</section>}
       <nav className="review-jumps" aria-label="Review sections"><button onClick={() => document.getElementById('review-facts')?.scrollIntoView({ block: 'start' })}>Claims and sources <span>{fact?.claims.length || 0}</span></button><button onClick={showScoreExplanation}>Score breakdown <span>{harm?.score ?? '—'}/100</span></button></nav>
       <section id="review-harm" className={`harm-detail level-${unresolved(entry) ? 'pending' : harm?.level || 'pending'}`} aria-label="Detailed harm score">
         <div className="detail-label"><span><ShieldCheck size={17} /> {unresolved(entry) ? 'CONTENT HARM' : 'HARM SCORE'}</span><span className="detail-score">{harm?.score ?? '—'}<small> / 100</small></span></div>
@@ -153,12 +156,13 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
         {harm?.engine === 'heuristic' && <p className="small-note">{fact?.provider === 'local' ? 'Routine phrase · no model or search request needed.' : 'Rule-based fallback · AI scoring was unavailable.'}</p>}
         <div className="detail-meta">{entry?.result?.harm_scope === 'text_and_images' ? 'Text + images assessed' : 'Text assessed'}{harm?.cached && <><span>·</span><Check size={12} /> Saved result</>}</div>
       </section>
+      <ChristlikeMeter assessment={entry?.result?.christlike} pending={busy} />
       <details ref={originalDetails} className="original-item"><summary>Read the original {parent ? 'comment' : 'post'} · @{item.account.acct || item.account.username || 'unknown'}</summary><blockquote>{item.content_text || 'Image post; see the attachment in the feed.'}</blockquote></details>
       <section id="review-facts" className="fact-detail" aria-label="Detailed fact check">
         <div className="section-label"><BookOpen size={16} /><h3>Fact check</h3><FactBadge entry={entry} /></div>
         {fact && entry?.status === 'error' && <div className="evidence-note"><AlertCircle size={15} />{entry.operation === 'regrade' ? 'The score could not be recalculated, so the previous saved review is shown.' : 'The source recheck failed, so the saved review and its original check date are shown.'}</div>}
         {fact ? <>
-          <details className="fact-explanation explanation-panel"><summary>Fact-check explanation</summary><p>{fact.explanation}</p></details>
+          <details className="fact-explanation explanation-panel"><summary>How the evidence stacks up</summary><p>{fact.explanation}</p></details>
           {fact.claims.map((claim, i) => {
             const research = fact.claim_research?.find(check => check.claim_index === i);
             return <div className="claim" key={i}>
@@ -170,7 +174,7 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
             {!!fact.evidence_quotes?.some(q => q.claim_index === i) && <details className="evidence-quotes"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === i).map((q, index) => <figure key={index}><blockquote>{q.quote}</blockquote>{safeUrl(q.source_url) && <figcaption><a className="inline-source" href={safeUrl(q.source_url)} target="_blank" rel="noreferrer">{fact.sources.find(s => s.url === q.source_url)?.title || new URL(q.source_url).hostname}<ExternalLink size={12} /></a></figcaption>}</figure>)}</details>}
             {claim.source_urls.map(url => { const source = fact.sources.find(s => s.url === url); return safeUrl(url) && <a key={url} className="inline-source" href={safeUrl(url)} target="_blank" rel="noreferrer">{source?.title || new URL(url).hostname}<ArrowUpRight size={13} /></a>; })}
           </div>; })}
-          {!!fact.sources.length && <div className="sources"><h4>Sources consulted</h4>{fact.sources.map((source, i) => safeUrl(source.url) && <a key={source.url} href={safeUrl(source.url)} target="_blank" rel="noreferrer"><span className="source-number">{i + 1}</span><span><strong>{source.title}</strong><small>{new URL(source.url).hostname.replace(/^www\./, '')}</small></span><ExternalLink size={15} /></a>)}</div>}
+          {!!fact.sources.length && <div className="sources"><h4>The record and its sources</h4>{fact.sources.map((source, i) => safeUrl(source.url) && <a key={source.url} href={safeUrl(source.url)} target="_blank" rel="noreferrer"><span className="source-number">{i + 1}</span><span><strong>{source.title}</strong><small>{new URL(source.url).hostname.replace(/^www\./, '')}</small></span><ExternalLink size={15} /></a>)}</div>}
           {!fact.sources_checked && <div className="evidence-note"><Info size={15} />{fact.verdict === 'opinion' || fact.verdict === 'satire' ? 'No factual claim requiring external verification was identified.' : 'No external evidence supports a factual conclusion for this item.'}</div>}
           <div className="checked-date"><Clock3 size={13} /> Checked {fullDate(fact.checked_at)}{fact.cached ? ' · Saved review' : ''}</div>
           {!!fact.evidence_audit?.length && <p className="small-note">Evidence passages were matched to independently retrieved source text, although their interpretation may still be incorrect.</p>}

@@ -15,6 +15,30 @@ test('saved item lookup skips new reviews and shows matched evidence passages', 
   await noOverflow(page);
 });
 
+test('Christ-like meter opens its own evidence while unscored items stay unscored', async ({page}) => {
+  const scored = review(posts[0].content_text);
+  scored.christlike = {score: 38, rubric_version: 'christlike-v1', signals: [
+    {trait: 'compassion', direction: 'clashes', excerpt: 'Fixture evidence for the content rubric.', source: 'text'},
+  ]};
+  const unscored = review(posts[1].content_text, 1);
+  unscored.christlike = {score: null, rubric_version: 'christlike-v1', signals: []};
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': scored, '500': unscored}});
+  await page.goto('/');
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  const meter = page.getByTestId('post-card').first().getByTestId('christlike-meter');
+  await expect(meter.locator('summary')).toContainText('38/100');
+  const evidence = meter.getByText('Fixture evidence for the content rubric.');
+  await expect(evidence).not.toBeVisible();
+  await meter.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(evidence).toBeVisible();
+  await expect(meter.getByText('Compassion', {exact: true})).toBeVisible();
+  await expect(page.getByTestId('post-card').nth(1).getByTestId('christlike-meter').locator('summary')).toContainText('No clear signal');
+  await page.getByTestId('harm-meter').first().click();
+  await expect(page.getByRole('dialog').getByTestId('christlike-meter')).toBeVisible();
+  await noOverflow(page);
+});
+
 test('claim research separates contradiction from an interrupted search', async ({ page }) => {
   const result = review(posts[0].content_text, 0, 'disputed');
   const fact = result.fact_check!;
@@ -132,7 +156,7 @@ test('scheduled recovery is visible and completes without clicking retry', async
   await page.getByTestId('harm-meter').first().click();
   await expect(page.getByRole('dialog').getByText('Retrying automatically', {exact: true})).toBeVisible();
   await expect(page.getByRole('dialog').getByText(/next attempt is scheduled in about 60 seconds/)).toBeVisible();
-  await expect(page.getByRole('dialog').getByText('Sources consulted', {exact: true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('The record and its sources', {exact: true})).toBeVisible();
   expect(stats.batchCalls).toBe(1);
   await noOverflow(page);
 });
@@ -145,7 +169,7 @@ test('retrying a missing review uses the batch cache guard rather than source re
   await page.getByTestId('harm-meter').first().click();
   options.failReviews = false;
   await page.getByRole('button', {name: 'Retry review', exact: true}).click();
-  await expect(page.getByRole('dialog').getByText('Sources consulted', {exact: true})).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('The record and its sources', {exact: true})).toBeVisible();
   expect(stats.batchCalls).toBe(2);
   expect(stats.freshCalls).toBe(0);
 });

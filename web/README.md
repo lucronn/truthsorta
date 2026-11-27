@@ -31,6 +31,20 @@ API_PROXY_TARGET=http://127.0.0.1:18787 bun run dev
 
 Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during development. A production build uses the API at the same origin by default. `API_PROXY_TARGET` can change that target. `VITE_API_BASE_URL` can select a separately hosted public API at build time. No provider or Truth credentials belong in frontend environment variables. The `/feed`, `/review`, and `/posts/{id}/review-candidates` routes must exist on the selected API; an older production API will show an explicit failure rather than sample content.
 
+## Hall of Claims and Christ-like meter
+
+The Hall of Claims displays the top 20 qualifying saved entries in each
+existing category. Existing `#top20` links open the same lists.
+
+The Christ-like meter uses four equally weighted traits: compassion,
+humility, mercy, and care for vulnerable people. It weighs explicit
+expressions in the item and identified findings from its saved review.
+Opposing evidence cancels within a trait. Open the meter to see the passages
+that affected the score. A missing signal is shown without a number. The
+meter describes the item’s rhetoric and cannot determine an author’s faith,
+beliefs or behavior. It is derived separately from harm and factuality and
+makes no extra model calls.
+
 ## Checks
 
 ```bash
