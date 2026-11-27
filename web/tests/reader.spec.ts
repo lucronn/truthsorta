@@ -36,13 +36,13 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   await page.getByTestId('harm-meter').first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await dialog.getByText('Score calculation', {exact: true}).click();
   await expect(dialog.getByText('Speaker context:', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Role reference' })).toBeVisible();
   await expect(dialog.getByText('Original source-check date retained below.', { exact: false })).toBeVisible();
   options.failRegrade = true;
   await page.getByRole('button', { name: 'Regrade saved score', exact: true }).click();
-  await expect(dialog.getByText('Regrade unavailable. Showing the previous saved review.')).toBeVisible();
+  await expect(dialog.getByText('The score could not be recalculated, so the previous saved review is shown.')).toBeVisible();
   await expect(dialog.locator('.detail-score')).toContainText('63');
   await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
   expect(stats.freshCalls).toBe(0);
@@ -62,7 +62,7 @@ test('known content scores stay visible while factual risk remains unresolved', 
   await expect(dialog.getByRole('heading', { name: 'Factual risk unresolved' })).toBeVisible();
   await expect(dialog.locator('.detail-score')).toContainText('0');
   await expect(dialog.getByText('CONTENT HARM', {exact: true})).toBeVisible();
-  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await dialog.getByText('Score calculation', {exact: true}).click();
   await expect(dialog.getByText('Evidence gap · Risk unresolved.', {exact: true})).toBeVisible();
   await dialog.locator('.evidence-gap').scrollIntoViewIfNeeded();
   await page.screenshot({path: info.outputPath('unresolved-risk.png')});
@@ -115,7 +115,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
   await noOverflow(page);
-  await page.getByRole('button', { name: 'Load more Truths' }).click();
+  await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
   await page.getByRole('textbox', { name: 'Search loaded posts' }).fill('inspiring');
   await expect(page.getByTestId('post-card')).toHaveCount(1);
@@ -199,11 +199,11 @@ test('partial comments and review failures stay explicit', async ({ page }) => {
   const textPost = page.getByTestId('post-card').first();
   await expect(textPost.getByTestId('harm-meter')).toContainText('Content only');
   await textPost.getByTestId('harm-meter').click();
-  await expect(page.getByRole('dialog').getByText(/Content score only · fact check unavailable/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('This score covers content only because the fact check is unavailable.')).toBeVisible();
   await expect(page.getByRole('dialog').getByTestId('harm-breakdown')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close review' }).click();
   await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
-  await expect(page.getByText(/This thread is incomplete/)).toBeVisible();
+  await expect(page.getByText(/Only part of this thread is available/)).toBeVisible();
   const imagePost = page.getByTestId('post-card').nth(1);
   await expect(imagePost.getByText('Score unavailable')).toBeVisible();
   await imagePost.getByTestId('harm-meter').click();
@@ -227,7 +227,7 @@ test('failed recheck retains the previous cited review', async ({ page }) => {
   await page.getByTestId('harm-meter').first().click();
   options.failReviews = true;
   await page.getByRole('button', { name: 'Recheck sources' }).click();
-  await expect(page.getByText('Recheck failed. Showing the saved review and its original check date.')).toBeVisible();
+  await expect(page.getByText('The source recheck failed, so the saved review and its original check date are shown.')).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
   await expect(page.getByRole('dialog').locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 30, plus authority 21, equals combined harm 63');
   await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('63');
@@ -258,7 +258,7 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   await dialog.locator('.claim-assessment summary').first().click();
   await expect(dialog.getByText('Used in the factuality adjustment')).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
-  await dialog.getByText('How the score adds up', {exact: true}).click();
+  await dialog.getByText('Score calculation', {exact: true}).click();
   await dialog.locator('.harm-breakdown').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('factuality-detail.png') });
   await noOverflow(page);
@@ -289,7 +289,7 @@ test('pending comments stay hidden until harm is identified', async ({ page }) =
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   options.delay = 2500;
   await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
-  await expect(page.getByText('Reviewing substantive comments. Matches appear as checks finish.')).toBeVisible();
+  await expect(page.getByText('Comments with identified harm will appear as their reviews finish.')).toBeVisible();
   await expect(page.getByTestId('comment')).toHaveCount(0);
   await expect(page.getByTestId('comment')).toHaveCount(2);
 });

@@ -48,7 +48,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   const score = page.getByRole('dialog').locator('.score-details');
   await expect(score).not.toHaveAttribute('open');
   await expect(score.locator('.score-rationale')).not.toBeVisible();
-  await page.getByRole('dialog').getByRole('button', {name: /Why this score/}).click();
+  await page.getByRole('dialog').getByRole('button', {name: /Score breakdown/}).click();
   await expect(score).toHaveAttribute('open');
   await expect(score.locator('.score-rationale')).toBeVisible();
   await expect(score.locator('summary')).toBeFocused();
@@ -111,7 +111,7 @@ test('CLAIM labels keep original wording separate from paraphrases and image int
   await expect(dialog.locator('.limitations-details')).not.toHaveAttribute('open');
   await expect(dialog.locator('.fact-explanation')).not.toHaveAttribute('open');
   await page.screenshot({path: info.outputPath('concise-review.png')});
-  await dialog.getByRole('button', {name: /Claims & receipts/}).click();
+  await dialog.getByRole('button', {name: /Claims and sources/}).click();
   const quotes = dialog.locator('.claim-quote');
   await expect(quotes.nth(0)).toHaveText('CLAIM: I did not say Apollo 11 landed in 1970.');
   await expect(quotes.nth(1)).toHaveText('CLAIM: NASA records a lunar landing in July 1969.');
@@ -145,7 +145,7 @@ test('unmatched assertions open one shared original without invented quotation o
   await page.getByTestId('ranked-card').getByTestId('harm-meter').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('region', {name: 'Review at a glance'})).toBeVisible();
-  await dialog.getByRole('button', {name: /Claims & receipts/}).click();
+  await dialog.getByRole('button', {name: /Claims and sources/}).click();
   await expect(dialog.getByText('Reviewed assertion · paraphrase')).toBeVisible();
   await expect(dialog.locator('.unmatched-claim h4')).toHaveText('A paraphrase with no matching passage.');
   await expect(dialog.locator('.claim-quote')).toHaveCount(0);

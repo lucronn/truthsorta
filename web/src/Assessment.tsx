@@ -47,7 +47,7 @@ export function FactBadge({ entry }: { entry?: ReviewEntry }) {
 function HarmBreakdown({ harm, entry, compact = false }: { harm?: Harm | null; entry?: ReviewEntry; compact?: boolean }) {
   if (!harm) return null;
   const composition = entry?.result?.harm_composition;
-  if (composition?.status !== 'complete') return <p className="provisional-note"><Info size={14} />Content score only · fact check {entry?.status === 'error' ? 'unavailable' : 'pending'}. Factuality has not been factored in yet.</p>;
+  if (composition?.status !== 'complete') return <p className="provisional-note"><Info size={14} />This score covers content only because the fact check is {entry?.status === 'error' ? 'unavailable' : 'pending'}.</p>;
   const authority = composition.authority_adjustment || 0;
   const influence = composition.speaker?.role === 'us_president';
   return <div className={`harm-breakdown ${compact ? 'breakdown-compact' : ''}`} data-testid="harm-breakdown">
@@ -131,18 +131,18 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
     <div className="dialog-grip" />
     <header className="dialog-header"><div className="eyebrow"><ShieldCheck size={15} /> CONTENT REVIEW</div><button className="icon-button" onClick={onClose} aria-label="Close review"><X size={21} /></button></header>
     <div className="dialog-body">
-      <h2 id="review-title">A little more context.</h2>
-      <p className="dialog-subtitle">What was said. What holds up. Why it matters.</p>
-      {fact && <section className="review-takeaway" aria-label="Review at a glance"><div className="takeaway-heading"><span>THE SHORT VERSION</span><FactBadge entry={entry} /></div><p>{fact.summary}</p><ClaimTally entry={entry} />{entry?.result?.harm_composition?.evidence_status === 'gaps' && <p className="takeaway-gap"><Info size={14} />Some factual risk remains unresolved. Not verified does not mean false.</p>}</section>}
-      <nav className="review-jumps" aria-label="Review sections"><button onClick={() => document.getElementById('review-facts')?.scrollIntoView({ block: 'start' })}>Claims & receipts <span>{fact?.claims.length || 0}</span></button><button onClick={showScoreExplanation}>Why this score <span>{harm?.score ?? '—'}/100</span></button></nav>
+      <h2 id="review-title">{parent ? 'Comment review' : 'Post review'}</h2>
+      <p className="dialog-subtitle">Fact checks, supporting sources, and an assessment of potential harm.</p>
+      {fact && <section className="review-takeaway" aria-label="Review at a glance"><div className="takeaway-heading"><span>SUMMARY</span><FactBadge entry={entry} /></div><p>{fact.summary}</p><ClaimTally entry={entry} />{entry?.result?.harm_composition?.evidence_status === 'gaps' && <p className="takeaway-gap"><Info size={14} />Some factual risk remains unresolved. Not verified does not mean false.</p>}</section>}
+      <nav className="review-jumps" aria-label="Review sections"><button onClick={() => document.getElementById('review-facts')?.scrollIntoView({ block: 'start' })}>Claims and sources <span>{fact?.claims.length || 0}</span></button><button onClick={showScoreExplanation}>Score breakdown <span>{harm?.score ?? '—'}/100</span></button></nav>
       <section id="review-harm" className={`harm-detail level-${unresolved(entry) ? 'pending' : harm?.level || 'pending'}`} aria-label="Detailed harm score">
         <div className="detail-label"><span><ShieldCheck size={17} /> {unresolved(entry) ? 'CONTENT HARM' : 'HARM SCORE'}</span><span className="detail-score">{harm?.score ?? '—'}<small> / 100</small></span></div>
         <Meter harm={unresolved(entry) ? undefined : harm} large />
         <div className="meter-scale"><span>Minimal</span><span>Critical</span></div>
         <h3>{unresolved(entry) ? 'Factual risk unresolved' : harm ? levels[harm.level] : busy ? 'Assessment in progress' : 'Score unavailable'}</h3>
-        {unresolved(entry) && <p className="score-uncertainty">Content score only. This does not establish that the claims are true or harmless.</p>}
+        {unresolved(entry) && <p className="score-uncertainty">The score covers content only, so it does not establish that the claims are true or harmless.</p>}
         {entry?.result?.harm_composition?.status !== 'complete' && <HarmBreakdown harm={harm} entry={entry} />}
-        {harm && <details ref={scoreDetails} className="score-details explanation-panel"><summary>How the score adds up</summary>
+        {harm && <details ref={scoreDetails} className="score-details explanation-panel"><summary>Score calculation</summary>
           <p className="score-rationale">{entry?.result?.content_harm?.rationale || harm.rationale}</p>
           {entry?.result?.harm_composition?.status === 'complete' && <HarmBreakdown harm={harm} entry={entry} />}
           {!!harm.categories.length && <div className="category-list">{harm.categories.map(category => <span key={category}>{category.replaceAll('_', ' ')}</span>)}</div>}
@@ -153,7 +153,7 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
       <details ref={originalDetails} className="original-item"><summary>Read the original {parent ? 'comment' : 'post'} · @{item.account.acct || item.account.username || 'unknown'}</summary><blockquote>{item.content_text || 'Image post; see the attachment in the feed.'}</blockquote></details>
       <section id="review-facts" className="fact-detail" aria-label="Detailed fact check">
         <div className="section-label"><BookOpen size={16} /><h3>Fact check</h3><FactBadge entry={entry} /></div>
-        {fact && entry?.status === 'error' && <div className="evidence-note"><AlertCircle size={15} />{entry.operation === 'regrade' ? 'Regrade unavailable. Showing the previous saved review.' : 'Recheck failed. Showing the saved review and its original check date.'}</div>}
+        {fact && entry?.status === 'error' && <div className="evidence-note"><AlertCircle size={15} />{entry.operation === 'regrade' ? 'The score could not be recalculated, so the previous saved review is shown.' : 'The source recheck failed, so the saved review and its original check date are shown.'}</div>}
         {fact ? <>
           <details className="fact-explanation explanation-panel"><summary>Fact-check explanation</summary><p>{fact.explanation}</p></details>
           {fact.claims.map((claim, i) => <div className="claim" key={i}>
@@ -167,11 +167,11 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
           {!!fact.sources.length && <div className="sources"><h4>Sources consulted</h4>{fact.sources.map((source, i) => safeUrl(source.url) && <a key={source.url} href={safeUrl(source.url)} target="_blank" rel="noreferrer"><span className="source-number">{i + 1}</span><span><strong>{source.title}</strong><small>{new URL(source.url).hostname.replace(/^www\./, '')}</small></span><ExternalLink size={15} /></a>)}</div>}
           {!fact.sources_checked && <div className="evidence-note"><Info size={15} />{fact.verdict === 'opinion' || fact.verdict === 'satire' ? 'No factual claim requiring external verification was identified.' : 'No external evidence supports a factual conclusion for this item.'}</div>}
           <div className="checked-date"><Clock3 size={13} /> Checked {fullDate(fact.checked_at)}{fact.cached ? ' · Saved review' : ''}</div>
-          {!!fact.evidence_audit?.length && <p className="small-note">Reviewed against independently retrieved source text. Evidence passages were matched to the retrieved text; interpretation can still be wrong.</p>}
+          {!!fact.evidence_audit?.length && <p className="small-note">Evidence passages were matched to independently retrieved source text, although their interpretation may still be incorrect.</p>}
         </> : <div className={`review-wait ${busy ? '' : 'failed'}`}>
           {busy ? <LoaderCircle className="spin" size={24} /> : <AlertCircle size={24} />}
           <strong>{busy ? entry?.phase === 'retrying' ? 'Retrying automatically' : entry?.phase === 'reconnecting' ? 'Reconnecting to saved progress' : entry?.status === 'queued' ? 'Your review is in the queue' : 'Review in progress' : 'Fact check unavailable'}</strong>
-          <p>{busy ? entry?.phase === 'retrying' ? `A temporary failure interrupted this review. The next attempt is scheduled${entry.retryAfter ? ` in about ${entry.retryAfter} seconds` : ''}. Completed work is saved.` : 'This item will update automatically. You can keep reading.' : entry?.error || 'There was not enough information to complete this check.'}</p>
+          <p>{busy ? entry?.phase === 'retrying' ? `A temporary failure interrupted this review. The next attempt is scheduled${entry.retryAfter ? ` in about ${entry.retryAfter} seconds` : ''}. Completed work is saved.` : 'You can keep reading while the review updates automatically.' : entry?.error || 'There was not enough information to complete this check.'}</p>
         </div>}
       </section>
       {!!fact?.content_harm?.findings.length && <section className="context-findings" aria-label="Contextual harm findings"><details className="findings-details explanation-panel">
@@ -188,7 +188,7 @@ export function ReviewDialog({ item, parent, entry, onClose }: { item: Post; par
         </article>)}
       </details></section>}
       {!!fact?.content_harm?.limitations.length && <section className="review-limitations" aria-label="Review limitations"><details className="limitations-details explanation-panel"><summary>Limits of this review <span>{fact.content_harm.limitations.length}</span></summary><ul>{fact.content_harm.limitations.map((limit, i) => <li key={i}>{limit}</li>)}</ul></details></section>}
-      <div className="review-disclaimer"><Info size={16} /><p>AI-assisted review, not a guarantee of accuracy. Read the linked sources for context. Saved checks reflect the evidence available at the time shown.</p></div>
+      <div className="review-disclaimer"><Info size={16} /><p>This AI-assisted review reflects the evidence available on the date shown and may contain errors. The linked sources provide context for its findings.</p></div>
     </div>
     <footer className="dialog-footer"><span>{fact?.model || 'Source-backed review'}{images.length ? ` · ${fact?.images_included ?? 0} images assessed` : ''}</span><div className="dialog-actions">{fact && <button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true, true)}><RefreshCw size={14} />Regrade saved score</button>}<button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true)}><RefreshCw size={14} />{fact ? 'Recheck sources' : 'Retry review'}</button></div></footer>
   </dialog>, document.body);
