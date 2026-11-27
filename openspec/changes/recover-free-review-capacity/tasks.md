@@ -21,5 +21,5 @@
 ## 5. Third independent free service
 
 - [x] 5.1 Implement Groq free-tier vision fallback with complete-input eligibility, persistent token quotas, usage settlement and upstream cooldown handling; verify regression tests and document configuration.
-- [ ] 5.2 Obtain and verify the existing account's free-tier access, deploy the configured relay and facade while preserving saved results, and confirm a real review completes through Groq.
-- [ ] 5.3 Update the existing review PR with tests, deployment evidence and completed OpenSpec tasks without merging it.
+- [x] 5.2 Obtain and verify the existing account's free-tier access, deploy the configured relay and facade while preserving saved results, and confirm a real review completes through Groq.
+- [x] 5.3 Update the existing review PR with tests, deployment evidence and completed OpenSpec tasks without merging it.
