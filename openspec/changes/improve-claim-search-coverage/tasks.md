@@ -7,4 +7,4 @@
 ## 2. Saved review correction
 
 - [x] 2.1 Attach the official construction timeline to the identified claim while preserving the previous version and unrelated assessments.
-- [ ] 2.2 Deploy the evidence and reader changes, verify the public result, and update the review PR.
+- [x] 2.2 Deploy the evidence and reader changes, verify the public result, and update the review PR.

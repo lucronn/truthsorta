@@ -22,3 +22,12 @@ retained. No model or Truth Social request was needed for the correction.
   result rows by fingerprint. The public API served the corrected claim as a
   cached result.
 - The staged facade `dpl_HUXM4BkE1T2GFSL8oQhsQHXLTp2z` passed health checks.
+
+The production deployment was promoted and the new reader asset and corrected
+cached claim were verified at https://truthsorta.com. Review PR [#2](https://github.com/lucronn/pentest/pull/2)
+received implementation commit `09754535e0a72f9002ccfb027f5bb429ed1338e1` and
+is open for review.
+
+All 76 browser cases were verified across the full and focused runs. The
+original desktop fixture did not supply the new research data through the
+batch lookup. The corrected fixture passed the test on both browser profiles.
