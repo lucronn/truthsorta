@@ -17,3 +17,10 @@
   https://truthsorta.com. The preceding deployable facade is
   `dpl_5RmC9DfogrYCraYMY8J5ZpRDpM5Q`. The relay keeps its earlier code and
   database snapshot under the release directory.
+
+All 78 browser cases were verified across the full and focused runs. The
+first desktop pass used an ambiguous text selector for the evidence label.
+The corrected exact selector passed in both desktop and mobile reading flows.
+
+[Review PR #2](https://github.com/lucronn/pentest/pull/2) is open and includes
+implementation commit `38dff50962e204710f4a078064051eb6ec66944e`.

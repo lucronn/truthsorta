@@ -6,6 +6,6 @@
 
 ## 2. Verification and release
 
-- [ ] 2.1 Verify rubric behavior, cached results and desktop/mobile reader flows.
+- [x] 2.1 Verify rubric behavior, cached results and desktop/mobile reader flows.
 - [x] 2.2 Deploy and verify the live feed and Hall of Claims.
-- [ ] 2.3 Update the open review PR and record verification.
+- [x] 2.3 Update the open review PR and record verification.
