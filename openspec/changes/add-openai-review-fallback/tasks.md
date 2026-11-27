@@ -7,5 +7,5 @@
 ## 2. Release
 
 - [x] 2.1 Configure the existing relay key, deploy and verify bounded live recovery.
-- [ ] 2.2 Update the review PR and record verification.
+- [x] 2.2 Update the review PR and record verification.
 - [x] 2.3 Restore the production browser feed and verify a real reader load.

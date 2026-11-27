@@ -29,3 +29,10 @@ setting in the existing relay environment.
 Relay release backups are `openai-fallback-20261127T173853Z` and
 `saved-gap-20261127T174043Z`. Backend validation passed 396 tests locally and
 on Kali. The production reader build and strict OpenSpec validation passed.
+
+All 76 desktop and mobile reader tests passed. [Review PR #2](https://github.com/lucronn/pentest/pull/2)
+is open and includes implementation commit `bfc4b98e6177819f59da796288844bcb644f0652`.
+The prior release code and cache snapshots remain in the relay release
+directories. Removing the paid opt-in and restarting the relay disables paid
+routing. The preceding Vercel build with the root API fix was
+`dpl_8CSjgvXhk34NY3ggzBfVCoh8Nk5U`.
