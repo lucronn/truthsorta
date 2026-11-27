@@ -11,3 +11,5 @@ Production deployment `dpl_EKVyicv6vSPKw4vNSvMedoeBn59V` was promoted successful
 - Previous deployment: https://truth-trump-feed-93oflyem4-curtt.vercel.app
 
 Live browser verification confirmed the revised title and introduction, ten loaded feed posts, saved rankings, the renamed review controls, collapsed score explanations, no horizontal overflow, and no JavaScript errors. `/health` returned 200 with `ok: true`; `www.truthsorta.com` redirected over HTTPS to the root domain with the updated page. Screenshots and machine-readable checks are retained locally under ignored `data/release/copy-*` files.
+
+The source changes and verification notes were pushed to the existing [PR #2](https://github.com/lucronn/pentest/pull/2), which remains open and ready for review. The backend files match the previously verified release; no relay restart or review reprocessing was required.

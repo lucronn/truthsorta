@@ -7,4 +7,4 @@
 
 ## 2. Release
 
-- [ ] 2.1 Deploy to the existing Vercel project, verify the new copy and working feed on truthsorta.com, and update the existing review PR with changes and validation.
+- [x] 2.1 Deploy to the existing Vercel project, verify the new copy and working feed on truthsorta.com, and update the existing review PR with changes and validation.
