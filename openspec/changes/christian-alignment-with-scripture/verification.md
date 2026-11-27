@@ -16,3 +16,6 @@
 - Relay release and rollback snapshot: `scripture-20261127T231623Z`.
   Promoted facade: `dpl_GF7nKSCaJV4LXkXG9NDvVfr3wndF`.
   Alternate prior facade: `dpl_Ax6oHW2rFmHw4iiNb2hupsioR5mT`.
+
+All 78 browser tests passed across desktop and mobile. [Review PR #2](https://github.com/lucronn/pentest/pull/2)
+is open with implementation commit `3ee456b4b5e958b8a6ed73b250bcb467440488a2`.
