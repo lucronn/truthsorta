@@ -9,7 +9,7 @@
 - The prewarming runner resumed without a global quota pause. Image and evidence validation remained enabled for fallback results.
 - Vercel deployment `dpl_BL1h8pGaDatdKGRFkqfvz7RDcn7M` was staged, checked, and promoted to https://truthsorta.com. Deployment URL: https://truth-trump-feed-f8gascie8-curtt.vercel.app.
 - Live browser verification loaded ten posts and the review dialog with no JavaScript errors or horizontal overflow at 1440, 390 and 320 pixels.
-- Existing review PR: https://github.com/lucronn/pentest/pull/2. Submission receipt is recorded after the push.
+- Existing review PR: https://github.com/lucronn/pentest/pull/2. Implementation commit `e6c3ec18653f92bf831e8b38dbb0f0238d0eeeb2` was pushed to the existing open, non-draft PR and its description was updated. The PR remains unmerged; existing automated-review licensing and unrelated Vercel-preview limitations remain documented there.
 
 ## Operational limits and rollback
 

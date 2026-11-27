@@ -16,4 +16,4 @@
 ## 4. Release validation
 
 - [x] 4.1 Run the complete backend and reader suites and strict OpenSpec validation; snapshot and deploy the relay, verify preserved completed results and real pending recovery, then stage and promote the frontend.
-- [ ] 4.2 Submit the verified changed files and validation evidence to the existing review PR without merging it.
+- [x] 4.2 Submit the verified changed files and validation evidence to the existing review PR without merging it.
