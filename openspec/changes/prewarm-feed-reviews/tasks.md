@@ -17,4 +17,4 @@
 
 - [x] 4.1 Prepare a same-origin reader release and insert-only cache migration; verify routing, cache preservation and service configuration with tests and document deployment/rollback.
 - [x] 4.2 Deploy the relay, server-side prewarming and Vercel reader; verify public health, cached reviews, passage controls and sustained background progress.
-- [ ] 4.3 Submit a TruthSorta-only pull request for review with release evidence and confirm its review-ready status.
+- [x] 4.3 Submit a TruthSorta-only pull request for review with release evidence and confirm its review-ready status.
