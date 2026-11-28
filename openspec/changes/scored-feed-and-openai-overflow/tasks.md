@@ -6,4 +6,4 @@
 
 ## 2. Release
 
-- [ ] 2.1 Deploy, verify the scored feed and update the review PR.
+- [x] 2.1 Deploy, verify the scored feed and update the review PR.
