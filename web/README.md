@@ -31,6 +31,26 @@ API_PROXY_TARGET=http://127.0.0.1:18787 bun run dev
 
 Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during development. A production build uses the API at the same origin by default. `API_PROXY_TARGET` can change that target. `VITE_API_BASE_URL` can select a separately hosted public API at build time. No provider or Truth credentials belong in frontend environment variables. The `/feed`, `/review`, and `/posts/{id}/review-candidates` routes must exist on the selected API; an older production API will show an explicit failure rather than sample content.
 
+## Reader and archive
+
+Home defaults to reviewed posts with checkable claims. Has Claims and High Harm
+include matching saved reviews beyond the latest feed page. Reviewed shows
+all scored posts in the loaded feed, and search narrows the visible set. At desktop widths, review
+notes sit beside the post. A media-only card with a completed zero score and
+no claim, identified finding, or teaching uses one badge to open the review.
+
+Guess the Score conceals review details and highlights until reveal. Share as
+image creates a PNG in the browser with the post excerpt, saved score, brief,
+teaching note and source. The browser can share the file natively or download
+it.
+
+Weekly recap uses the latest eight observed UTC weeks from the cache. Mean
+scores use completed reviews only. Themes count posts and uppercase words count
+mentions among those reviewed. Hall of Claims tags filter entries within the
+selected ranking. Previously on TruthSorta links exact recurring saved
+assertions, explicit negations, and closely related wording to earlier archive entries. These features
+reuse saved evidence and do not queue a review.
+
 ## Hall of Claims and Christian teaching
 
 The Hall of Claims displays the top 20 qualifying saved entries in each
@@ -69,7 +89,7 @@ Browser tests intercept API requests with clearly labeled fixtures, exercise des
 - Review dialogs show the full original post in one scrolling body. Long text grows naturally instead of being clipped into a small nested scroll box; the close and recheck controls remain visible on desktop, mobile, and short screens.
 - The meter uses the `impact-v3` grading policy. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matched passages, and linked harm can add points. Minor errors are capped at five points. Successive distinct cited claims count at half the preceding weight. An eligible presidential post receives a separate 50% authority/potential-reach adjustment on identified risk. The original source check and citations are reused; actual audience size is unknown. Details expose all components, claim weights, evidence gaps, the grading date and any cap. Critical scores require an already-critical direct-content assessment; otherwise the derived ceiling is 69. These are product weights, not calibrated probabilities.
 - Unverified claims receive no falsehood penalty. Unverified claims or partial coverage produce an evidence-gap notice. Zero identified points with an evidence gap displays “Risk unresolved” instead of a green/minimal score.
-- “Regrade saved scores” in the feed header and “Regrade saved score” in a review use cached evidence only. They never trigger model calls, searches or image analysis. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” remains the separate, explicit fresh-analysis action.
+- “Regrade saved scores” in the methodology dialog and “Regrade saved score” in a review use cached evidence only. They never trigger model calls, searches or image analysis. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” remains the separate, explicit fresh-analysis action.
 - A pending/failed fact check labels the meter “Content only.” Failed rechecks retain the previous complete score, evidence, and matching breakdown together with a failure notice. Successful compositions reuse durable server caches; composition reuses the completed contextual review. The contextual-harm-v2 evidence extraction persists without routine expiry; impact-v3 regrading reuses it.
 - Completed reviews show their original check date. “Recheck sources” explicitly requests fresh work; ordinary navigation reuses saved results. Failed reviews have a retry control and never imply zero harm.
 - Contextual findings show exact passages or image evidence, targets, interpretation, certainty, citations, campaign scope and material limitations. Coded hate and dog-whistle interpretations require context; duplicate text alone is not proof of coordination, and falsehood alone is not deceptive intent.
@@ -87,9 +107,9 @@ trigger new inference. Completed reviews retain their original model/check date;
 provider changes do not reprocess the feed. Exact evidence passages are expandable
 under each checked claim when the backend supplies matched quotations.
 
-Free quotas can leave new items pending/unavailable while saved reviews keep
-working. The reader shows the quota state, never a completed zero-harm score for
-missing analysis. Retry is explicit; there is no automatic paid fallback.
+Home summarizes pending and unavailable work in its coverage line. Saved scores
+stay visible during rechecks. When OpenAI overflow is enabled on the API, it
+takes eligible work after free capacity runs out and respects OpenAI cooldowns.
 “Regrade saved score” uses saved evidence; “Recheck sources” explicitly spends
 new provider quota. Backend configuration is documented in `../docs/reviews.md`.
 

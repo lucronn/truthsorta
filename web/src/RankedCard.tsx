@@ -4,6 +4,7 @@ import { safeUrl } from './api';
 import { verdictLabels } from './ChristianAlignment';
 import { Media, Avatar, TextContent, Verified } from './PostContent';
 import type { ChristianObservation, FactReview, RankingEntry, ReviewEntry } from './types';
+import type { EditorialTag } from './Editorial';
 import './ranked-card.css';
 
 export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
@@ -127,8 +128,8 @@ function factualityLabel(row: RankingEntry): string {
   return row.unverified_claims ? 'Receipts pending' : 'On the record';
 }
 
-export function RankedCard({ row, factualityTab, onOpen }: {
-  row: RankingEntry; factualityTab: boolean; onOpen: () => void;
+export function RankedCard({ row, factualityTab, tags, onOpen }: {
+  row: RankingEntry; factualityTab: boolean; tags?: EditorialTag[]; onOpen: () => void;
 }) {
   const {item, review} = row;
   const {fact_check: fact, harm} = review;
@@ -166,6 +167,7 @@ export function RankedCard({ row, factualityTab, onOpen }: {
       </div>
       {item.created_at && <time dateTime={item.created_at}>{stamp(item.created_at)}</time>}
     </div>
+    {!!tags?.length && <div className="editorial-tags ranked-tag-labels" aria-label="Editorial tags">{tags.map(tag => <span key={tag}>{tag}</span>)}</div>}
     {excerpt.text ? <blockquote className="rank-excerpt">
       <span className="rank-label">{row.parent ? 'Comment' : 'Post'}{excerpt.shortened ? ' excerpt' : ' text'}</span>
       <TextContent text={excerpt.text} entry={entry} author={acct} hideColorKey={excerpt.shortened} />

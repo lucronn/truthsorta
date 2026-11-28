@@ -1,4 +1,4 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter } from './types';
 import { routineReply } from './commentFilter';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
@@ -45,6 +45,10 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
 export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
 export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
 export const fetchRankings = () => request<Rankings>('/rankings');
+export const fetchEditorial = () => request<EditorialSnapshot>('/editorial');
+export const fetchArchivedFeed = (filter: ArchiveFilter, cursor?: string) =>
+  request<ArchivedFeed>(`/editorial/feed?filter=${filter}${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
+export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editorial/posts/${encodeURIComponent(id)}`);
 
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
   const context = `${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`;
@@ -79,8 +83,14 @@ class ReviewQueue {
   }
   seed(item: Post, parent: Post | undefined, result: Review) {
     const key = reviewKey(item, parent);
-    // The saved ranking response is authoritative; never interrupt an active operation.
-    if (!['queued', 'checking'].includes(this.entries.get(key)?.status || '')) this.update(key, { status: 'done', result });
+    const existing = this.entries.get(key);
+    if (existing && (existing.status === 'queued' || existing.status === 'checking')) {
+      if (!existing.result?.fact_check) this.update(key, { ...existing, result });
+      return;
+    }
+    if (existing?.result?.fact_check && result.fact_check &&
+        Date.parse(existing.result.fact_check.checked_at) > Date.parse(result.fact_check.checked_at)) return;
+    this.update(key, { status: 'done', result });
   }
   enqueue(item: Post, parent?: Post, refresh = false, regradeOnly = false) {
     if (parent && routineReply(item)) return;

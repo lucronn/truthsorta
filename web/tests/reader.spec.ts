@@ -119,6 +119,7 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   const stats = await mockAPI(page, options);
   await page.goto('/');
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByRole('button', { name: 'How this feed works', exact: true }).click();
   await page.getByRole('button', { name: 'Regrade saved scores', exact: true }).click();
   await expect.poll(() => stats.regradeCalls).toBe(2);
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
@@ -204,6 +205,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
   await noOverflow(page);
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
   await page.getByRole('textbox', { name: 'Search loaded posts' }).fill('inspiring');
