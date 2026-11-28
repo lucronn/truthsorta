@@ -13,7 +13,6 @@ from .http_transport import request as http_request
 from .settings import get_settings
 
 _DEFAULT_CLIENT_ID = "9X1Fdd-pxNsAgEDNi_SfhJWi8T-vLuV2WVzKIbkTCw4"
-_DEFAULT_CLIENT_SECRET = ""
 
 _lock = threading.Lock()
 _access_token: str | None = None
@@ -41,12 +40,13 @@ def _session_lock():
 def _client_creds() -> tuple[str, str]:
     return (
         os.environ.get("TRUTH_OAUTH_CLIENT_ID") or os.environ.get("VITE_OAUTH_CLIENT_ID") or _DEFAULT_CLIENT_ID,
-        os.environ.get("TRUTH_OAUTH_CLIENT_SECRET") or os.environ.get("VITE_OAUTH_CLIENT_SECRET") or _DEFAULT_CLIENT_SECRET,
+        os.environ.get("TRUTH_OAUTH_CLIENT_SECRET") or os.environ.get("VITE_OAUTH_CLIENT_SECRET") or "",
     )
 
 
 def credentials_configured() -> bool:
-    return bool((os.environ.get("TRUTH_USERNAME") or "").strip() and os.environ.get("TRUTH_PASSWORD"))
+    return bool((os.environ.get("TRUTH_USERNAME") or "").strip()
+                and os.environ.get("TRUTH_PASSWORD") and _client_creds()[1])
 
 
 def session_status() -> dict:
