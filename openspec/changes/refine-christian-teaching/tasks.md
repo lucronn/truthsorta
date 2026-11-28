@@ -5,4 +5,4 @@
 
 ## 2. Release
 
-- [ ] 2.1 Deploy the tested change and update the review PR with verification.
+- [x] 2.1 Deploy the tested change and update the review PR with verification.
