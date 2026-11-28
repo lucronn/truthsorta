@@ -3,7 +3,7 @@ import { safeUrl } from './api';
 import type { ChristianAlignmentAssessment } from './types';
 import './christlike.css';
 
-const verdictLabels = {
+export const verdictLabels = {
   aligns: 'Aligns',
   in_tension: 'In tension',
   mixed: 'Mixed',

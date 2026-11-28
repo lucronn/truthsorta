@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockAPI, posts, review } from './fixtures';
-import type { RankingEntry, Rankings } from '../src/types';
+import type { ChristianObservation, RankingEntry, Rankings } from '../src/types';
 import saved from './fixtures/saved-claim-passages.json' with { type: 'json' };
 
 function fixture(): Rankings {
@@ -38,7 +38,10 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(card.getByRole('link', {name: '@fixture_reader', exact: true})).toBeVisible();
   await expect(card.locator('.avatar img')).toHaveAttribute('src', 'https://fixtures.invalid/avatar.svg');
   await expect(card).toContainText('You are a worthless fool and should be ashamed.');
-  await expect(card).toContainText('4 harmful comments in the reviewed sample');
+  await expect(card.getByText('4 harmful comments in the reviewed sample', {exact: false})).not.toBeVisible();
+  await card.locator('.rank-reason summary').click();
+  await expect(card.getByText('4 harmful comments in the reviewed sample', {exact: false})).toBeVisible();
+  await card.locator('.rank-reason summary').click();
   await page.getByText('How the receipts were counted', {exact: true}).click();
   await expect(page.getByText('Not a character assessment.', {exact: false})).toBeVisible();
   await page.screenshot({path: info.outputPath('ranked-commenters.png'), fullPage: true});
@@ -195,4 +198,65 @@ test('saved claims 6 and 7 show short distinct quotes and expandable context', a
   expect(stats.feedCalls).toBe(0); expect(stats.commentCalls).toBe(0); expect(stats.reviews).toHaveLength(0); expect(stats.batchCalls).toBe(0);
   expect(await dialog.locator('.dialog-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+
+test('compact ranked node labels the targets and groups Scripture while keeping the record', async ({page}, info) => {
+  const stats = await mockAPI(page);
+  const data = fixture();
+  const item = data.commenters[0];
+  const original = 'The post links undocumented immigrants with several public benefits.';
+  const closing = 'This final sentence is present only in the full comment.';
+  item.item.content_text = 'Opening context. '.repeat(17) + original + ' ' + closing;
+  const fact = item.review.fact_check!;
+  item.review.harm!.score = 69;
+  item.review.harm!.level = 'high';
+  item.disputed_claims = 5;
+  item.unverified_claims = 1;
+  fact.claims = Array.from({length: 5}, (_, index) => ({
+    claim: `Reviewed public benefit assertion ${index + 1}.`, verdict: 'disputed',
+    explanation: 'The cited record disputes the assertion.', source_urls: ['https://sources.example/benefits'],
+  }));
+  const template = fact.content_harm.findings[0];
+  fact.content_harm.findings = [
+    {...template, excerpt: original, status: 'identified', evidence_from: 'text', category: 'scapegoating',
+      target: 'undocumented immigrants', claim_indices: [0, 1, 2, 3, 4]},
+    {...template, excerpt: original, status: 'identified', evidence_from: 'text', category: 'hate_slur', target: 'Muslims'},
+    {...template, excerpt: original, status: 'possible', evidence_from: 'text', category: 'dog_whistle', target: 'Speculation only'},
+  ];
+  const observation = (reference: string, application: string, trace = ''): ChristianObservation => ({
+    trait: 'compassion', direction: 'clashes', behavior: reference, source: trace ? 'reviewed_claim' : 'text',
+    excerpt: trace || original, application, scripture: {reference, teaching: 'Fixture teaching.', url: 'https://example.org/scripture'},
+  });
+  item.review.christlike = {verdict: 'in_tension', rubric_version: 'christian-alignment-v3', signals: [
+    observation('Matthew 25:35–40', 'The comment calls for expulsion of undocumented immigrants.'),
+    observation('James 3:9–10', 'The review identifies contempt directed at Muslims.'),
+    ...fact.claims.map(claim => observation('Ephesians 4:25', claim.explanation, claim.claim)),
+  ]};
+  await page.route('**/api/rankings', route => route.fulfill({json: data}));
+  await page.goto('/#hall-of-claims');
+  await page.getByRole('tab', {name: 'Commenters', exact: true}).click();
+  const card = page.locator('#ranked-item-800');
+  await expect(card.locator('.rank-targets')).toContainText('undocumented immigrants · Muslims');
+  await expect(card.locator('.rank-targets')).not.toContainText('Speculation only');
+  await expect(card.locator('.rank-excerpt .original-text')).toHaveText(original);
+  await expect(card.getByTestId('harm-meter')).toHaveText('69/100High harm');
+  await expect(card).toContainText('5 disputed · 1 not verified');
+  const teaching = card.getByTestId('ranked-teaching');
+  await expect(teaching.getByRole('link', {name: 'Ephesians 4:25'})).toHaveCount(1);
+  await expect(teaching).toContainText('5 disputed claims about undocumented immigrants.');
+  await expect(teaching).toContainText('James rebukes cursing people who bear God’s likeness.');
+  await expect(teaching.locator('.rank-application')).toHaveCount(3);
+  await expect(card.getByText(closing, {exact: false})).not.toBeVisible();
+  const compact = await card.boundingBox();
+  expect(compact!.height / compact!.width).toBeLessThan(2);
+  await card.screenshot({path: info.outputPath('compact-ranked-node.png')});
+  await card.getByText('Full comment and ranking context', {exact: true}).click();
+  await expect(card.locator('.rank-reason .original-text')).toHaveText(item.item.content_text);
+  await card.getByRole('button', {name: 'Read the review & sources'}).click();
+  const full = page.getByRole('dialog').getByTestId('christian-alignment');
+  await full.locator('summary').click();
+  await expect(full.getByRole('link', {name: 'Ephesians 4:25'})).toHaveCount(5);
+  expect(stats.reviews).toHaveLength(0);
+  expect(stats.batchCalls).toBe(0);
 });

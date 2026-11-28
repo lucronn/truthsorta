@@ -129,8 +129,10 @@ test('long original text expands faithfully and highlighted URLs remain separate
   });
   const card=page.getByTestId('ranked-card');
   await expect(card.getByTestId('passage-highlight')).toHaveCount(0);
-  await card.getByRole('button',{name:'Read more',exact:true}).click();
-  expect(await card.locator('.original-text').textContent()).toBe(text);
+  await card.getByText('Full post and ranking context', {exact: true}).click();
+  const original = card.locator('.rank-reason');
+  await original.getByRole('button',{name:'Read more',exact:true}).click();
+  expect(await original.locator('.original-text').textContent()).toBe(text);
   await expect(card.getByTestId('passage-pill')).toHaveCount(1);
   const link=card.getByRole('link',{name:'https://example.org/report',exact:true});
   await expect(link).toHaveAttribute('href','https://example.org/report');

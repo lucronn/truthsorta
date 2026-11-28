@@ -12,7 +12,9 @@ export function Avatar({ account, size = '' }: { account: Account; size?: string
   return <span className={`avatar ${size}`} aria-label={name}>{url && !failed ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{name.split(/[\s._]/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}</span>}</span>;
 }
 export function Verified() { return <img className="verified" src="/brand/verified.svg" alt="Verified account" />; }
-export function TextContent({ text, entry, author }: { text: string; entry?: ReviewEntry; author?: string }) {
+export function TextContent({ text, entry, author, hideColorKey = false }: {
+  text: string; entry?: ReviewEntry; author?: string; hideColorKey?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const fact = entry?.result?.fact_check;
   const passages = useMemo(() => annotatePassages(text, fact), [text, fact]);
@@ -22,7 +24,7 @@ export function TextContent({ text, entry, author }: { text: string; entry?: Rev
   // Avoid turning a truncated URL into a different destination.
   for (const url of text.matchAll(/https?:\/\/[^\s]+/g)) if (url.index! < end && url.index! + url[0].length > end) end = url.index! + url[0].length;
   return <div className="post-copy"><div className="original-text">{passages.filter(p => p.start < end).map(p => <PassageText key={p.start} passage={p} text={text.slice(p.start, Math.min(p.end, end))} fact={fact} author={author} />)}{end < text.length ? '…' : ''}</div>{shortened && <button className="text-button" onClick={() => setExpanded(true)}>Read more</button>}
-    {!!highlighted.length && <details className="annotation-key"><summary><Highlighter size={12} />{highlighted.length} highlighted {highlighted.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => highlighted.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i style={{ background: `rgb(${highlightKinds[kind].rgb})` }} />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lower</span><i /><span>Higher intensity</span></div><p>Hover or tap a highlight for its review. Harm tint follows the item’s saved content-harm level; gold distinguishes disputed from mixed claims. Dashed marks mean possible or unverified, not established harm or falsehood. Unmarked text is not a guarantee of accuracy or safety.</p></details>}
+    {!hideColorKey && !!highlighted.length && <details className="annotation-key"><summary><Highlighter size={12} />{highlighted.length} highlighted {highlighted.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => highlighted.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i style={{ background: `rgb(${highlightKinds[kind].rgb})` }} />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lower</span><i /><span>Higher intensity</span></div><p>Hover or tap a highlight for its review. Harm tint follows the item’s saved content-harm level; gold distinguishes disputed from mixed claims. Dashed marks mean possible or unverified, not established harm or falsehood. Unmarked text is not a guarantee of accuracy or safety.</p></details>}
   </div>;
 }
 

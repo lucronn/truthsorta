@@ -91,3 +91,11 @@ working. The reader shows the quota state, never a completed zero-harm score for
 missing analysis. Retry is explicit; there is no automatic paid fallback.
 “Regrade saved score” uses saved evidence; “Recheck sources” explicitly spends
 new provider quota. Backend configuration is documented in `../docs/reviews.md`.
+
+### Capturing a ranked card
+
+The Hall of Claims uses a compact article that can be captured directly. Leave
+the full-item disclosure collapsed and select `#ranked-item-<item-id>` in the
+browser's element inspector. The compact card distinguishes the Scripture
+paraphrase from the saved review's application. Open **Read the review &
+sources** for each comparison and citation.

@@ -9,7 +9,7 @@ import { researchedVerdict, researchNote } from './claimResearch';
 import type { Harm, Post, ReviewEntry, Verdict } from './types';
 
 export const verdicts: Record<Verdict, string> = { supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence', unverifiable: 'Not verified', opinion: 'Opinion', satire: 'Satire' };
-const levels = { none: 'Minimal harm', low: 'Low harm', medium: 'Moderate harm', high: 'High harm', critical: 'Critical harm' };
+export const levels = { none: 'Minimal harm', low: 'Low harm', medium: 'Moderate harm', high: 'High harm', critical: 'Critical harm' };
 const fullDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unresolved = (entry?: ReviewEntry) => entry?.result?.harm_composition?.evidence_status === 'gaps' && entry.result.harm?.score === 0;
 
