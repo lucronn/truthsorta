@@ -43,3 +43,6 @@ export interface PatternCount { label: string; count: number }
 export interface RecapWeek { starts_on: string; observed: number; reviewed: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
 export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback> }
 export interface ArchivedPost { item: Post; review: Review }
+
+export type ArchiveFilter = 'claims' | 'high_harm';
+export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }

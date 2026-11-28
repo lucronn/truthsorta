@@ -54,6 +54,10 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', {value: () => false}));
   await page.goto('/');
   const cards = page.getByTestId('post-card');
+  await expect(page.getByRole('button', {name: 'Has Claims', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator('#post-500')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await expect(cards).toHaveCount(2);
   const empty = page.locator('#post-500').getByRole('complementary', {name: 'Post annotations'});
   await expect(empty.getByTestId('harm-meter')).toContainText('No claims in saved review');
@@ -111,4 +115,43 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
   await expect(page.getByTestId('ranked-card').getByLabel('Rank 1')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test('claim-free recent page opens older saved claims and independent high-harm results', async ({page}) => {
+  const noClaim = review('', 1, 'opinion');
+  noClaim.fact_check!.fact_check_status = 'no_verifiable_claim';
+  const latestMedia = {...posts[1], content_text: ''};
+  const olderClaim = {...old, id: '418'};
+  const earlierClaim = {...old, id: '417'};
+  const serious = {...old, id: '401'};
+  const high = review(serious.content_text, 0, 'disputed');
+  Object.assign(high.harm!, {score: 61, level: 'high'});
+
+  const stats = await mockAPI(page, {savedReads: true, savedReviews: {'500': noClaim}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {
+    posts: [latestMedia], next_cursor: null,
+  }}));
+  await page.route('**/api/editorial/feed?*', route => {
+    const search = new URL(route.request().url()).searchParams;
+    const filter = search.get('filter');
+    const cursor = search.get('max_id');
+    if (filter === 'high_harm') return route.fulfill({json: {items: [{item: serious, review: high}], next_cursor: null}});
+    const item = cursor ? earlierClaim : olderClaim;
+    return route.fulfill({json: {items: [{item, review: review(item.content_text)}], next_cursor: cursor ? null : olderClaim.id}});
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', {name: 'Has Claims', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#post-418')).toBeVisible();
+  await expect(page.locator('#post-500')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Load more posts'}).click();
+  await expect(page.locator('#post-417')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
+  await page.getByRole('button', {name: 'High Harm', exact: true}).click();
+  await expect(page.locator('#post-401').getByTestId('harm-meter')).toContainText('61/100');
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await expect(page.locator('#post-500')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  expect(stats.reviews).toHaveLength(0);
 });

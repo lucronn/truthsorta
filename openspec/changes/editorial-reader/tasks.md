@@ -11,3 +11,5 @@
 ## 3. Verification
 
 - [x] 3.1 Check saved archive behavior, browser flows, responsive layout and image export.
+
+- [x] 3.2 Verify claims-first Home and cached pagination for Has Claims and High Harm in production.

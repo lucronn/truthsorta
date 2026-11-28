@@ -205,6 +205,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
   await noOverflow(page);
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
   await page.getByRole('textbox', { name: 'Search loaded posts' }).fill('inspiring');

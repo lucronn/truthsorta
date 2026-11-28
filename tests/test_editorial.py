@@ -86,3 +86,24 @@ def test_similar_claims_link_with_a_distinct_label_and_keep_numeric_anchors():
     assert data.callbacks["131"].post_id == "130"
     assert data.callbacks["131"].relation == "related_claim"
     assert "132" not in data.callbacks
+
+
+def test_saved_feed_filters_before_paging_and_includes_zero_and_unverified_claims():
+    store = ReviewRegistry()
+    save(store, item(900), verdict="opinion")
+    save(store, item(601), verdict="unverifiable", score=0)
+    save(store, item(600), verdict="satire", score=85)
+    save(store, item(599), verdict="supported", score=14)
+    save(store, item(500), verdict="disputed", score=65)
+    save(store, item(499, "another_account"), verdict="disputed", score=80)
+    api = TestClient(create_app())
+
+    first = api.get("/editorial/feed?limit=1").json()
+    assert [row["item"]["id"] for row in first["items"]] == ["601"]
+    assert first["items"][0]["review"]["harm"]["score"] == 0
+    rest = api.get("/editorial/feed?max_id=" + first["next_cursor"]).json()
+    assert [row["item"]["id"] for row in rest["items"]] == ["599", "500"]
+    assert rest["next_cursor"] is None
+    high = api.get("/editorial/feed?filter=high_harm").json()
+    assert [row["item"]["id"] for row in high["items"]] == ["600", "500"]
+    assert api.get("/editorial/feed?filter=other").status_code == 422

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, ArrowUpRight, Bookmark, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, Heart, Home, ImageDown, Info, LoaderCircle, MessageCircle, MoreHorizontal, RefreshCw, Repeat2, Search, Share2, ShieldCheck, SlidersHorizontal, Trophy, UserRound, X } from 'lucide-react';
 import { Assessment, emptyMediaReview, ReviewDialog } from './Assessment';
-import { fetchArchivedPost, fetchEditorial, fetchFeed, fetchThread, reviewKey, reviews, safeUrl } from './api';
+import { fetchArchivedFeed, fetchArchivedPost, fetchEditorial, fetchFeed, fetchThread, reviewKey, reviews, safeUrl } from './api';
 import { useModal } from './useModal';
 import { Avatar, Verified, TextContent, Media } from './PostContent';
 import { RankingsView } from './Rankings';
 import { CallbackLink, WeeklyRecap } from './Editorial';
 import { shareReceipt } from './receipt';
 import { routineReply, showsHarm } from './commentFilter';
-import type { ArchiveCallback, ArchivedPost, EditorialSnapshot, Post, ReviewEntry, Thread } from './types';
+import type { ArchiveCallback, ArchivedFeed, ArchivedPost, ArchiveFilter, EditorialSnapshot, Post, ReviewEntry, Thread } from './types';
 
 function count(n?: number) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
 function date(value?: string) {
@@ -133,7 +133,7 @@ function Comment({ item, entry, onOpen }: { item: Post; entry?: ReviewEntry; onO
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
 function loadSaved(): Record<string, Post> { try { const value = JSON.parse(localStorage.getItem('truth-reader-bookmarks') || '{}'); return Object.fromEntries(Object.entries(value).filter(([, p]) => typeof p === 'object' && p && 'id' in p && 'account' in p && 'content_text' in p)) as Record<string, Post>; } catch { return {}; } }
 
-const feedFilters = ['Reviewed', 'Has Claims', 'High Harm'] as const;
+const feedFilters = ['Has Claims', 'Reviewed', 'High Harm'] as const;
 type FeedFilter = typeof feedFilters[number];
 
 type ReaderPage = 'feed' | 'saved' | 'rankings' | 'recap' | 'archive';
@@ -161,7 +161,15 @@ export default function App() {
   const editorialFetchedAt = useRef(0);
   const [tab, setTab] = useState<'all' | 'media'>('all');
   const [guessMode, setGuessMode] = useState(false);
-  const [filter, setFilter] = useState<FeedFilter>('Reviewed');
+  const [filter, setFilter] = useState<FeedFilter>('Has Claims');
+  const cachedFilter = page === 'feed' && filter !== 'Reviewed' ? filter === 'Has Claims' ? 'claims' : 'high_harm' : null;
+  const [cachedFeeds, setCachedFeeds] = useState<Partial<Record<ArchiveFilter, ArchivedFeed>>>({});
+  const [cachedBusy, setCachedBusy] = useState<Partial<Record<ArchiveFilter, boolean>>>({});
+  const [cachedError, setCachedError] = useState<Partial<Record<ArchiveFilter, boolean>>>({});
+  const cachedRequests = useRef(new Set<ArchiveFilter>());
+  const cachedPage = cachedFilter ? cachedFeeds[cachedFilter] : undefined;
+  const loadingCached = cachedFilter ? !!cachedBusy[cachedFilter] : false;
+  const failedCached = cachedFilter ? !!cachedError[cachedFilter] : false;
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState<Record<string, Post>>(loadSaved);
   const [details, setDetails] = useState<{ item: Post; parent?: Post } | null>(null);
@@ -184,6 +192,26 @@ export default function App() {
     } catch { setError(true); }
     finally { loadingRef.current = false; setLoading(false); }
   }
+  async function loadCachedFeed(selection: ArchiveFilter, before?: string) {
+    if (cachedRequests.current.has(selection)) return;
+    cachedRequests.current.add(selection);
+    setCachedBusy(previous => ({...previous, [selection]: true}));
+    setCachedError(previous => ({...previous, [selection]: false}));
+    try {
+      const response = await fetchArchivedFeed(selection, before);
+      for (const {item, review} of response.items) reviews.seed(item, undefined, review);
+      setCachedFeeds(previous => {
+        const items = new Map((before ? previous[selection]?.items || [] : []).map(row => [row.item.id, row]));
+        response.items.forEach(row => items.set(row.item.id, row));
+        return {...previous, [selection]: {...response, items: [...items.values()]}};
+      });
+    } catch {
+      setCachedError(previous => ({...previous, [selection]: true}));
+    } finally {
+      cachedRequests.current.delete(selection);
+      setCachedBusy(previous => ({...previous, [selection]: false}));
+    }
+  }
   async function loadEditorial(force = false) {
     if (editorialPending.current || (!force && Date.now() - editorialFetchedAt.current < 60_000)) return;
     editorialPending.current = true;
@@ -196,6 +224,7 @@ export default function App() {
     finally { editorialPending.current = false; }
   }
   useEffect(() => { if (page !== 'saved') void loadEditorial(); }, [page]);
+  useEffect(() => { if (cachedFilter && !cachedPage) void loadCachedFeed(cachedFilter); }, [cachedFilter]);
   useEffect(() => {
     if (!postID) return;
     let cancelled = false;
@@ -231,13 +260,22 @@ export default function App() {
     const review = entries.get(reviewKey(post))?.result;
     return review?.fact_check && Number.isFinite(review.harm?.score);
   });
-  const shown = (page === 'saved' ? Object.values(saved) : scored).filter(post => {
+  const recentByID = new Map(posts.map(post => [post.id, post]));
+  const displayed = new Map(scored.map(post => [post.id, post]));
+  cachedPage?.items.forEach(({item}) => displayed.set(item.id, recentByID.get(item.id) || item));
+  const candidates = cachedPage?.items.length ? [...displayed.values()].sort(
+    (a, b) => b.id.length - a.id.length || b.id.localeCompare(a.id),
+  ) : scored;
+  const shown = (page === 'saved' ? Object.values(saved) : candidates).filter(post => {
     if (tab === 'media' && !post.media_attachments?.length) return false;
     if (!post.content_text.toLowerCase().includes(query.trim().toLowerCase())) return false;
     if (page === 'saved' || filter === 'Reviewed') return true;
     const review = entries.get(reviewKey(post))?.result;
-    if (filter === 'Has Claims') return review?.fact_check?.claims.some(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire');
-    return review?.harm?.level === 'high' || review?.harm?.level === 'critical';
+    if (!review?.fact_check || !Number.isFinite(review.harm?.score)) return false;
+    if (filter === 'Has Claims') return review.fact_check.fact_check_status !== 'no_verifiable_claim' && review.fact_check.claims.some(claim =>
+      claim.claim.trim() && claim.verdict !== 'opinion' && claim.verdict !== 'satire',
+    );
+    return review.harm?.level === 'high' || review.harm?.level === 'critical';
   });
   const profile = posts[0]?.account || { display_name: 'Donald J. Trump', acct: 'realDonaldTrump', verified: true };
   const done = scored.length;
@@ -245,7 +283,16 @@ export default function App() {
   const pending = posts.filter(post => !scoredIds.has(post.id) && entries.get(reviewKey(post))?.status !== 'error').length;
   const unavailable = posts.length - done - pending;
   const preparing = page === 'feed' && pending > 0;
-  const filtering = !!query.trim() || filter !== 'Reviewed' || tab === 'media';
+  const refining = !!query.trim() || tab === 'media';
+  const nextPage = cachedFilter && cachedPage ? cachedPage.next_cursor : cursor;
+  const loadingFeed = loading || loadingCached;
+  const noMatches = refining || done > 0 || !!cachedPage?.items.length;
+  const emptyTitle = page === 'saved' ? 'No saved posts' :
+    noMatches ? (cachedFilter === 'claims' && !refining ? 'No reviewed posts with claims' : 'No matching scored posts') :
+    preparing ? 'Preparing scored posts' : 'No scored posts available';
+  const emptyText = page === 'saved' ? 'Tap the bookmark on any post to save it here.' :
+    noMatches ? 'Change the filters or load earlier posts.' :
+    preparing ? 'Posts appear as their reviews finish.' : 'Refresh to check for completed reviews.';
   return <>
     <div className={`app-layout ${page === 'feed' || page === 'archive' ? 'wide-reader' : ''}`}>
       <aside className="left-sidebar"><div className="left-top"><a href="#" className="brand" onClick={e => { e.preventDefault(); navigate('feed'); }} aria-label="TruthSorta home"><span className="brand-wordmark">Truth<span>Sorta</span><sup aria-hidden="true">*</sup></span></a><span className="reader-label">THE ANNOTATED RECORD</span><nav aria-label="Main navigation">
@@ -258,7 +305,7 @@ export default function App() {
       </nav></div>
       <div className="sidebar-bottom"><div className="reader-avatar"><BookOpen size={21} /></div><div><strong>TruthSorta</strong><span>Posts with marginalia</span></div><button className="icon-button" onClick={() => setAbout(true)} aria-label="About this reader"><MoreHorizontal size={19} /></button></div></aside>
       <main className="feed-column">
-        <header className="feed-header"><div><img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="" /><h1>{page === 'rankings' ? 'Hall of Claims' : page === 'saved' ? 'Bookmarks' : page === 'recap' ? 'Weekly recap' : page === 'archive' ? 'From the archive' : 'TruthSorta'}</h1>{page === 'feed' && <span className="feed-tag">ANNOTATED</span>}</div><div className="feed-header-actions">{page === 'feed' && <button className="icon-button" onClick={() => { void load(true); void loadEditorial(true); }} disabled={loading} aria-label="Refresh feed" title="Refresh feed"><RefreshCw size={18} className={loading ? 'spin' : ''} /></button>}<button className="icon-button" onClick={() => setAbout(true)} aria-label="How this feed works"><SlidersHorizontal size={20} /></button></div></header>
+        <header className="feed-header"><div><img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="" /><h1>{page === 'rankings' ? 'Hall of Claims' : page === 'saved' ? 'Bookmarks' : page === 'recap' ? 'Weekly recap' : page === 'archive' ? 'From the archive' : 'TruthSorta'}</h1>{page === 'feed' && <span className="feed-tag">ANNOTATED</span>}</div><div className="feed-header-actions">{page === 'feed' && <button className="icon-button" onClick={() => { void load(true); void loadEditorial(true); if (cachedFilter) void loadCachedFeed(cachedFilter); }} disabled={loadingFeed} aria-label="Refresh feed" title="Refresh feed"><RefreshCw size={18} className={loadingFeed ? 'spin' : ''} /></button>}<button className="icon-button" onClick={() => setAbout(true)} aria-label="How this feed works"><SlidersHorizontal size={20} /></button></div></header>
         {page === 'rankings' && <RankingsView entries={entries} callbacks={editorial?.callbacks} onDetails={(item, parent) => setDetails({item, parent})} />}
         {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)} />}
         {postID && <section aria-label="Saved post from the archive">
@@ -273,14 +320,15 @@ export default function App() {
         <div className="feed-intro"><div className="intro-icon"><ShieldCheck size={20} /></div><div><strong>Trump’s public posts</strong><p>The posts as written, with room in the margins for the evidence.</p></div></div>
         <div className="feed-search"><Search size={17} /><input ref={searchRef} aria-label="Search loaded posts" placeholder="Search Trump’s posts" value={query} onChange={e => setQuery(e.target.value)} />{query && <button className="icon-button" aria-label="Clear search" onClick={() => setQuery('')}><X size={15} /></button>}</div>
         {page === 'feed' && <div className="feed-filters" role="group" aria-label="Feed filters">{feedFilters.map(option => <button key={option} aria-pressed={filter === option} onClick={() => setFilter(option)}>{option}</button>)}<button className="guess-toggle" aria-pressed={guessMode} onClick={() => setGuessMode(value => !value)}>Guess the Score</button></div>}
-        <div className="feed-status" role="status"><span><span className={loading ? 'status-dot pulsing' : 'status-dot'} />{loading ? 'Loading posts…' : page === 'saved' ? `${Object.keys(saved).length} saved posts` : `${done} of ${posts.length} posts reviewed`}</span><span>{page === 'feed' && !loading && (pending > 0 || unavailable > 0) ? [pending > 0 && `${pending} in review`, unavailable > 0 && `${unavailable} unavailable`].filter(Boolean).join(' · ') : updated ? 'Latest first' : 'Public feed'}</span></div>
+        <div className="feed-status" role="status"><span><span className={loading ? 'status-dot pulsing' : 'status-dot'} />{cachedPage?.items.length ? `${shown.length} ${cachedFilter === 'claims' ? 'with claims' : 'high harm'}` : loading ? 'Loading posts…' : page === 'saved' ? `${Object.keys(saved).length} saved posts` : `${done} of ${posts.length} posts reviewed`}</span><span>{page === 'feed' && !loading && (pending > 0 || unavailable > 0) ? [pending > 0 && `${pending} in review`, unavailable > 0 && `${unavailable} unavailable`].filter(Boolean).join(' · ') : updated ? 'Latest first' : 'Public feed'}</span></div>
         {page === 'feed' && stale && !error && <div className="partial-notice" role="status"><Info size={15} />Showing recently saved posts while Truth Social is unavailable.</div>}
-        {loading && !posts.length && <><Skeleton /><Skeleton /><Skeleton /></>}
-        {error && <div className="feed-error" role="alert"><Info size={24} /><h2>The feed could not be loaded</h2><p>You can still read posts saved in this browser while the feed is unavailable.</p><button className="secondary-button" onClick={() => load(!posts.length)}><RefreshCw size={15} />Try again</button></div>}
+        {loadingFeed && !shown.length && (loadingCached || !posts.length) && <><Skeleton /><Skeleton /><Skeleton /></>}
+        {error && !cachedPage?.items.length && <div className="feed-error" role="alert"><Info size={24} /><h2>The feed could not be loaded</h2><p>You can still read posts saved in this browser while the feed is unavailable.</p><button className="secondary-button" onClick={() => load(!posts.length)}><RefreshCw size={15} />Try again</button></div>}
+        {failedCached && cachedFilter && <div className="partial-notice" role="status"><Info size={15} />Earlier reviewed posts couldn’t be loaded.<button className="text-button" onClick={() => loadCachedFeed(cachedFilter)}>Retry</button></div>}
         {shown.map(post => <PostCard key={post.id} post={post} entries={entries} guessMode={page === 'feed' && guessMode} callback={editorial?.callbacks[post.id]} saved={!!saved[post.id]} onSave={() => toggleSave(post)} onDetails={(item, parent) => setDetails({ item, parent })} />)}
-        {!loading && !error && !shown.length && <div className="empty-feed">{page === 'saved' ? <Bookmark size={34} /> : query ? <Search size={34} /> : <MessageCircle size={34} />}<h2>{page === 'saved' ? 'No saved posts' : filtering ? 'No matching scored posts' : preparing ? 'Preparing scored posts' : 'No scored posts available'}</h2><p>{page === 'saved' ? 'Tap the bookmark on any post to save it here.' : filtering ? 'Change the filters or load earlier posts.' : preparing ? 'Posts appear as their reviews finish.' : 'Load earlier posts or refresh to check for completed reviews.'}</p></div>}
-        {cursor && page === 'feed' && <button className="load-more" disabled={loading} onClick={() => load()}>{loading ? <LoaderCircle size={18} className="spin" /> : <ArrowDown size={17} />}Load more posts</button>}
-        {!cursor && shown.length > 0 && <div className="end-of-feed">You’ve reached the end of the available posts.</div>}
+        {!loadingFeed && !error && !shown.length && <div className="empty-feed">{page === 'saved' ? <Bookmark size={34} /> : query ? <Search size={34} /> : <MessageCircle size={34} />}<h2>{emptyTitle}</h2><p>{emptyText}</p></div>}
+        {nextPage && page === 'feed' && <button className="load-more" disabled={loadingFeed} onClick={() => cachedFilter && cachedPage ? loadCachedFeed(cachedFilter, nextPage) : load()}>{loadingFeed ? <LoaderCircle size={18} className="spin" /> : <ArrowDown size={17} />}Load more posts</button>}
+        {!nextPage && shown.length > 0 && !loadingFeed && <div className="end-of-feed">You’ve reached the end of the available posts.</div>}
         </>}
         <footer className="feed-footer">TruthSorta · The annotated record<br />Public Truth Social posts with AI-assisted reviews.</footer>
       </main>

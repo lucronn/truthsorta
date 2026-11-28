@@ -127,6 +127,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
       }
       return route.fulfill({status: 409, json: {detail: {code: 'cached_review_missing'}}});
     }
+    if (url.pathname === '/api/editorial/feed') return route.fulfill({json: {items: [], next_cursor: null}});
     if (url.pathname === '/api/feed') {
       stats.feedCalls++;
       if (options.failFeed) return route.fulfill({ status: 502, json: { detail: { code: 'relay_failed' } } });

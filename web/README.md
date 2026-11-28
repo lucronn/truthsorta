@@ -33,8 +33,9 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during developm
 
 ## Reader and archive
 
-Home defaults to reviewed posts. Has Claims and High Harm filter the loaded
-cards, and the search box searches within that set. At desktop widths, review
+Home defaults to reviewed posts with checkable claims. Has Claims and High Harm
+include matching saved reviews beyond the latest feed page. Reviewed shows
+all scored posts in the loaded feed, and search narrows the visible set. At desktop widths, review
 notes sit beside the post. A media-only card with a completed zero score and
 no claim, identified finding, or teaching uses one badge to open the review.
 

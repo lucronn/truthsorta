@@ -23,6 +23,14 @@ class SavedPost(BaseModel):
     review: ItemReview
 
 
+FeedFilter = Literal["claims", "high_harm"]
+
+
+class SavedFeed(BaseModel):
+    items: list[SavedPost]
+    next_cursor: str | None = None
+
+
 Relation = Literal["repeated_claim", "opposing_verdicts", "opposing_assertions", "related_claim"]
 
 
@@ -70,9 +78,15 @@ NEGATION_QUALIFIERS = frozenset("only just merely necessarily always".split())
 COMMON = frozenset("the a an is are was were with in on of for from and or to by has had have that this it its as be".split())
 
 
-def _records(store: ReviewRegistry, item_id: str | None = None):
+def _records(store: ReviewRegistry, item_id: str | None = None, *,
+             max_id: str | None = None, feed_filter: FeedFilter | None = None):
     # Read only post rows and perform alias lookup on the same snapshot as the inputs.
     where = "o.item_id=?" if item_id is not None else "json_extract(o.input_json,'$.item_type')='post'"
+    parameters = [item_id] if item_id is not None else []
+    if max_id is not None:
+        where += " AND (length(o.item_id),o.item_id)<(length(?),?)"
+        parameters.extend((max_id, max_id))
+    order = "ORDER BY length(o.item_id) DESC,o.item_id DESC" if feed_filter else ""
     with store._connection() as db:
         db.execute("BEGIN")
         rows = db.execute(f"""SELECT o.item_id,o.input_json,
@@ -82,7 +96,7 @@ def _records(store: ReviewRegistry, item_id: str | None = None):
             FROM observed_items o LEFT JOIN item_reviews b USING(item_id)
             LEFT JOIN item_display d USING(item_id)
             LEFT JOIN results r ON r.key=b.result_key AND r.kind='sourced-review'
-            WHERE {where}""", (item_id,) if item_id is not None else ()).fetchall()
+            WHERE {where} {order}""", parameters)
         for row in rows:
             try:
                 body = ReviewRequest.model_validate_json(row["input_json"])
@@ -107,6 +121,11 @@ def _records(store: ReviewRegistry, item_id: str | None = None):
                 fact = FactReview.model_validate_json(cached["payload"], strict=True) if (
                     cached and cached["schema_version"] == SCHEMA_VERSION
                 ) else None
+                if feed_filter == "claims" and not (
+                    fact and fact.fact_check_status != "no_verifiable_claim"
+                    and any(c.claim.strip() and c.verdict not in {"opinion", "satire"} for c in fact.claims)
+                ):
+                    continue
                 review = compose_saved_review(body, fact, persist_grade=False) if fact else None
             except (ValidationError, ValueError, TypeError):
                 review = None
@@ -118,6 +137,20 @@ def saved_archive_post(item_id: str, store: ReviewRegistry | None = None) -> Sav
         if review and review.harm and review.fact_check:
             return SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review)
     raise ServiceError("post_not_found")
+
+
+def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None = None,
+                         store: ReviewRegistry | None = None) -> SavedFeed:
+    items = []
+    for item, review in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
+        if not review or not review.harm or not review.fact_check:
+            continue
+        if feed_filter == "high_harm" and review.harm.level not in {"high", "critical"}:
+            continue
+        if len(items) == limit:
+            return SavedFeed(items=items, next_cursor=items[-1].item.id)
+        items.append(SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review))
+    return SavedFeed(items=items)
 
 
 def _post_date(item: PostItem) -> datetime | None:
