@@ -119,6 +119,7 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   const stats = await mockAPI(page, options);
   await page.goto('/');
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await page.getByRole('button', { name: 'How this feed works', exact: true }).click();
   await page.getByRole('button', { name: 'Regrade saved scores', exact: true }).click();
   await expect.poll(() => stats.regradeCalls).toBe(2);
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();

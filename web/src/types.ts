@@ -37,3 +37,9 @@ export interface ReviewInput { item_id?: string; post_id?: string; text: string;
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
 export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean }
 export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: RankingEntry[]; commenters: RankingEntry[]; coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null }; generated_at: string; scope: string; methodology: { untruthful: string; harmful: string; commenters: string } }
+
+export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim' }
+export interface PatternCount { label: string; count: number }
+export interface RecapWeek { starts_on: string; observed: number; reviewed: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
+export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback> }
+export interface ArchivedPost { item: Post; review: Review }

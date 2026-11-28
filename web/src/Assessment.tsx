@@ -103,14 +103,30 @@ function HoverPreview({ rect, harm, entry }: { rect: DOMRect; harm?: Harm | null
   </div>, document.body);
 }
 
-export function Assessment({ item, entry, onOpen, compact = false }: { item: Post; entry?: ReviewEntry; onOpen: () => void; compact?: boolean }) {
+export function emptyMediaReview(item: Post, entry?: ReviewEntry) {
+  const review = entry?.result;
+  return !item.content_text.trim() && !!item.media_attachments?.length &&
+    review?.harm?.score === 0 && !!review.fact_check && !review.fact_check.claims.length &&
+    !review.fact_check.content_harm?.findings.some(finding => finding.status === 'identified' || finding.status === 'possible') &&
+    !review.christlike?.signals.length;
+}
+
+export function Assessment({ item, entry, onOpen, compact = false, summarizeEmptyMedia = false }: {
+  item: Post; entry?: ReviewEntry; onOpen: () => void; compact?: boolean; summarizeEmptyMedia?: boolean;
+}) {
   const [hover, setHover] = useState<DOMRect | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const harm = entry?.result?.harm || ((item.media_attachments || []).some(m => m.type === 'image') ? null : item.harm);
   const combined = entry?.result?.harm_composition?.status === 'complete';
   useEffect(() => { const clear = () => setHover(null); window.addEventListener('scroll', clear, true); return () => { window.removeEventListener('scroll', clear, true); if (timer.current) clearTimeout(timer.current); }; }, []);
   function hide() { if (timer.current) clearTimeout(timer.current); setHover(null); }
-  return <div className="assessment-stack"><div className={`assessment ${compact ? 'compact' : ''}`}>
+  if (summarizeEmptyMedia && emptyMediaReview(item, entry)) {
+    return <button className="media-review-badge" data-testid="harm-meter" onClick={onOpen}><ShieldCheck size={15} /><span>No claims in saved review</span><strong>0/100</strong><ChevronRight size={14} /></button>;
+  }
+  const fact = entry?.result?.fact_check;
+  const claims = fact?.claims || [];
+  const showTally = summarizeEmptyMedia && (claims.length > 1 || (claims.length === 1 && claims[0].verdict !== fact?.verdict));
+  return <div className="assessment-stack"><div className={`assessment ${compact ? 'compact' : ''}${showTally ? ' assessment-with-claims' : ''}`}>
     <button className="assessment-trigger" data-testid="harm-meter" aria-label={`${unresolved(entry) ? `Content harm, ${harm?.score} out of 100; factual risk unresolved` : harm ? `${combined ? 'Combined harm' : 'Content score only'}, ${levels[harm.level]}, ${harm.score} out of 100` : 'Harm review pending'}. View score and fact check`}
       onPointerEnter={event => { if (event.pointerType !== 'mouse') return; const rect = event.currentTarget.getBoundingClientRect(); timer.current = setTimeout(() => setHover(rect), 250); }}
       onPointerLeave={hide} onBlur={hide} onClick={() => { hide(); onOpen(); }}>
@@ -118,7 +134,7 @@ export function Assessment({ item, entry, onOpen, compact = false }: { item: Pos
       <Meter harm={unresolved(entry) ? undefined : harm} /><span className="score-number">{harm ? harm.score : '—'}<small>/100</small></span>
       <ChevronRight size={14} className="meter-chevron" />
     </button>
-    <button className="fact-trigger" onClick={onOpen} aria-label="View fact check and sources"><FactBadge entry={entry} /></button>
+    <button className="fact-trigger" onClick={onOpen} aria-label="View fact check and sources">{showTally ? <ClaimTally entry={entry} /> : <FactBadge entry={entry} />}</button>
     {hover && <HoverPreview rect={hover} harm={harm} entry={entry} />}
   </div>
     <ChristianAlignment assessment={entry?.result?.christlike} pending={!entry || entry.status === 'queued' || entry.status === 'checking'} />

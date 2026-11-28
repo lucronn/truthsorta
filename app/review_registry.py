@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from .cache import ResultCache, SCHEMA_VERSION, StoredResult, cache_key
@@ -48,6 +49,20 @@ def observed_input(item: PostItem, parent: PostItem | None = None) -> ReviewRequ
                          text=item.content_text, context=context, image_urls=images[:4],
                          item_type="comment" if parent else "post", media_present=bool(item.media_attachments),
                          related_comments=getattr(item, "related_comments", []))
+
+
+def legacy_public_item(body: ReviewRequest) -> PostItem:
+    author = re.match(r"Author: @([^\s]+)\. ", body.context)
+    date = re.search(r"(?:^| )Posted: ([^ ]+)\. ", body.context)
+    acct = author[1] if author else None
+    return PostItem(id=body.item_id, content_text=body.text, content_html="",
+                    created_at=date[1] if date else None, account={"acct": acct},
+                    url=f"https://truthsocial.com/@{acct}/posts/{body.item_id}" if acct else None,
+                    media_attachments=[{"type": "image", "url": u} for u in body.image_urls])
+
+
+def is_trump_account(item: PostItem) -> bool:
+    return (item.account.acct or "").lower() == "realdonaldtrump" or item.account.id == "107780257626128497"
 
 
 class ReviewRegistry(ResultCache):

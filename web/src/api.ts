@@ -1,4 +1,4 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost } from './types';
 import { routineReply } from './commentFilter';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
@@ -45,6 +45,8 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
 export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
 export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
 export const fetchRankings = () => request<Rankings>('/rankings');
+export const fetchEditorial = () => request<EditorialSnapshot>('/editorial');
+export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editorial/posts/${encodeURIComponent(id)}`);
 
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
   const context = `${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`;

@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 from .agent import analyze_thread
 from .budget import work_budget
 from .comment_selection import CandidatePage, candidates
+from .editorial import Editorial, SavedPost, saved_archive_post, saved_editorial
 from .errors import MESSAGES, ServiceError
 from .harm import score_text, score_texts, summarize_levels
 from .http_transport import last_transport
@@ -323,6 +324,18 @@ def create_app() -> FastAPI:
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_rankings)
+
+    @app.get("/editorial", response_model=Editorial)
+    async def editorial(request: Request):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_editorial)
+
+    @app.get("/editorial/posts/{post_id}", response_model=SavedPost)
+    async def archive_post(request: Request, post_id: StatusID):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_archive_post, post_id)
 
     @app.get("/posts", response_model=list[PostItem])
     async def list_posts(request: Request, limit: int = Query(20, ge=1, le=40),

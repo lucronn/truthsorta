@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
-import re
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -12,7 +11,7 @@ from .comment_selection import routine_reply
 from .models import PostItem
 from .review import compose_saved_review
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key
+from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item
 
 
 class RankingEntry(BaseModel):
@@ -53,20 +52,6 @@ class Rankings(BaseModel):
     })
 
 
-def _legacy_item(body: ReviewRequest) -> PostItem:
-    author = re.match(r"Author: @([^\s]+)\. ", body.context)
-    date = re.search(r"(?:^| )Posted: ([^ ]+)\. ", body.context)
-    acct = author[1] if author else None
-    return PostItem(id=body.item_id, content_text=body.text, content_html="",
-                    created_at=date[1] if date else None, account={"acct": acct},
-                    url=f"https://truthsocial.com/@{acct}/posts/{body.item_id}" if acct else None,
-                    media_attachments=[{"type": "image", "url": u} for u in body.image_urls])
-
-
-def _trump(item: PostItem) -> bool:
-    return (item.account.acct or "").lower() == "realdonaldtrump" or item.account.id == "107780257626128497"
-
-
 def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
     store = store or ReviewRegistry()
     result = Rankings(generated_at=datetime.now(timezone.utc).isoformat())
@@ -88,14 +73,14 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
             if body.item_id != row["item_id"]:
                 raise ValueError("Mismatched identity")
             digest = input_key(body)
-            item = _legacy_item(body)
+            item = legacy_public_item(body)
             if row["display_json"] and row["display_input"] == digest:
                 item = PostItem.model_validate_json(row["display_json"])
             observed[row["item_id"]] = (body, digest, item, row)
         except (ValidationError, ValueError, TypeError):
             result.coverage.excluded_reviews += 1
 
-    trump_posts = {id: item for id, (body, _, item, _) in observed.items() if body.item_type == "post" and _trump(item)}
+    trump_posts = {id: item for id, (body, _, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
     dates = sorted(p.created_at for p in trump_posts.values() if p.created_at)
     result.coverage.oldest_post = dates[0] if dates else None
     result.coverage.newest_post = dates[-1] if dates else None
@@ -131,7 +116,7 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
                              unverified_claims=counts["unverifiable"], avatar_available=bool(item.account.avatar))
         if is_post:
             posts.append(entry)
-        elif (item.account.id or item.account.acct) and not _trump(item) and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls)):
+        elif (item.account.id or item.account.acct) and not is_trump_account(item) and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls)):
             comments.append(entry)
 
     def harm_order(entry):
