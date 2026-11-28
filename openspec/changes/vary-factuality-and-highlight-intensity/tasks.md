@@ -6,4 +6,4 @@
 
 ## 2. Release
 
-- [ ] 2.1 Deploy, verify cached regrades and update the review PR.
+- [x] 2.1 Deploy, verify cached regrades and update the review PR.
