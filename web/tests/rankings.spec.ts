@@ -18,10 +18,10 @@ test('top20 is read only and supports categories, avatars and review details', a
   let reads = 0;
   await page.route('**/api/rankings', route => { reads++; return route.fulfill({json: fixture()}); });
   await page.goto('/#top20');
-  await expect(page.getByRole('heading', {name: 'Claims at odds with the record'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'The receipts disagree'})).toBeVisible();
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
   await expect(page.getByText('Showing 1 of up to 20 posts', {exact: false})).toBeVisible();
-  await expect(page.getByTestId('ranked-card')).toContainText('30/60');
+  await expect(page.getByTestId('ranked-card')).toContainText('Doesn’t check out · 30/60');
   const reason = page.getByTestId('ranked-card').locator('.rank-reason');
   await expect(reason).not.toHaveAttribute('open');
   await expect(reason.locator('p')).not.toBeVisible();
@@ -280,4 +280,23 @@ test('image-only ranked cards show reviewer evidence and disclose the original a
   await expect(card.getByRole('link', {name: 'Open full-size image'})).not.toBeVisible();
   await card.getByText('Full comment and ranking context', {exact: true}).click();
   await expect(card.getByRole('link', {name: 'Open full-size image'})).toBeVisible();
+});
+
+test('Fact-ish cards use Sorta true for mixed records and keep detailed verdict labels', async ({page}) => {
+  await mockAPI(page);
+  const data = fixture();
+  const row = data.untruthful_posts[0];
+  row.review = review(row.item.content_text, 0, 'mixed');
+  row.review.fact_check!.claims[0].verdict = 'mixed';
+  row.disputed_claims = 0;
+  row.mixed_claims = 1;
+  row.factuality_points = 14;
+  data.harmful_posts = data.harmful_posts.map(entry => entry.item.id === row.item.id ? row : entry);
+  await page.route('**/api/rankings', route => route.fulfill({json: data}));
+  await page.goto('/#hall-of-claims');
+  await expect(page.getByRole('tab', {name: 'Fact-ish'})).toHaveAttribute('aria-selected', 'true');
+  const card = page.getByTestId('ranked-card');
+  await expect(card).toContainText('Sorta true · 14/60 factuality risk');
+  await card.getByRole('button', {name: 'Read the review & sources'}).click();
+  await expect(page.getByRole('dialog').locator('.claim-verdict')).toHaveText('Mixed evidence');
 });

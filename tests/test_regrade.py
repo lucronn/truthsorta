@@ -16,9 +16,9 @@ def president(**kwargs):
 
 def test_presidential_claim_accumulation_is_explicit_and_bounded():
     value = compose_harm(content(0, "none"), fact("mixed", ["mixed"] * 4), speaker_context(president()))
-    assert value.harm.score == 57 and value.harm.level == "high"
-    assert value.composition.factuality_risk == 38
-    assert value.composition.authority_adjustment == 19
+    assert value.harm.score == 29 and value.harm.level == "medium"
+    assert value.composition.factuality_risk == 19
+    assert value.composition.authority_adjustment == 10
     assert [c.weight for c in value.composition.contributions] == [1, .5, .25, .125]
     assert "actual exposure is not measured" in value.composition.speaker.potential_reach
 
@@ -28,7 +28,7 @@ def test_duplicate_normalized_claims_do_not_stack():
     for claim, text in zip(evidence.claims, ["Same CLAIM.", "same claim!", "Same claim"]):
         claim.claim = text
     value = compose_harm(content(0, "none"), evidence)
-    assert value.harm.score == 30 and value.composition.claim_indices == [2]
+    assert value.harm.score == 20 and value.composition.claim_indices == [2]
 
 
 @pytest.mark.parametrize("context,item_type", [
@@ -56,7 +56,7 @@ def test_uncertain_and_partial_coverage_survive_regrade():
     evidence = fact("mixed", ["mixed", "unverifiable"])
     evidence.content_harm.limitations = ["Additional claims were not checked in this review."]
     result = compose_harm(content(0, "none"), evidence, speaker_context(president()))
-    assert result.harm.score == 30
+    assert result.harm.score == 15
     assert result.composition.uncertain_claim_indices == [1]
     assert result.composition.evidence_status == "gaps"
     assert "incomplete coverage" in result.composition.evidence_note
@@ -86,7 +86,7 @@ def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeyp
     request = body.model_copy(update={"regrade_only": True, "use_cache": False})
     first = review.review_item(request)
     again = review.review_item(request)
-    assert first.harm.score == 69  # Existing direct-content score + cumulative risk.
+    assert first.harm.score == 47  # Existing direct-content score + cumulative risk.
     assert again.harm.cached and again.fact_check.cached
     assert first.fact_check.checked_at == evidence.checked_at
     current = store.read_many([key], FactReview, "sourced-review")[key]

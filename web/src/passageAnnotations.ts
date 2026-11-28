@@ -1,5 +1,5 @@
 import { claimQuote } from './claimQuote';
-import type { FactReview, HarmFinding, Level } from './types';
+import type { ClaimContribution, FactReview, HarmFinding, Level } from './types';
 
 export const highlightKinds = {
   violence: { label: 'Threats / violence', rgb: '198, 48, 76' },
@@ -39,9 +39,12 @@ function uniqueRange(text: string, excerpt: string): [number, number] | null {
 }
 
 /** Local presentation only. No new detection, score, or source lookup. */
-export function annotatePassages(text: string, fact?: FactReview | null): Passage[] {
+export function annotatePassages(
+  text: string, fact?: FactReview | null, contributions?: ClaimContribution[],
+): Passage[] {
   const plain = (start: number, end: number): Passage => ({ start, end, text: text.slice(start, end), claims: [], findings: [], signals: [] });
   if (!fact) return [plain(0, text.length)];
+  const pointsByClaim = new Map(contributions?.map(claim => [claim.claim_index, claim.base_points]));
   const passages: Passage[] = [];
   let cursor = 0;
   // Paragraph breaks stay outside the controls, even without sentence punctuation.
@@ -68,8 +71,12 @@ export function annotatePassages(text: string, fact?: FactReview | null): Passag
   });
   for (const passage of passages) {
     const signals: PassageSignal[] = passage.findings.map(({finding}) => ({ kind: categoryKind(finding.category), intensity: intensity[fact.content_harm.level] ?? .12, uncertain: finding.status === 'possible' }));
-    for (const {claim} of passage.claims) {
-      if (claim.verdict === 'disputed' || claim.verdict === 'mixed') signals.push({ kind: 'misinfo', intensity: claim.verdict === 'disputed' ? .7 : .4, uncertain: false });
+    for (const {claim, index} of passage.claims) {
+      if (claim.verdict === 'disputed' || claim.verdict === 'mixed') {
+        const points = pointsByClaim.get(index);
+        const strength = points === undefined ? (claim.verdict === 'disputed' ? .7 : .4) : .95 * points / 30;
+        signals.push({kind: 'misinfo', intensity: strength, uncertain: false});
+      }
       if (claim.verdict === 'unverifiable') signals.push({ kind: 'uncertain', intensity: .12, uncertain: true });
     }
     for (const kind of Object.keys(highlightKinds) as HighlightKind[]) {
@@ -80,15 +87,16 @@ export function annotatePassages(text: string, fact?: FactReview | null): Passag
   return passages;
 }
 
-export function passageBackground(signals: PassageSignal[]): string {
-  // Side-by-side color bands preserve overlapping categories; each band has its
-  // own severity tint. The dark text remains unchanged for contrast.
-  const stops = signals.flatMap((signal, i) => {
-    const rgb = highlightKinds[signal.kind].rgb;
-    const alpha = .08 + signal.intensity * .26;
-    return [`rgba(${rgb}, ${alpha * .55}) ${i * 100 / signals.length}%`, `rgba(${rgb}, ${alpha}) ${(i + 1) * 100 / signals.length}%`];
-  });
-  return `linear-gradient(110deg, ${stops.join(', ')})`;
+export function primaryPassageSignal(signals: PassageSignal[]): PassageSignal | undefined {
+  return signals.reduce<PassageSignal | undefined>((primary, signal) => {
+    if (!primary || (primary.uncertain && !signal.uncertain)) return signal;
+    if (primary.uncertain === signal.uncertain && signal.intensity > primary.intensity) return signal;
+    return primary;
+  }, undefined);
+}
+
+export function passageColor(signal: PassageSignal): string {
+  return `rgba(${highlightKinds[signal.kind].rgb}, ${.08 + signal.intensity * .26})`;
 }
 
 export function passageLabel(passage: Passage): string {

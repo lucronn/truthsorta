@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { ArrowUpRight, Highlighter } from 'lucide-react';
 import { safeUrl } from './api';
-import { annotatePassages, highlightKinds, passageBackground, passageLabel, type HighlightKind, type Passage } from './passageAnnotations';
+import { annotatePassages, highlightKinds, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
 import type { Account, FactReview, Post, ReviewEntry } from './types';
 
@@ -17,21 +17,28 @@ export function TextContent({ text, entry, author, hideColorKey = false }: {
 }) {
   const [expanded, setExpanded] = useState(false);
   const fact = entry?.result?.fact_check;
-  const passages = useMemo(() => annotatePassages(text, fact), [text, fact]);
+  const contributions = entry?.result?.harm_composition?.contributions;
+  const passages = useMemo(() => annotatePassages(text, fact, contributions), [text, fact, contributions]);
   const highlighted = passages.filter(p => p.signals.length);
   const shortened = !expanded && text.length > 650;
   let end = shortened ? 650 : text.length;
   // Avoid turning a truncated URL into a different destination.
   for (const url of text.matchAll(/https?:\/\/[^\s]+/g)) if (url.index! < end && url.index! + url[0].length > end) end = url.index! + url[0].length;
   return <div className="post-copy"><div className="original-text">{passages.filter(p => p.start < end).map(p => <PassageText key={p.start} passage={p} text={text.slice(p.start, Math.min(p.end, end))} fact={fact} author={author} />)}{end < text.length ? '…' : ''}</div>{shortened && <button className="text-button" onClick={() => setExpanded(true)}>Read more</button>}
-    {!hideColorKey && !!highlighted.length && <details className="annotation-key"><summary><Highlighter size={12} />{highlighted.length} highlighted {highlighted.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => highlighted.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i style={{ background: `rgb(${highlightKinds[kind].rgb})` }} />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lower</span><i /><span>Higher intensity</span></div><p>Hover or tap a highlight for its review. Harm tint follows the item’s saved content-harm level; gold distinguishes disputed from mixed claims. Dashed marks mean possible or unverified, not established harm or falsehood. Unmarked text is not a guarantee of accuracy or safety.</p></details>}
+    {!hideColorKey && !!highlighted.length && <details className="annotation-key"><summary><Highlighter size={12} />{highlighted.length} highlighted {highlighted.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => highlighted.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i style={{ background: `rgb(${highlightKinds[kind].rgb})` }} />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lower</span>{[.22, .45, .95].map(intensity =>
+      <i key={intensity} aria-hidden="true" style={{backgroundColor: passageColor({kind: 'hate', intensity, uncertain: false})}} />
+    )}<span>Higher intensity</span></div><p>Stronger fills show higher content harm or more factuality points. Open a highlight to see every category that applies. Dashed outlines mark possible harm or unresolved claims.</p></details>}
   </div>;
 }
 
 function PassageText({ passage, text, fact, author }: { passage: Passage; text: string; fact?: FactReview | null; author?: string }) {
   const actions = usePassageReview();
   const marked = !!fact && !!passage.signals.length;
-  const style: CSSProperties | undefined = marked ? { backgroundImage: passageBackground(passage.signals), borderBottomColor: `rgb(${highlightKinds[passage.signals[0].kind].rgb})` } : undefined;
+  const primary = primaryPassageSignal(passage.signals);
+  const style: CSSProperties | undefined = marked && primary ? {
+    backgroundColor: passageColor(primary),
+    borderColor: `rgb(${highlightKinds[primary.kind].rgb})`,
+  } : undefined;
   const uncertain = passage.signals.every(s => s.uncertain);
   const label = `Review passage: ${passageLabel(passage)}. ${passage.text.slice(0, 100)}`;
   const selection = (anchor: HTMLElement) => ({ passage, fact: fact!, author, anchor });
@@ -44,7 +51,7 @@ function PassageText({ passage, text, fact, author }: { passage: Passage; text: 
   });
   if (!marked) return <>{content}</>;
   const control = (element: HTMLElement) => element.querySelector<HTMLElement>('[role="button"],.passage-link-control')!;
-  return <span className={`passage-pill${uncertain ? ' uncertain-passage' : ''}`} data-testid="passage-pill" style={{...style, borderColor: style?.borderBottomColor}}
+  return <span className={`passage-pill${uncertain ? ' uncertain-passage' : ''}`} data-testid="passage-pill" style={style}
     onPointerEnter={event => { if (event.pointerType === 'mouse') actions.preview(selection(control(event.currentTarget))); }} onPointerLeave={actions.leave}
     onClick={event => { if (event.target === event.currentTarget && !window.getSelection()?.toString()) actions.open(selection(control(event.currentTarget))); }}>{content}</span>;
 }

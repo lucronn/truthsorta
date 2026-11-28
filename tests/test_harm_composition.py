@@ -39,7 +39,7 @@ def fact(verdict="disputed", claim_verdicts=None, **kwargs):
 
 
 @pytest.mark.parametrize("verdict,points,level", [
-    ("disputed", 30, "medium"), ("mixed", 20, "medium"), ("supported", 0, "low"),
+    ("disputed", 20, "medium"), ("mixed", 10, "low"), ("supported", 0, "low"),
     ("unverifiable", 0, "low"), ("opinion", 0, "low"), ("satire", 0, "low"),
 ])
 def test_factuality_contribution(verdict, points, level):
@@ -52,10 +52,10 @@ def test_factuality_contribution(verdict, points, level):
 
 def test_distinct_claims_accumulate_with_diminishing_weights():
     result = compose_harm(content(), fact("mixed", ["mixed", "disputed", "disputed", "unverifiable"]))
-    assert result.harm.score == 62
+    assert result.harm.score == 45
     assert result.composition.basis == "disputed"
     assert result.composition.claim_indices == [1, 2, 0]
-    assert compose_harm(content(), fact("mixed", ["mixed"] * 4)).harm.score == 50
+    assert compose_harm(content(), fact("mixed", ["mixed"] * 4)).harm.score == 31
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -75,12 +75,12 @@ def test_missing_and_mismatched_citations_cannot_add_points():
 
 @pytest.mark.parametrize("overall", ["opinion", "satire"])
 def test_overall_label_does_not_erase_a_specific_sourced_claim(overall):
-    assert compose_harm(content(), fact(overall, ["disputed"])).harm.score == 42
+    assert compose_harm(content(), fact(overall, ["disputed"])).harm.score == 32
 
 
 def test_uses_specific_claim_evidence_instead_of_overall_label():
     assert compose_harm(content(), fact("disputed", ["supported"])).harm.score == 12
-    assert compose_harm(content(), fact("unverifiable", ["disputed"])).harm.score == 42
+    assert compose_harm(content(), fact("unverifiable", ["disputed"])).harm.score == 32
 
 
 @pytest.mark.parametrize("score,level,verdict,total,new_level,adjustment", [
@@ -88,10 +88,10 @@ def test_uses_specific_claim_evidence_instead_of_overall_label():
     (100, "critical", "disputed", 100, "critical", 0),
     (50, "high", "supported", 50, "high", 0),
     (65, "high", "mixed", 69, "high", 4),
-    (20, "low", "disputed", 50, "high", 30),
-    (0, "none", "mixed", 20, "low", 20),
-    (0, "none", "disputed", 30, "medium", 30),
-    (12, "high", "disputed", 42, "high", 30),
+    (20, "low", "disputed", 40, "medium", 20),
+    (0, "none", "mixed", 10, "low", 10),
+    (0, "none", "disputed", 20, "low", 20),
+    (12, "high", "disputed", 32, "high", 20),
     (80, "medium", "supported", 80, "medium", 0),
 ])
 def test_cap_thresholds_and_no_severity_downgrade(score, level, verdict, total, new_level, adjustment):
@@ -150,7 +150,7 @@ def test_derived_concurrency_only_computes_once(monkeypatch):
         results = list(pool.map(lambda _: composed_harm(content(), fact()), range(3)))
     assert len(calls) == 1
     assert sum(r.harm.cached for r in results) == 2
-    assert all(r.harm.score == 42 for r in results)
+    assert all(r.harm.score == 32 for r in results)
 
 
 @pytest.mark.parametrize("images", [False, True])
@@ -168,7 +168,7 @@ def test_review_combines_text_or_image_score_and_refreshes_only_sources(provider
     first = api.post("/review", json=payload)
     assert first.status_code == 200, first.text
     data = first.json()
-    assert data["harm"]["score"] == 42 and data["content_harm"]["score"] == 12
+    assert data["harm"]["score"] == 32 and data["content_harm"]["score"] == 12
     assert data["harm_composition"]["claim_indices"] == [0]
     repeat = api.post("/review", json=payload).json()
     assert repeat["harm"]["cached"] and repeat["fact_check"]["cached"]
@@ -188,7 +188,7 @@ def test_failed_refresh_preserves_saved_components(provider, monkeypatch):
     assert failed.error_code == "agent_failed" and failed.disposition == "unavailable"
     assert failed.harm_composition.status == "unavailable" and not failed.harm.cached
     again = review.review_item(body)
-    assert again.harm.score == saved.harm.score == 42
+    assert again.harm.score == saved.harm.score == 32
     assert again.harm.cached and again.fact_check.checked_at == saved.fact_check.checked_at
     assert len(provider) == 0
 
@@ -215,3 +215,49 @@ def test_combined_score_is_persisted():
     store = ResultCache(get_settings().cache_path)
     row = store.read_many([composition_key(content(), fact())], ComposedHarm, "composed-harm")
     assert next(iter(row.values())).value == result
+
+
+def test_factuality_distinguishes_public_stakes_audited_provenance_and_minor_errors():
+    evidence = fact("disputed", ["disputed", "disputed", "mixed", "unverifiable"])
+    evidence.claims[0].claim = "Nov 4 is labeled 'ELECTION DAY' on the chart."
+    evidence.claims[1].claim = "Polling places close at noon on election day."
+    evidence.claims[2].claim = "A routine claim."
+    evidence.claims[3].claim = "An unverified allegation about the election."
+    second = "https://other.example.net/public-record"
+    evidence.sources.append(evidence.sources[0].model_copy(update={"url": second}))
+    evidence.claims[1].source_urls.append(second)
+    from app.review_models import EvidenceAudit, EvidenceQuote
+    evidence.evidence_audit = [
+        EvidenceAudit(url=url, kind="page", retrieved_at=evidence.checked_at, content_sha256=str(index))
+        for index, url in enumerate((SOURCE, second))
+    ]
+    evidence.evidence_quotes = [
+        EvidenceQuote(claim_index=1, source_url=SOURCE, quote="County polls will close at eight this evening."),
+        EvidenceQuote(claim_index=1, source_url=second, quote="The state directs counties to keep polling open until 8 p.m."),
+        EvidenceQuote(claim_index=0, source_url=second, quote="This unaffiliated passage does not belong to claim zero."),
+    ]
+    result = compose_harm(content(0, "none"), evidence).composition
+    serious, mixed, minor = result.contributions
+    assert (serious.claim_index, serious.base_points, serious.factors.evidence_points) == (1, 29, 4)
+    assert serious.factors.stakes_points == 5
+    assert (minor.claim_index, minor.base_points, minor.factors.evidence_points) == (0, 5, 0)
+    assert minor.factors.materiality == "incidental"
+    assert (mixed.claim_index, mixed.base_points, mixed.weight) == (2, 10, 0.5)
+    assert result.factuality_risk == 35 and result.uncertain_claim_indices == [3]
+
+    evidence.evidence_quotes[1].quote = evidence.evidence_quotes[0].quote
+    assert compose_harm(content(), evidence).composition.contributions[0].base_points == 27
+
+    linked = evidence.content_harm.findings[0]
+    linked.category = "misinformation"
+    linked.claim_indices = [1]
+    grade = compose_harm(content(), evidence).composition.contributions[0]
+    assert grade.base_points == 30 and grade.factors.linked_harm_points == 3
+    linked.status = "possible"
+    assert compose_harm(content(), evidence).composition.contributions[0].base_points == 27
+
+
+def test_implied_image_expectation_has_a_minor_discrepancy_cap():
+    evidence = fact(images_included=1)
+    evidence.claims[0].claim = "/claim The person expects to receive a pardon (implied by the quoted statement)"
+    assert compose_harm(content(0, "none"), evidence).composition.factuality_risk == 5

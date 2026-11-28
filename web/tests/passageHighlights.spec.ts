@@ -46,7 +46,9 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   const second = marks.filter({hasText:insult});
   await expect(first).toHaveAttribute('data-kinds','misinfo');
   await expect(second).toHaveAttribute('data-kinds','harassment');
-  expect(await first.evaluate(el=>getComputedStyle(el.closest('.passage-pill')!).backgroundImage)).not.toBe(await second.evaluate(el=>getComputedStyle(el.closest('.passage-pill')!).backgroundImage));
+  const pill = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).backgroundColor;
+  expect(await first.evaluate(pill)).not.toBe(await second.evaluate(pill));
+  expect(await card.getByTestId('passage-pill').evaluateAll(pills => pills.every(p => getComputedStyle(p).backgroundImage === 'none'))).toBe(true);
   await expect(card.locator('.annotation-key')).not.toHaveAttribute('open');
   if (info.project.name === 'desktop') {
     await first.hover();
@@ -118,7 +120,7 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await page.screenshot({path:info.outputPath('possible-passage.png')});
   await dialog.getByRole('button',{name:'Close passage details'}).click();
   await card.locator('.annotation-key summary').click();
-  await expect(card.getByText('Unmarked text is not a guarantee of accuracy or safety.',{exact:false})).toBeVisible();
+  await expect(card.getByText('Open a highlight to see every category that applies.',{exact:false})).toBeVisible();
 });
 
 test('long original text expands faithfully and highlighted URLs remain separate working links', async ({page}) => {

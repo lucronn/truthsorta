@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { annotatePassages, passageBackground } from '../src/passageAnnotations';
+import { annotatePassages, passageColor, primaryPassageSignal } from '../src/passageAnnotations';
 import { review } from './fixtures';
 
 test('annotations preserve every character and isolate overlapping claims and harm by sentence', () => {
@@ -43,7 +43,7 @@ test('severity tint follows content harm while confidence and uncertainty remain
   const high = annotatePassages(text, fact)[0];
   expect(high.signals[0].intensity).toBeGreaterThan(low.signals[0].intensity);
   expect(high.signals[1].intensity).toBe(low.signals[1].intensity);
-  expect(passageBackground(high.signals)).not.toBe(passageBackground(low.signals));
+  expect(passageColor(primaryPassageSignal(high.signals)!)).not.toBe(passageColor(primaryPassageSignal(low.signals)!));
   expect(high.findings[0].finding.status).toBe('possible');
 });
 
@@ -54,4 +54,21 @@ test('supported claims stay neutral unless independently annotated for harm', ()
   fact.content_harm.findings = [];
   const passage = annotatePassages(text, fact)[0];
   expect(passage.claims).toHaveLength(1); expect(passage.signals).toHaveLength(0);
+});
+
+test('equal verdicts can have differing solid gold fills from the saved claim points', () => {
+  const text = 'County polling places closed early. The chart uses a July label.';
+  const fact = review(text).fact_check!;
+  fact.claims = ['County polling places closed early.', 'The chart uses a July label.'].map(claim => ({
+    claim, verdict: 'disputed', explanation: 'The record differs.', source_urls: [],
+  }));
+  fact.content_harm.findings = [];
+  const [strong, mild] = annotatePassages(text, fact, [25, 5].map((points, index) => ({
+    claim_index: index, verdict: 'disputed', base_points: points, weight: 1, weighted_points: points,
+  }))).filter(passage => passage.signals.length);
+  const primary = primaryPassageSignal(strong.signals)!;
+  expect(primary.kind).toBe('misinfo');
+  expect(primary.intensity).toBeGreaterThan(primaryPassageSignal(mild.signals)!.intensity);
+  expect(passageColor(primary)).toMatch(/^rgba\(/);
+  expect(primaryPassageSignal([{kind: 'hate', intensity: .95, uncertain: true}, primary])).toBe(primary);
 });

@@ -74,3 +74,5 @@
 .brief-line>span:nth-child(2),.comment-brief{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.brief-line{align-items:flex-start}.brief-line>.brief-mark{margin-top:2px}
 .rankings-hero{padding:22px 24px 20px}.rankings-hero h2{font-size:35px;letter-spacing:-1.3px;line-height:1.2;margin:12px 0 8px}.rankings-hero>p{font-size:13px;line-height:1.6}.rank-reason{padding:0 13px;margin:10px 0 14px}.rank-reason>summary{font-size:12px}.rank-reason>p{padding-bottom:12px;margin-top:0}.ranked-card>.rank-claim-counts{margin:12px 0 0;gap:10px}
 @media(max-width:760px){.rankings-hero{padding:18px}.rankings-hero h2{font-size:31px;margin-top:10px}.explanation-panel>p{font-size:13px}.harm-detail{padding:14px}.harm-detail .detail-score{font-size:30px}.harm-detail h3{font-size:15px}.context-findings .explanation-panel>summary>span{display:block;margin:1px 0 0 15px}.fact-detail{margin-top:20px}}
+
+.claim-factors{font-size:11px;color:#6b5978;margin:3px 0 6px;line-height:1.5}

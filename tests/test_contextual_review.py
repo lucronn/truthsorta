@@ -102,7 +102,7 @@ def test_misinformation_counts_once_and_does_not_assert_intent(monkeypatch):
     data['content_harm']['findings'][0].update(claim_indices=[0], intent_evidence=None)
     install(monkeypatch, data)
     result = review.review_item(ReviewRequest(text='They control every bank', item_type='comment'))
-    assert result.content_harm.score == 0 and result.harm.score == 30
+    assert result.content_harm.score == 0 and result.harm.score == 23
     assert result.disposition == 'show'
     assert 'disinformation' not in result.harm.categories
 

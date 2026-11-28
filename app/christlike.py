@@ -5,6 +5,7 @@ import re
 from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 
+from .claim_context import PUBLIC_STAKES, is_incidental
 from .review_assertions import clean_assertion
 from .review_models import (
     ChristianAlignment, ChristianObservation, FactReview, HarmFinding, ReviewRequest, ScriptureReference, SourcedClaim,
@@ -45,34 +46,12 @@ SAFETY_CONTEXT = re.compile(
     r"detonat\w*|fire|flood\w*|evacuat\w*|emergenc\w*|people safe)\b", re.I
 )
 SATIRE = re.compile(r"\b(?:satir(?:e|ical)|parody|obvious joke|meme caption|joking|obviously humorous)\b", re.I)
-INCIDENTAL = re.compile(
-    r"\b(?:typo|misspell\w*|misstated the (?:name|title)|mislabeled|mislabelled|axis labels?|chart labels?|"
-    r"label(?:l)?ed (?:as )?['“\"]|(?:image|graphic|chart) (?:reads|shows the (?:label|caption)))", re.I
-)
 OPINION = re.compile(
     r"\b(?:rhetorical (?:hyperbole|exaggeration)|subjective opinion|vague prediction|"
     r"unverifiable (?:opinion|attribution)|speculation about what .{0,40} thinks)\b", re.I
 )
-IMPLIED_CAPTION = re.compile(r"\b(?:implied|inferred) by (?:the |a )?(?:quote\w*|image|caption|meme)", re.I)
-ATTRIBUTED_EXPECTATION = re.compile(r"\b(?:expects?|hopes?|intends?|wanted|wants?|believes?) (?:to|that)\b", re.I)
 INFORMATION_HARM = {"misinformation", "disinformation"}
 POST_HOSTS = ("truthsocial.com", "trumpstruth.org")
-PUBLIC_STAKES = (
-    (re.compile(r"\b(?:nasdaq(?:-100)?|s&p\s*500|dow jones|stock markets?|market (?:value|decline|crash|loss)|"
-                r"inflation|unemployment|economic growth|interest rates|gdp|tax rates?|employment|job growth|construction jobs?|population.{0,40}has a job)\b", re.I),
-     "Give readers the measure, the comparison period, and any limits on what it shows."),
-    (re.compile(r"\b(?:ipcc|climate (?:science|change|risk|assessment|projections?|predictions?)|carbon emissions|"
-                r"vaccin\w*|public health|epidemic|pandemic)\b", re.I),
-     "Explain what the assessment actually found and what a change to its assumptions means."),
-    (re.compile(r"\b(?:vot\w*|ballots?|elections?|polling places?|polling hours?|certif\w*|"
-                r"courts?|judges?|ruling|lawful authority|absolute right|statutory|constitution\w*|criminal charges?|"
-                r"pardon\w*|felon\w*|briber\w*|fraud\w*|murder\w*|indict\w*)\b", re.I),
-     "Give readers the specific record that establishes what happened and who was responsible."),
-    (re.compile(r"\b(?:public safety|deaths?|fatalit\w*|explosi\w*|detonat\w*|military|war|"
-                r"airstrikes?|missiles?|drones?|nuclear|deport\w*|border crossings?|immigration|immigrants?|"
-                r"government (?:spending|shutdown|program)|human rights|space missions?)\b", re.I),
-     "State what the source establishes and qualify details the record leaves open."),
-)
 CAUSATION = re.compile(r"\b(?:100\s*%|(?:entirely|solely|exclusively|only cause)\b)", re.I)
 
 
@@ -191,9 +170,7 @@ def _material_action(assertion: str, claim: SourcedClaim, fact: FactReview, body
         return None
     if SATIRE.search(claim.claim + " " + claim.explanation) or OPINION.search(claim.explanation):
         return None
-    if INCIDENTAL.search(claim.claim):
-        return None
-    if body.image_urls and IMPLIED_CAPTION.search(claim.claim) and ATTRIBUTED_EXPECTATION.search(assertion):
+    if is_incidental(claim.claim, has_images=bool(body.image_urls)):
         return None
     for topic, action in PUBLIC_STAKES:
         if topic.search(assertion):

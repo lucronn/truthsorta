@@ -6,7 +6,7 @@ import { useModal } from './useModal';
 import { claimQuote } from './claimQuote';
 import { ChristianAlignment } from './ChristianAlignment';
 import { researchedVerdict, researchNote } from './claimResearch';
-import type { Harm, Post, ReviewEntry, Verdict } from './types';
+import type { FactualityFactors, Harm, Post, ReviewEntry, Verdict } from './types';
 
 export const verdicts: Record<Verdict, string> = { supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence', unverifiable: 'Not verified', opinion: 'Opinion', satire: 'Satire' };
 export const levels = { none: 'Minimal harm', low: 'Low harm', medium: 'Moderate harm', high: 'High harm', critical: 'Critical harm' };
@@ -48,6 +48,18 @@ export function FactBadge({ entry }: { entry?: ReviewEntry }) {
   return <span className="fact-badge pending"><LoaderCircle size={12} className={entry?.status === 'checking' ? 'spin' : ''} />{entry?.status === 'checking' ? phase : 'Review queued'}</span>;
 }
 
+function claimFactors(factors: FactualityFactors): string {
+  const parts = [`Verdict ${factors.verdict_points}`];
+  if (factors.stakes_points) parts.push(`Public stakes +${factors.stakes_points}`);
+  if (factors.evidence_points) parts.push(`Matched passages +${factors.evidence_points}`);
+  if (factors.linked_harm_points) parts.push(`Linked harm +${factors.linked_harm_points}`);
+  if (factors.materiality === 'incidental') parts.push('Minor error capped at 5');
+  else if (factors.verdict_points + factors.stakes_points + factors.evidence_points + factors.linked_harm_points > 30) {
+    parts.push('Claim capped at 30');
+  }
+  return parts.join(' · ');
+}
+
 function HarmBreakdown({ harm, entry, compact = false }: { harm?: Harm | null; entry?: ReviewEntry; compact?: boolean }) {
   if (!harm) return null;
   const composition = entry?.result?.harm_composition;
@@ -65,7 +77,10 @@ function HarmBreakdown({ harm, entry, compact = false }: { harm?: Harm | null; e
     {composition.evidence_status === 'gaps' && <p className="evidence-gap"><Info size={14} /><span><strong>Evidence gap{unresolved(entry) ? ' · Risk unresolved' : ''}.</strong> {composition.evidence_note}</span></p>}
     {!compact && <>
       {influence && <p className="speaker-context"><strong>Speaker context:</strong> {composition.speaker!.potential_reach} {composition.speaker!.basis} {safeUrl(composition.speaker!.role_source) && <a className="inline-source" href={safeUrl(composition.speaker!.role_source)} target="_blank" rel="noreferrer">Role reference<ExternalLink size={12} /></a>}</p>}
-      {!!composition.contributions?.length && <details className="claim-calculation"><summary>How the claims contribute ({composition.contributions.length})</summary><ol>{composition.contributions.map(c => <li key={c.claim_index}>Claim {c.claim_index + 1}: {c.verdict} · {c.base_points} × {c.weight} = {c.weighted_points} points</li>)}</ol><p>Distinct exact-text claims only; the total rounds once. Similar claims may still overlap. These are policy weights, not calibrated probabilities.</p></details>}
+      {!!composition.contributions?.length && <details className="claim-calculation"><summary>How the claims contribute ({composition.contributions.length})</summary><ol>{composition.contributions.map(c => <li key={c.claim_index}>
+        Claim {c.claim_index + 1} · {c.verdict} · {c.base_points} × {c.weight} = {Number(c.weighted_points.toFixed(2))} points
+        {c.factors && <div className="claim-factors">{claimFactors(c.factors)}</div>}
+      </li>)}</ol><p>Distinct exact-text claims only; the total rounds once. Similar claims may still overlap. These are policy weights, not calibrated probabilities.</p></details>}
       {composition.graded_at && <p className="regraded-date">Regraded {fullDate(composition.graded_at)} · {composition.policy_version}<br />Original source-check date retained below.</p>}
     </>}
   </div>;

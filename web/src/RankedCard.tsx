@@ -118,6 +118,15 @@ function RankedTeaching({ assessment, fact }: {
   </section>;
 }
 
+function factualityLabel(row: RankingEntry): string {
+  const hasSupport = row.review.fact_check?.claims.some(claim => claim.verdict === 'supported');
+  if ((row.mixed_claims > 0 && !row.disputed_claims) || (hasSupport && (row.disputed_claims || row.mixed_claims))) {
+    return 'Sorta true';
+  }
+  if (row.disputed_claims > 0) return 'Doesn’t check out';
+  return row.unverified_claims ? 'Receipts pending' : 'On the record';
+}
+
 export function RankedCard({ row, factualityTab, onOpen }: {
   row: RankingEntry; factualityTab: boolean; onOpen: () => void;
 }) {
@@ -175,7 +184,7 @@ export function RankedCard({ row, factualityTab, onOpen }: {
         <span>{scoreCaption}</span>
       </button>
       <div className="rank-summary-facts">
-        {factualityTab && <span className="rank-factuality">{row.factuality_points}/60 factuality risk</span>}
+        {factualityTab && <span className="rank-factuality">{factualityLabel(row)} · {row.factuality_points}/60 factuality risk</span>}
         <strong>{counts || (fact ? verdicts[fact.verdict] : 'Fact check unavailable')}</strong>
         {scoreIsPartial && <p>Factual risk remains unresolved.</p>}
       </div>

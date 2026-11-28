@@ -6,20 +6,29 @@ from datetime import datetime, timezone
 import math
 import re
 import unicodedata
+from urllib.parse import urlsplit
 
 from .agent import _release
 from .budget import wait_for_result
 from .cache import ResultCache, cache_key
+from .claim_context import PUBLIC_STAKES, is_incidental
 from .errors import CacheError
 from .harm import _LEVEL_THRESHOLDS
 from .models import HarmScore
 from .review_models import (
-    ClaimContribution, ComposedHarm, FactReview, HarmComposition, ReviewRequest, SpeakerContext,
+    ClaimContribution, ComposedHarm, FactReview, FactualityFactors, HarmComposition, ReviewRequest, SpeakerContext,
 )
 from .settings import get_settings
 
-POLICY_VERSION = "impact-v2"
-FACTUALITY_POINTS = {"disputed": 30, "mixed": 20}
+POLICY_VERSION = "impact-v3"
+FACTUALITY_POINTS = {"disputed": 20, "mixed": 10}
+PUBLIC_STAKES_POINTS = 5
+AUDITED_PASSAGE_POINTS = 2
+LINKED_HARM_POINTS = 3
+MINOR_CLAIM_CAP = 5
+CLAIM_CAP = 30
+LINKED_HARM = {"misinformation", "disinformation", "scapegoating", "conspiratorial_targeting", "exclusionary_rhetoric"}
+ORIGINAL_POST_HOSTS = {"truthsocial.com", "trumpstruth.org"}
 AUTHORITY_UPLIFT = 0.5
 ROLE_VERIFIED_THROUGH = "2026-11-26"
 ROLE_SOURCE = "https://www.whitehouse.gov/administration/donald-j-trump/"
@@ -59,6 +68,52 @@ def _claim_identity(text: str) -> str:
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
 
 
+
+def _factuality_contributions(fact: FactReview) -> list[ClaimContribution]:
+    if not fact.sources_checked or fact.verification_method != "web_sources":
+        return []
+    sources = {source.url for source in fact.sources}
+    audits = {audit.url: audit.content_sha256 for audit in fact.evidence_audit if audit.content_sha256}
+    linked_claims = {index for finding in fact.content_harm.findings
+                     if finding.status == "identified" and finding.confidence != "low" and finding.category in LINKED_HARM
+                     for index in finding.claim_indices}
+    unique = {}
+    for index, claim in enumerate(fact.claims):
+        if claim.verdict not in FACTUALITY_POINTS or not claim.source_urls or not set(claim.source_urls).issubset(sources):
+            continue
+        identity = _claim_identity(claim.claim)
+        if not identity:
+            continue
+        materiality = "incidental" if is_incidental(claim.claim, has_images=bool(fact.images_included)) else (
+            "public" if any(pattern.search(claim.claim) for pattern, _ in PUBLIC_STAKES) else "ordinary"
+        )
+        matched = []
+        for quote in fact.evidence_quotes:
+            if quote.claim_index != index or quote.source_url not in claim.source_urls or quote.source_url not in audits:
+                continue
+            host = (urlsplit(quote.source_url).hostname or "").lower().rstrip(".").removeprefix("www.")
+            if not any(host == site or host.endswith("." + site) for site in ORIGINAL_POST_HOSTS):
+                matched.append((host, audits[quote.source_url], _claim_identity(quote.quote)))
+        distinct = any(all(a != b for a, b in zip(left, right))
+                       for i, left in enumerate(matched) for right in matched[i + 1:])
+        factors = FactualityFactors(
+            verdict_points=FACTUALITY_POINTS[claim.verdict], materiality=materiality,
+            stakes_points=PUBLIC_STAKES_POINTS if materiality == "public" else 0,
+            evidence_points=AUDITED_PASSAGE_POINTS * (2 if distinct else int(bool(matched))),
+            linked_harm_points=LINKED_HARM_POINTS if index in linked_claims else 0,
+        )
+        cap = MINOR_CLAIM_CAP if materiality == "incidental" else CLAIM_CAP
+        points = min(cap, factors.verdict_points + factors.stakes_points + factors.evidence_points + factors.linked_harm_points)
+        previous = unique.get(identity)
+        if previous is None or (points, claim.verdict == "disputed") > (previous[0], previous[2] == "disputed"):
+            unique[identity] = (points, index, claim.verdict, factors)
+    ordered = sorted(unique.values(), key=lambda row: (-row[0], row[2] != "disputed", row[1]))
+    return [ClaimContribution(
+        claim_index=index, verdict=verdict, base_points=points, weight=0.5 ** rank,
+        weighted_points=points * 0.5 ** rank, factors=factors,
+    ) for rank, (points, index, verdict, factors) in enumerate(ordered)]
+
+
 def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None) -> ComposedHarm:
     speaker = speaker or SpeakerContext()
     risk, basis, contributions = 0, "no_adjustment" if fact else "unavailable", []
@@ -68,26 +123,10 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
         partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations)
         if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
-        if fact.sources_checked and fact.verification_method == "web_sources":
-            sources = {source.url for source in fact.sources}
-            unique = {}
-            for i, claim in enumerate(fact.claims):
-                if claim.verdict not in FACTUALITY_POINTS or not claim.source_urls or not set(claim.source_urls).issubset(sources):
-                    continue
-                identity = _claim_identity(claim.claim)
-                if not identity:
-                    continue
-                previous = unique.get(identity)
-                if previous is None or FACTUALITY_POINTS[claim.verdict] > FACTUALITY_POINTS[previous[1].verdict]:
-                    unique[identity] = (i, claim)
-            ordered = sorted(unique.values(), key=lambda pair: (-FACTUALITY_POINTS[pair[1].verdict], pair[0]))
-            contributions = [ClaimContribution(claim_index=i, verdict=claim.verdict,
-                base_points=FACTUALITY_POINTS[claim.verdict], weight=0.5 ** rank,
-                weighted_points=FACTUALITY_POINTS[claim.verdict] * 0.5 ** rank)
-                for rank, (i, claim) in enumerate(ordered)]
-            risk = _round(sum(c.weighted_points for c in contributions))
-            if contributions:
-                basis = contributions[0].verdict
+        contributions = _factuality_contributions(fact)
+        risk = _round(sum(c.weighted_points for c in contributions))
+        if contributions:
+            basis = "disputed" if any(c.verdict == "disputed" for c in contributions) else "mixed"
     # Influence can amplify identified risk, never manufacture it from zero or
     # from an unavailable source review. It does not assert a measured audience.
     authority = _round((content.score + risk) * speaker.uplift) if fact else 0
@@ -100,7 +139,8 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
         explanation = "Fact check unavailable. This is the content score only; no regrade has been completed."
     elif contributions:
         explanation = (f"{len(contributions)} distinct cited disputed/mixed claim(s) contribute {risk} information-risk points. "
-                       "Weights start at 30 for disputed and 20 for mixed, then halve for each additional claim; the total rounds once.")
+                       "Each claim is weighted by its saved verdict, public stakes, matched evidence and any linked harm finding. "
+                       "Minor errors are capped at five points. Each additional distinct claim counts half as much as the previous one.")
     else:
         explanation = "No cited disputed or mixed claim adds information-risk points. Unverified does not mean false."
     if authority:
@@ -140,6 +180,8 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
 def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContext | None = None) -> str:
     return cache_key("composed-harm", {
         "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
+        "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
+        "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
         "critical_requires_content_70": True, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
         "thresholds": [(score, name) for score, _, name in _LEVEL_THRESHOLDS],
     }, {

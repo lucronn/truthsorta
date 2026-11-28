@@ -81,9 +81,9 @@ function PassageBody({ selection }: { selection: PassageSelection }) {
       <PassageSources urls={claim.source_urls} fact={fact} />
       {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><PassageSources urls={[q.source_url]} fact={fact} /></figure>)}</details>}
     </section>; })}
-    <details className="passage-shading"><summary>How to read the shading</summary>
-      {!!passage.findings.length && <p>Harm shading uses the saved item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>. This passage has no separate numerical score. Confidence and possible interpretations are shown separately.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Gold is stronger for disputed claims than mixed evidence. It is not a numerical harm score or probability.</p>}
+    <details className="passage-shading"><summary>How to read the color intensity</summary>
+      {!!passage.findings.length && <p>Harm intensity uses the saved item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>. This passage has no separate numerical score. Confidence and possible interpretations are shown separately.</p>}
+      {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Gold follows the claim’s factuality points when available. Older reviews use their saved verdict to set the intensity.</p>}
       {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks unresolved evidence, not established misinformation.</p>}
     </details>
     <p className="passage-date">Saved review · {new Date(fact.checked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>

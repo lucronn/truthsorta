@@ -360,12 +360,13 @@ comprehensive investigation of a network. `scripts/eval-contextual-harm.py` prov
 an opt-in semantic evaluation; mocked validation tests do not establish model
 precision or recall.
 
-The versioned **impact-v2** regrade reuses saved evidence with **no model, search
-or image-analysis calls**. Individually cited disputed claims start at 30 points,
-mixed claims at 20. Normalize/deduplicate exact claim text, sort strongest first,
-then apply weights 1, 1/2, 1/4 and so on, rounding the total half up. This bounds
-eight disputed claims at 60 information-risk points, and four mixed claims at 38.
-Related paraphrases may still overlap; this is not semantic claim clustering.
+The **impact-v3** regrade uses saved evidence without model, search, or image
+analysis calls. Cited disputes start at 20 points and mixed claims at 10. Public
+stakes add five, matched passages from distinct source hosts add up to four, and an identified
+claim-linked harm finding can add three. One claim contributes at most 30,
+with incidental errors capped at five. Exact duplicates count once. The
+strongest contribution comes first, with each successive one at half the
+preceding weight. The final total rounds once and stays within 60.
 
 A post attributed to the President receives a separate **50% influence adjustment**
 on identified content plus information risk, representing institutional authority
@@ -375,8 +376,7 @@ invented view count. The first-party author/date prefix must identify
 inherits the parent author's office. This is supplied attribution, not independent
 authentication of arbitrary `/review` text. The current role profile is checked
 through **2026-11-26**; later dates remain unconfirmed until that profile is updated.
-Zero identified risk receives no adjustment. Four mixed claims with zero direct
-content harm therefore score 38 + 19 = **57** for an eligible presidential post.
+Zero identified risk receives no adjustment. Four ordinary mixed claims with no bonuses and zero direct content harm score 19 + 10 = **29** for an eligible presidential post.
 
 Unverified claims add **no falsehood penalty**. They and explicit incomplete
 coverage produce an `evidence_status=gaps` result. At zero identified points the UI
@@ -429,7 +429,7 @@ coverage status; they are not silently counted as harmless.
 
 The earlier contextual-harm-v2 extraction rubric uses a source-review identity including item scope, full input,
 context, images, peers, model, prompt and schema. Existing low-level content/brief
-caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v2 regrading does not change that identity. Source reviews and composed
+caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v3 regrading uses a separate derived cache key. Source reviews and composed
 scores persist without routine expiry or repeat model calls, including across
 restarts and concurrent requests. There is no bulk refresh or cache deletion.
 Explicit `use_cache=false` rechecks sources; failed rechecks preserve the previous

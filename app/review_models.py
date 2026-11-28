@@ -199,6 +199,16 @@ class SpeakerContext(BaseModel):
     uplift: float = Field(default=0.0, ge=0, le=0.5)
 
 
+class FactualityFactors(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    verdict_points: int
+    materiality: Literal["incidental", "ordinary", "public"]
+    stakes_points: int
+    evidence_points: int
+    linked_harm_points: int
+
+
 class ClaimContribution(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     claim_index: int = Field(ge=0, le=7)
@@ -206,6 +216,7 @@ class ClaimContribution(BaseModel):
     base_points: int = Field(ge=0, le=30)
     weight: float = Field(gt=0, le=1)
     weighted_points: float = Field(gt=0, le=30)
+    factors: FactualityFactors | None = None
 
 
 class HarmComposition(BaseModel):

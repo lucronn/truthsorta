@@ -47,7 +47,7 @@ class Rankings(BaseModel):
     generated_at: str
     scope: str = "Saved reviews only; comments sampled from the first 100 available per opened Trump thread. Not an all-time or platform-wide ranking."
     methodology: dict[str, str] = Field(default_factory=lambda: {
-        "untruthful": "Sourced factuality risk (0–60): disputed claims start at 30, mixed at 20; each additional distinct claim has half the weight. Unverified claims add no falsehood points. Ties: combined harm, then newest item ID.",
+        "untruthful": "Factuality risk runs from 0 to 60. Cited claims earn points for the saved verdict, public stakes, matched passages and linked harm. Minor errors are capped at five per claim. Additional distinct claims count at half the preceding weight. Unverified claims add zero. Ties use combined harm, then the newest item ID.",
         "harmful": "Combined harm (0–100), including content, sourced factuality and the existing authority adjustment. Ties: factuality risk, then newest item ID.",
         "commenters": "One entry per account, using its highest-harm qualifying saved comment. This ranks the displayed comment, not the person's character. Other qualifying comments are counted, not added to the score.",
     })

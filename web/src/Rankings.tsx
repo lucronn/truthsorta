@@ -5,8 +5,8 @@ import { fetchRankings, reviewKey, reviews } from './api';
 import type { Post, Rankings, ReviewEntry } from './types';
 
 type Tab = 'untruthful' | 'harmful' | 'commenters';
-const titles = { untruthful: 'Claims at odds with the record', harmful: 'Most harmful posts', commenters: 'Most harmful comments' };
-const subtitles = { untruthful: 'Disputed and mixed claims qualify when the evidence has something to say about them.', harmful: 'Posts ranked by their combined harm score.', commenters: 'Each account is represented by its highest-scoring reviewed comment.' };
+const titles = { untruthful: 'The receipts disagree', harmful: 'Most harmful posts', commenters: 'Most harmful comments' };
+const subtitles = { untruthful: 'From sorta true to contradicted by the record, ranked by what the evidence puts at stake.', harmful: 'Posts ranked by their combined harm score.', commenters: 'Each account is represented by its highest-scoring reviewed comment.' };
 
 export function RankingsView({ entries, onDetails }: { entries: Map<string, ReviewEntry>; onDetails: (item: Post, parent?: Post) => void }) {
   const [tab, setTab] = useState<Tab>('untruthful');
@@ -38,7 +38,7 @@ export function RankingsView({ entries, onDetails }: { entries: Map<string, Revi
       if (event.key === 'ArrowLeft') next = tabs[(tabs.indexOf(value) + 2) % 3];
       if (event.key === 'Home') next = tabs[0]; if (event.key === 'End') next = tabs[2];
       if (next) { event.preventDefault(); setTab(next); document.getElementById(`ranking-tab-${next}`)?.focus(); }
-    }}>{value === 'untruthful' ? 'Factuality' : value === 'harmful' ? 'Harmful posts' : 'Commenters'}</button>)}</div>
+    }}>{value === 'untruthful' ? 'Fact-ish' : value === 'harmful' ? 'Harmful posts' : 'Commenters'}</button>)}</div>
     <div id="ranking-results" role="tabpanel" aria-labelledby={`ranking-tab-${tab}`}>
       <div className="ranking-section-heading"><div><h3>{titles[tab]}</h3><p>{subtitles[tab]}</p></div><button className="icon-button" aria-label="Refresh saved rankings" title="Refresh saved rankings; no new scoring" onClick={load} disabled={loading}><RefreshCw size={18} className={loading ? 'spin' : ''} /></button></div>
       {coverage && <div className="ranking-coverage"><div><strong>{coverage.posts_reviewed}<small>/{coverage.posts_observed}</small></strong><span>posts reviewed</span></div><div><strong>{coverage.comments_reviewed}<small>/{coverage.comments_observed}</small></strong><span>comments reviewed</span></div><div><strong>{coverage.harmful_commenters}</strong><span>qualifying accounts</span></div></div>}

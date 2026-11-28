@@ -16,7 +16,7 @@
 .annotation-key-colors i{display:inline-block;width:9px;height:9px;border-radius:2px}
 .annotation-key p{font-size:11px;line-height:1.65;margin-top:9px}
 .annotation-scale{display:flex;align-items:center;gap:8px;font-size:10px;color:#776781}
-.annotation-scale>i{width:90px;height:9px;border-radius:3px;background:linear-gradient(90deg,#f5eefb,#a377c9)}
+.annotation-scale>i{width:20px;height:9px;border:1px solid #d6c4e3;border-radius:3px}
 .kind-violence{color:#9f2540}.kind-hate{color:#713b98}.kind-harassment{color:#995018}.kind-privacy{color:#2867a0}.kind-misinfo{color:#80620c}.kind-uncertain{color:#58657a}.kind-other{color:#953864}
 .passage-preview,.passage-dialog{color:#30273d;background:#fff;border:1px solid #e2dbea;border-radius:16px;box-shadow:0 18px 65px #24133530;font-family:Inter,ui-sans-serif,system-ui,sans-serif;text-align:left}
 .passage-preview{position:fixed;z-index:1000;width:min(430px,calc(100vw - 24px));max-height:min(560px,calc(100dvh - 24px));display:flex;flex-direction:column;overflow:hidden}
