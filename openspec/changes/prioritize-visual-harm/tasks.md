@@ -7,4 +7,4 @@
 ## 2. Release
 
 - [x] 2.1 Deploy and verify the supplied reply is accepted by the existing review endpoint.
-- [ ] 2.2 Update the review PR and record verification.
+- [x] 2.2 Update the review PR and record verification.
