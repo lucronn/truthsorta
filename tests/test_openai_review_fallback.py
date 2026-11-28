@@ -152,3 +152,82 @@ def test_saved_gap_can_finish_after_quota_recovers(openai_requests):
     assert fallback.process_saved_gap(store)
     assert store.lookup(body)[1].value.claims[1].verdict == "disputed"
     assert not fallback.process_saved_gap(store) and len(calls) == 1
+
+
+def test_openai_retry_uses_its_deadline_instead_of_the_free_reset(openai_requests):
+    calls, options = openai_requests
+    options["rate_limit"] = True
+    ReviewQuota(get_review_settings()).block(daily=True)
+    store = ReviewQueue()
+    body = observe(store)
+    store.snapshot([body.item_id], submit=True)
+    assert store.run_once()
+    state = store.snapshot([body.item_id]).items[body.item_id]
+    assert len(calls) == 1
+    assert state.status == "pending" and state.phase == "openai_wait"
+    assert state.error_code == "review_openai_rate_limited"
+    assert 100 <= state.retry_after_seconds <= 121
+    assert not store.run_once()
+
+
+def test_missing_openai_reviews_can_continue_after_twenty_requests(openai_requests, monkeypatch):
+    calls, _ = openai_requests
+    quota = ReviewQuota(get_openai_review_fallback())
+    assert not quota.cfg.daily_requests
+    from app import review_quota
+    now = 1800010000.0
+    monkeypatch.setattr(review_quota.time, "time", lambda: now)
+    # Prior calls count for the day but don't occupy the current minute.
+    with quota._connection(write=True) as db:
+        db.executemany("INSERT INTO review_calls VALUES (?, ?)", [(quota.scope, now - 61)] * 20)
+    ReviewQuota(get_review_settings()).block(daily=True)
+    result = fact_review(observe(ReviewRegistry()))
+    assert result.provider == "openai_fallback" and len(calls) == 2
+    with pytest.raises(ServiceError) as exc:
+        ReviewQuota(fallback._research_settings()).check()
+    assert exc.value.code == "review_quota_exhausted"
+
+
+def test_worker_reconsiders_prior_free_deadline_when_openai_is_enabled(openai_requests, monkeypatch):
+    calls, _ = openai_requests
+    ReviewQuota(get_review_settings()).block(3600)
+    monkeypatch.setenv("REVIEW_OPENAI_FALLBACK", "0")
+    store = ReviewQueue()
+    body = observe(store)
+    store.snapshot([body.item_id], submit=True)
+    assert store.run_once()
+    assert store.snapshot([body.item_id]).items[body.item_id].retry_after_seconds > 3000
+    monkeypatch.setenv("REVIEW_OPENAI_FALLBACK", "1")
+    restarted = ReviewQueue()
+    assert restarted.run_once()
+    result = restarted.snapshot([body.item_id]).items[body.item_id].result
+    assert result.fact_check.provider == "openai_fallback" and len(calls) == 2
+
+
+@pytest.mark.parametrize("provider_cooldown", [False, True])
+def test_removed_daily_cap_reconsiders_old_nested_openai_deadlines(openai_requests, monkeypatch, provider_cooldown):
+    calls, _ = openai_requests
+    monkeypatch.setenv("REVIEW_OPENAI_DAILY_LIMIT", "1")
+    ReviewQuota(get_openai_review_fallback()).reserve()
+    ReviewQuota(get_review_settings()).block(daily=True)
+    store = ReviewQueue()
+    body = observe(store)
+    store.snapshot([body.item_id], submit=True)
+    assert store.run_once()
+    deferred = store.snapshot([body.item_id]).items[body.item_id]
+    assert deferred.phase == "openai_wait" and deferred.error_code == "review_openai_quota_exhausted"
+    assert not calls
+
+    monkeypatch.delenv("REVIEW_OPENAI_DAILY_LIMIT")
+    if provider_cooldown:
+        ReviewQuota(get_openai_review_fallback()).block(120)
+    restarted = ReviewQueue()
+    assert restarted.run_once()
+    current = restarted.snapshot([body.item_id]).items[body.item_id]
+    if provider_cooldown:
+        assert current.phase == "openai_wait" and current.error_code == "review_openai_rate_limited"
+        assert 100 <= current.retry_after_seconds <= 121
+        assert not calls
+    else:
+        assert current.status == "done" and current.result.fact_check.provider == "openai_fallback"
+        assert len(calls) == 2

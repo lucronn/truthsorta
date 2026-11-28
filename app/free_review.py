@@ -26,7 +26,7 @@ from .harm import _LEVEL_THRESHOLDS
 from .models import Verdict
 from .review_models import ClaimResearch, DetailedHarm, EvidenceAudit, EvidenceQuote, FactReview, HarmFinding, ReviewContent, ReviewRequest, SourcedClaim
 from .review_quota import QUOTA_CODES, ReviewQuota, quota_backoff
-from .settings import get_review_candidates, get_review_settings, get_settings
+from .settings import ReviewSettings, get_review_candidates, get_review_settings, get_settings
 
 _http_client = httpx.Client
 PIPELINE_VERSION = "independent-evidence-v1"
@@ -412,7 +412,7 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
         raise ServiceError("agent_invalid_response") from None
 
 
-def _stage(key, kind, model, compute, *, refresh=False):
+def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewSettings | None = None):
     cfg = get_settings()
     store = ResultCache(cfg.cache_path)
     previous = store.read_many([key], model, kind).get(key)
@@ -430,6 +430,16 @@ def _stage(key, kind, model, compute, *, refresh=False):
             wait_for_result()
             continue
         if claim.state == "backoff":
+            if (openai_overflow and not openai_overflow.daily_requests
+                    and claim.error_code == "review_quota_exhausted"):
+                # A stage may still carry a local daily-cap deadline that was
+                # written by an older process. Enforce the current provider gate.
+                ReviewQuota(openai_overflow).check()
+                with store._connection(write=True) as db:
+                    db.execute("""UPDATE jobs SET retry_at=0,error_code=NULL
+                        WHERE key=? AND generation=? AND owner IS NULL
+                        AND error_code='review_quota_exhausted'""", (key, claim.generation))
+                continue
             if claim.error_code in QUOTA_CODES:
                 raise quota_backoff(store, key, claim.error_code)
             raise ServiceError(claim.error_code or "agent_failed")
@@ -527,7 +537,8 @@ def _free_review(body, cfg, candidates, images, started):
     plan = next((saved[key].value for key in keys if key in saved), None)
     if plan is None:
         plan = _stage(plan_key(cfg), "free-review-plan", ReviewPlan,
-                      lambda: _generate(plan_prompt, item, images, ReviewPlan, cap=25, tokens=4400, cfg=cfg))
+                      lambda: _generate(plan_prompt, item, images, ReviewPlan, cap=25, tokens=4400, cfg=cfg),
+                      openai_overflow=cfg if cfg.provider == "openai_fallback" else None)
     queries = evidence_queries(plan)
     evidence_key = evidence_cache_key(identity, queries, human_lookup=bool(cfg.factcheck_key))
     evidence = _stage(evidence_key, "free-review-evidence", EvidenceBundle,

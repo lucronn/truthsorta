@@ -9,8 +9,10 @@ const reviewErrors: Record<string, string> = {
   review_content_changed: 'This item changed since its saved review. Choose Recheck sources to review the new content.',
   review_item_unknown: 'Reload the feed before reviewing this item.',
   review_item_mismatch: 'This item changed while loading. Reload the feed.',
-  review_quota_exhausted: 'The free review allowance is used up for today. Saved reviews still work; new reviews can resume after the quota resets.',
-  review_rate_limited: 'Free reviews are temporarily rate limited. Saved reviews still work; retry this review shortly.',
+  review_quota_exhausted: 'The review service has reached its allowance. The saved review is available if one exists.',
+  review_rate_limited: 'The review service is temporarily rate limited.',
+  review_openai_quota_exhausted: 'OpenAI has reached its review allowance. The queue will retry after it resets.',
+  review_openai_rate_limited: 'OpenAI is rate limited. The queue will retry after the cooldown.',
   evidence_unavailable: 'Sources could not be retrieved. This claim has not been verified.',
 };
 
@@ -137,7 +139,7 @@ class ReviewQueue {
           this.accept(job.key, state.result);
         } else if (state?.status === 'pending') {
           this.polling.set(job.key, job.id);
-          const waiting = ['quota_wait', 'rate_wait'].includes(state.phase || '');
+          const waiting = ['quota_wait', 'rate_wait', 'openai_wait'].includes(state.phase || '');
           this.nextPollAt.set(job.key, Date.now() + (waiting ? Math.max(1000, Math.min(60, state.retry_after_seconds || 60) * 1000) : 800));
           this.update(job.key, { ...this.entries.get(job.key), status: 'checking', phase: state.phase, retryAfter: state.retry_after_seconds });
         } else this.fail(job.key, state?.error_code);

@@ -22,10 +22,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .review_quota import QUOTA_CODES as QUOTA
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_STATE = ROOT / "data" / "warm-runner"
 LABEL = "local.truthsorta.warm-reviews"
-QUOTA = {"review_quota_exhausted", "review_rate_limited"}
 RETRYABLE = QUOTA | {"agent_failed", "agent_timeout", "agent_invalid_response",
                       "deadline_exceeded", "evidence_unavailable", "review_failed"}
 
@@ -275,7 +276,7 @@ class Runner:
             if status == "done":
                 item.update(status="done", error=None, due=0)
             elif status == "pending":
-                deferred = result.get("phase") in {"quota_wait", "rate_wait"}
+                deferred = result.get("phase") in {"quota_wait", "rate_wait", "openai_wait"}
                 if deferred and item["status"] == "pending":
                     item["attempts"] = max(0, item["attempts"] - 1)
                 item.update(status="deferred" if deferred else "pending", error=None,

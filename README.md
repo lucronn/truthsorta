@@ -427,6 +427,14 @@ A text-only heuristic fallback can still inform a failed post review, but never
 qualifies a comment as an identified harmful finding. Failures retain retry and
 coverage status; they are not silently counted as harmless.
 
+When OpenAI overflow is enabled, free-capacity failures for observed items continue
+through the configured OpenAI model. The full-review route uses the existing
+request pacing and provider cooldowns. Set `REVIEW_OPENAI_DAILY_LIMIT` to an
+explicit daily ceiling when desired. Its default is zero, which leaves the
+provider's limits and local RPM in effect. Optional claim research keeps a
+20-request daily ceiling on the shared counter when full reviews use the
+zero setting. The worker favors missing reviews before optional research.
+
 The earlier contextual-harm-v2 extraction rubric uses a source-review identity including item scope, full input,
 context, images, peers, model, prompt and schema. Existing low-level content/brief
 caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v3 regrading uses a separate derived cache key. Source reviews and composed

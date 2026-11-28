@@ -89,7 +89,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
         if (options.quotaWaiting && id === '501') {
           queued.add(id);
           deferred.add(id);
-          items[id] = {status: 'pending', phase: 'quota_wait', retry_after_seconds: 3600};
+          items[id] = {status: 'pending', phase: 'openai_wait', retry_after_seconds: 3600};
           continue;
         }
         if (!options.quotaWaiting && !submit && deferred.has(id)) {

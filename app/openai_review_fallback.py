@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from dataclasses import replace
 import hashlib
 import json
 import time
@@ -16,7 +17,7 @@ from .cache import cache_key
 from .errors import CacheError, ServiceError
 from .evidence import fetch_document
 from .review_models import ClaimResearch, EvidenceAudit, EvidenceQuote, FactReview, ReviewFallback, SourcedClaim, source_url
-from .review_quota import QUOTA_CODES, ReviewQuota
+from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES, QuotaError, ReviewQuota
 from .review_registry import input_key
 from .settings import get_openai_review_fallback, get_review_candidates
 
@@ -185,11 +186,18 @@ def _research_key(body, pending, cfg):
                      {"item": input_key(body), "claims": list(pending.items())})
 
 
+def _research_settings():
+    cfg = get_openai_review_fallback()
+    if cfg and not cfg.daily_requests:
+        return replace(cfg, daily_requests=20)
+    return cfg
+
+
 def process_saved_gap(store) -> bool:
     """Revisit a recent cached gap in the background while its original stays readable."""
     from .budget import work_budget
 
-    cfg = get_openai_review_fallback()
+    cfg = _research_settings()
     if cfg is None:
         return False
     try:
@@ -233,7 +241,7 @@ def supplement_review(body, fact: FactReview) -> FactReview:
     from .free_review import _stage, aggregate_verdict
     if not body.item_id or fact.provider is None or fact.provider == "local":
         return fact
-    cfg = get_openai_review_fallback()
+    cfg = _research_settings()
     pending = {i: c.claim for i, c in enumerate(fact.claims) if c.verdict == "unverifiable"}
     if not cfg or not pending or fact.review_fallback and fact.review_fallback.mode == "claim_research":
         return fact
@@ -275,7 +283,7 @@ def supplement_review(body, fact: FactReview) -> FactReview:
 
 
 def recover_missing(body, error, *, failed_provider=None):
-    """Return the original failure if the bounded fallback cannot recover it."""
+    """Use OpenAI for unrated observed work and preserve its own retry state."""
     from .free_review import _free_review, _now, _stage, free_review, image_parts
     if not body.item_id or isinstance(error, CacheError) or error.code not in FALLBACK_ERRORS:
         raise error
@@ -283,8 +291,8 @@ def recover_missing(body, error, *, failed_provider=None):
     if cfg is None:
         raise error
     candidates = get_review_candidates(vision=bool(body.image_urls))
-    if failed_provider is not None:
-        # A text batch has tried only one provider. Use eligible alternatives before paying.
+    if failed_provider is not None and error.code not in QUOTA_CODES:
+        # Non-capacity failures can still benefit from an available free alternative.
         alternatives = [candidate for candidate in get_review_candidates(vision=True) if candidate.provider != failed_provider]
         if alternatives:
             try:
@@ -292,8 +300,6 @@ def recover_missing(body, error, *, failed_provider=None):
             except ServiceError as exc:
                 if isinstance(exc, CacheError) or exc.code not in FALLBACK_ERRORS:
                     raise
-                if exc.code in QUOTA_CODES and error.code in QUOTA_CODES and getattr(exc, "retry_after", 60) < getattr(error, "retry_after", 60):
-                    error = exc
         candidates += alternatives
     try:
         key = cache_key("openai-missing-review", {"version": 1, "model": cfg.model}, input_key(body))
@@ -305,6 +311,8 @@ def recover_missing(body, error, *, failed_provider=None):
             return fact.model_copy(update={"review_fallback": ReviewFallback(
                 provider="openai", model=cfg.model, mode="full_review", checked_at=_now())})
 
-        return _stage(key, "openai-missing-review", FactReview, review)
-    except ServiceError:
-        raise error from None
+        return _stage(key, "openai-missing-review", FactReview, review, openai_overflow=cfg)
+    except ServiceError as exc:
+        if exc.code in OPENAI_QUOTA_CODES:
+            raise QuotaError(OPENAI_QUOTA_CODES[exc.code], getattr(exc, "retry_after", 60)) from None
+        raise

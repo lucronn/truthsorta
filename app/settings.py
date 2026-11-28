@@ -149,7 +149,7 @@ def get_openai_review_fallback() -> ReviewSettings | None:
     if model not in {"gpt-6.1-terra", "gpt-6.2-sol"}:
         raise ServiceError("configuration_error")
     return ReviewSettings("openai_fallback", model, key.strip(), os.environ.get("FACTCHECK_API_KEY", "").strip(),
-                          _number("REVIEW_OPENAI_DAILY_LIMIT", 20, 1, 100, integer=True),
+                          _number("REVIEW_OPENAI_DAILY_LIMIT", 0, 0, 100, integer=True),
                           _number("REVIEW_OPENAI_RPM", 3, 1, 10, integer=True))
 
 

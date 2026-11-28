@@ -16,7 +16,11 @@ class QuotaError(ServiceError):
         self.retry_after = max(1, math.ceil(seconds))
 
 
-QUOTA_CODES = {"review_quota_exhausted", "review_rate_limited"}
+OPENAI_QUOTA_CODES = {
+    "review_quota_exhausted": "review_openai_quota_exhausted",
+    "review_rate_limited": "review_openai_rate_limited",
+}
+QUOTA_CODES = set(OPENAI_QUOTA_CODES) | set(OPENAI_QUOTA_CODES.values())
 
 
 def quota_backoff(store, key, code):
@@ -57,9 +61,10 @@ class ReviewQuota(ResultCache):
         row = db.execute("SELECT until,code FROM review_cooldown WHERE scope=?", (self.scope,)).fetchone()
         if row and row[0] > now:
             raise QuotaError(row[1], row[0] - now)
-        count = db.execute("SELECT count(*) FROM review_calls WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
-        if count >= cfg.daily_requests:
-            raise QuotaError("review_quota_exhausted", end - now)
+        if cfg.daily_requests:
+            count = db.execute("SELECT count(*) FROM review_calls WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
+            if count >= cfg.daily_requests:
+                raise QuotaError("review_quota_exhausted", end - now)
         minute = db.execute("SELECT at FROM review_calls WHERE scope=? AND at>? ORDER BY at", (self.scope, now - 60)).fetchall()
         if len(minute) >= cfg.requests_per_minute:
             raise QuotaError("review_rate_limited", minute[0][0] + 60 - now)

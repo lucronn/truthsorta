@@ -144,9 +144,17 @@ export default function App() {
   function toggleSave(post: Post) { setSaved(previous => { const next = { ...previous }; if (next[post.id]) delete next[post.id]; else next[post.id] = post; return next; }); }
   function navigate(next: ReaderPage) { setPage(next); window.location.hash = next === 'rankings' ? 'hall-of-claims' : next === 'saved' ? 'saved' : 'home'; setQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   function focusSearch() { if (page === 'rankings') { navigate('feed'); setTimeout(() => searchRef.current?.focus(), 50); return; } searchRef.current?.focus(); searchRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
-  const shown = (page === 'saved' ? Object.values(saved) : posts).filter(post => (tab === 'all' || post.media_attachments?.length) && post.content_text.toLowerCase().includes(query.toLowerCase()));
+  const scored = posts.filter(post => {
+    const review = entries.get(reviewKey(post))?.result;
+    return review?.fact_check && Number.isFinite(review.harm?.score);
+  });
+  const shown = (page === 'saved' ? Object.values(saved) : scored).filter(post => (tab === 'all' || post.media_attachments?.length) && post.content_text.toLowerCase().includes(query.toLowerCase()));
   const profile = posts[0]?.account || { display_name: 'Donald J. Trump', acct: 'realDonaldTrump', verified: true };
-  const done = posts.filter(post => entries.get(reviewKey(post))?.status === 'done').length;
+  const done = scored.length;
+  const preparing = page === 'feed' && !done && posts.some(post => {
+    const entry = entries.get(reviewKey(post));
+    return !entry || entry.status === 'queued' || entry.status === 'checking';
+  });
   return <>
     <div className="app-layout">
       <aside className="left-sidebar"><div className="left-top"><a href="#" className="brand" onClick={e => { e.preventDefault(); navigate('feed'); }} aria-label="TruthSorta home"><span className="brand-wordmark">Truth<span>Sorta</span><sup aria-hidden="true">*</sup></span></a><span className="reader-label">THE ANNOTATED RECORD</span><nav aria-label="Main navigation">
@@ -169,7 +177,7 @@ export default function App() {
         {loading && !posts.length && <><Skeleton /><Skeleton /><Skeleton /></>}
         {error && <div className="feed-error" role="alert"><Info size={24} /><h2>The feed could not be loaded</h2><p>You can still read posts saved in this browser while the feed is unavailable.</p><button className="secondary-button" onClick={() => load(!posts.length)}><RefreshCw size={15} />Try again</button></div>}
         {shown.map(post => <PostCard key={post.id} post={post} entries={entries} saved={!!saved[post.id]} onSave={() => toggleSave(post)} onDetails={(item, parent) => setDetails({ item, parent })} />)}
-        {!loading && !error && !shown.length && <div className="empty-feed">{page === 'saved' ? <Bookmark size={34} /> : query ? <Search size={34} /> : <MessageCircle size={34} />}<h2>{page === 'saved' ? 'No saved posts' : query ? 'No matching posts' : 'No posts available'}</h2><p>{page === 'saved' ? 'Tap the bookmark on any post to save it here.' : query ? 'Try another search within the posts currently loaded in this reader.' : 'Refresh the feed to check for posts.'}</p></div>}
+        {!loading && !error && !shown.length && <div className="empty-feed">{page === 'saved' ? <Bookmark size={34} /> : query ? <Search size={34} /> : <MessageCircle size={34} />}<h2>{page === 'saved' ? 'No saved posts' : query ? 'No matching scored posts' : preparing ? 'Preparing scored posts' : 'No scored posts available'}</h2><p>{page === 'saved' ? 'Tap the bookmark on any post to save it here.' : query ? 'Search within the completed reviews currently loaded.' : preparing ? 'Posts appear as their reviews finish.' : 'Load earlier posts or refresh to check for completed reviews.'}</p></div>}
         {cursor && page === 'feed' && <button className="load-more" disabled={loading} onClick={() => load()}>{loading ? <LoaderCircle size={18} className="spin" /> : <ArrowDown size={17} />}Load more posts</button>}
         {!cursor && shown.length > 0 && <div className="end-of-feed">You’ve reached the end of the available posts.</div>}
         </>}

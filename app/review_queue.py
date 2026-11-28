@@ -15,7 +15,7 @@ from .review import review_key, saved_review, compose_saved_review
 from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
-from .review_quota import QUOTA_CODES
+from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES
 from .settings import get_settings, get_openai_review_fallback, get_review_candidates, get_review_settings
 
 MAX_ATTEMPTS = 3
@@ -24,6 +24,8 @@ RECOVERABLE = {"agent_failed", "agent_timeout", "agent_invalid_response", "deadl
 
 
 def wait_phase(code):
+    if code in OPENAI_QUOTA_CODES.values():
+        return "openai_wait"
     return "quota_wait" if code == "review_quota_exhausted" else "rate_wait"
 
 
@@ -113,16 +115,23 @@ class ReviewQueue(ReviewRegistry):
         paid = get_openai_review_fallback()
         if paid:
             routes = [*routes, paid]
-        pool = json.dumps([(c.provider, c.model) for c in routes])
+        pool = json.dumps({
+            "routes": [(c.provider, c.model) for c in routes],
+            "openai_overflow": (paid.daily_requests, paid.requests_per_minute) if paid else None,
+            "reconsider_local_daily_backoff": bool(paid and not paid.daily_requests),
+        })
         with self._connection(write=True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS review_worker_config (name TEXT PRIMARY KEY,value TEXT NOT NULL)")
             previous = db.execute("SELECT value FROM review_worker_config WHERE name='vision_pool'").fetchone()
             changed = previous is None or previous[0] != pool
             keys = [row[0] for row in db.execute("""SELECT q.key FROM review_queue q LEFT JOIN jobs j USING(key)
-                WHERE (q.state='error' OR (? AND q.state='pending' AND q.phase IN ('quota_wait','rate_wait')))
-                AND q.error_code IN ('review_quota_exhausted','review_rate_limited')
+                WHERE ((q.state='error' OR (? AND q.state='pending' AND q.phase IN ('queued','quota_wait','rate_wait')))
+                    AND coalesce(q.error_code,j.error_code) IN ('review_quota_exhausted','review_rate_limited')
+                   OR (? AND q.state='pending' AND q.phase='openai_wait'
+                    AND q.error_code='review_openai_quota_exhausted'))
                 AND (j.owner IS NULL OR j.lease_until<=?)
-                AND NOT EXISTS (SELECT 1 FROM results r WHERE r.key=q.key)""", (changed, time.time()))]
+                AND NOT EXISTS (SELECT 1 FROM results r WHERE r.key=q.key)""",
+                (changed, changed and bool(paid and not paid.daily_requests), time.time()))]
             for key in keys:
                 db.execute("UPDATE jobs SET retry_at=0,error_code=NULL WHERE key=?", (key,))
                 db.execute("""UPDATE review_queue SET state='pending',phase='queued',
@@ -249,13 +258,11 @@ class ReviewWorkers:
                 try:
                     if store is None:
                         store = ReviewQueue()
-                    if primary_worker and time.monotonic() >= next_gap_check:
-                        next_gap_check = time.monotonic() + 15
-                        if process_saved_gap(store):
-                            continue
-                    # One worker can take an eligible image reply while the other
-                    # continues serving the existing post-first queue.
+                    # Missing reviews take priority over extra research on a saved score.
                     worked = store.run_once(prioritize_images=not primary_worker)
+                    if not worked and primary_worker and time.monotonic() >= next_gap_check:
+                        next_gap_check = time.monotonic() + 15
+                        worked = process_saved_gap(store)
                 except Exception:
                     worked = False  # Durable work remains available after recovery.
                 self.stop_event.wait(0.2 if worked else 0.5)

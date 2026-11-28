@@ -83,36 +83,35 @@ test('claim research separates contradiction from an interrupted search', async 
   await noOverflow(page);
 });
 
-test('free quota exhaustion is explicit and keeps unreviewed items unresolved', async ({ page }) => {
+test('unavailable reviews never appear as scored Home cards', async ({ page }) => {
   const stats = await mockAPI(page, {quota: true});
   await page.goto('/');
-  await expect(page.getByText('Free quota paused')).toHaveCount(2);
+  await expect.poll(() => stats.ids.length).toBe(2);
+  await expect(page.getByRole('heading', {name: 'No scored posts available'})).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(0);
   expect(stats.ids.sort()).toEqual(['500', '501']);
-  await page.getByTestId('harm-meter').first().click();
-  await expect(page.getByRole('dialog').getByText('The free review allowance is used up for today.', {exact: false})).toBeVisible();
-  await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('—');
   await noOverflow(page);
 });
 
-test('capacity waits poll slowly while other reviews finish and resume without resubmission', async ({ page }) => {
+test('only scored cards appear during OpenAI cooldown and failed requests resume in place', async ({ page }) => {
   const options = { quotaWaiting: true };
   const stats = await mockAPI(page, options);
   await page.clock.install();
   await page.goto('/');
-  await expect(page.getByText('Waiting for free capacity', {exact: true})).toBeVisible();
   await expect(page.getByText('1 of 2 posts reviewed')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await expect(page.locator('#post-501')).toHaveCount(0);
+  await expect(page.locator('#post-500')).toBeVisible();
   const polls = stats.pollCalls;
   await page.clock.fastForward(30_000);
   expect(stats.pollCalls).toBe(polls);
-  await page.getByTestId('harm-meter').first().click();
-  await expect(page.getByRole('dialog').getByText('This review is saved in the queue', {exact: false})).toBeVisible();
-  await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('—');
-  await noOverflow(page);
   options.quotaWaiting = false;
   await page.clock.fastForward(31_000);
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
   expect(stats.batchCalls).toBe(1);
   expect(stats.pollCalls).toBe(polls + 1);
+  await noOverflow(page);
 });
 
 test('saved regrade preserves evidence, exposes authority, and never requests fresh analysis', async ({ page }) => {
@@ -165,7 +164,8 @@ async function noOverflow(page: import('@playwright/test').Page) {
 test('a temporary polling outage recovers without resubmitting reviews', async ({ page }) => {
   const stats = await mockAPI(page, {lookupFailures: 1});
   await page.goto('/');
-  await expect(page.getByText('Reconnecting', {exact: true})).toHaveCount(2);
+  await expect(page.getByRole('heading', {name: 'Preparing scored posts'})).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(0);
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   expect(stats.batchCalls).toBe(1);
   expect(stats.reviews).toHaveLength(2);
@@ -174,11 +174,10 @@ test('a temporary polling outage recovers without resubmitting reviews', async (
 test('scheduled recovery is visible and completes without clicking retry', async ({ page }) => {
   const stats = await mockAPI(page, {retrying: true, delay: 2000});
   await page.goto('/');
-  await expect(page.getByText('Retry scheduled', {exact: true})).toHaveCount(2);
-  await page.getByTestId('harm-meter').first().click();
-  await expect(page.getByRole('dialog').getByText('Retrying automatically', {exact: true})).toBeVisible();
-  await expect(page.getByRole('dialog').getByText(/next attempt is scheduled in about 60 seconds/)).toBeVisible();
-  await expect(page.getByRole('dialog').getByText('The record and its sources', {exact: true})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Preparing scored posts'})).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(0);
+  await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
   expect(stats.batchCalls).toBe(1);
   await noOverflow(page);
 });
@@ -186,8 +185,9 @@ test('scheduled recovery is visible and completes without clicking retry', async
 test('retrying a missing review uses the batch cache guard rather than source refresh', async ({ page }) => {
   const options = {failReviews: true};
   const stats = await mockAPI(page, options);
-  await page.goto('/');
-  await expect(page.getByText('Check unavailable', {exact: true})).toHaveCount(2);
+  await page.addInitScript(post => localStorage.setItem('truth-reader-bookmarks', JSON.stringify({[post.id]: post})), posts[0]);
+  await page.goto('/#saved');
+  await expect(page.getByText('Check unavailable', {exact: true})).toHaveCount(1);
   await page.getByTestId('harm-meter').first().click();
   options.failReviews = false;
   await page.getByRole('button', {name: 'Retry review', exact: true}).click();
@@ -254,7 +254,8 @@ test('cached assessment appears while a different review is still pending', asyn
   await expect(page.getByText('1 of 2 posts reviewed')).toBeVisible();
   const first = page.getByTestId('post-card').first();
   await expect(first.getByText('Supported', {exact: true})).toBeVisible();
-  await expect(page.getByText('Checking sources', {exact: true})).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await expect(page.locator('#post-500')).toHaveCount(0);
   expect(stats.reviews).toHaveLength(1);
   expect(stats.batchCalls).toBe(1);
   await noOverflow(page);
@@ -283,17 +284,18 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
 
 test('partial comments and review failures stay explicit', async ({ page }) => {
   await mockAPI(page, { partial: true, failReviews: true });
-  await page.goto('/');
+  await page.addInitScript(saved => localStorage.setItem('truth-reader-bookmarks', JSON.stringify(Object.fromEntries(saved.map(post => [post.id, post])))), posts.slice(0, 2));
+  await page.goto('/#saved');
   await expect(page.getByText('Check unavailable').first()).toBeVisible();
-  const textPost = page.getByTestId('post-card').first();
+  const textPost = page.locator(`#post-${posts[0].id}`);
   await expect(textPost.getByTestId('harm-meter')).toContainText('Content only');
   await textPost.getByTestId('harm-meter').click();
   await expect(page.getByRole('dialog').getByText('This score covers content only because the fact check is unavailable.')).toBeVisible();
   await expect(page.getByRole('dialog').getByTestId('harm-breakdown')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close review' }).click();
-  await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
+  await textPost.getByRole('button', { name: 'Show first 100 comments' }).click();
   await expect(page.getByText(/Only part of this thread is available/)).toBeVisible();
-  const imagePost = page.getByTestId('post-card').nth(1);
+  const imagePost = page.locator(`#post-${posts[1].id}`);
   await expect(imagePost.getByText('Score unavailable')).toBeVisible();
   await imagePost.getByTestId('harm-meter').click();
   await expect(page.getByRole('dialog').getByText('Fact check unavailable')).toBeVisible();
