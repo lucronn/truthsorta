@@ -261,7 +261,7 @@ class ChristianObservation(BaseModel):
     trait: Literal["compassion", "humility", "mercy", "care_for_vulnerable", "truthful_speech"]
     behavior: str
     direction: Literal["supports", "clashes"]
-    excerpt: str = Field(min_length=1, max_length=300)
+    excerpt: str = Field(min_length=1, max_length=500)
     source: Literal["text", "image", "reviewed_claim"]
     scripture: ScriptureReference
     application: str

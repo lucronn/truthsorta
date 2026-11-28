@@ -29,7 +29,7 @@ export function ChristianAlignment({ assessment, pending = false }: {
     <div className="christian-detail">
       <p>How this item’s language compares with selected teachings from the New Testament.</p>
       {observations.length ? <ul className="christian-observations">
-        {observations.map(observation => <li key={`${observation.behavior}-${observation.direction}`}>
+        {observations.map(observation => <li key={`${observation.behavior}-${observation.direction}-${observation.excerpt}`}>
           <h4 className={`christian-${observation.direction}`}>{observation.behavior}
             <small>{observation.direction === 'supports' ? 'Aligns' : 'In tension'}</small>
           </h4>
@@ -48,7 +48,7 @@ export function ChristianAlignment({ assessment, pending = false }: {
           </a>}
         </li>)}
       </ul> : <p className="christian-empty">{pending && !verdict ? 'This comparison will appear when the review is ready.' :
-        verdict ? 'The available language and findings give too little basis for a comparison.' : 'A completed review is needed for this comparison.'}</p>}
+        verdict ? 'The saved review gives too little basis to apply a specific teaching.' : 'A completed review is needed for this comparison.'}</p>}
     </div>
   </details>;
 }

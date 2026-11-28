@@ -18,10 +18,22 @@ test('saved item lookup skips new reviews and shows matched evidence passages', 
 test('Christian teaching shows a qualitative reading, linked Scripture and an application', async ({page}) => {
   const compared = review(posts[0].content_text);
   const verse = 'https://www.biblegateway.com/passage/?search=Luke+6%3A27-28&version=NRSVUE';
-  compared.christlike = {verdict: 'in_tension', rubric_version: 'christian-alignment-v2', signals: [
+  compared.christlike = {verdict: 'mixed', rubric_version: 'christian-alignment-v3', signals: [
     {trait: 'mercy', behavior: 'Calling for retaliation', direction: 'clashes', excerpt: 'We should take revenge.',
       source: 'text', scripture: {reference: 'Luke 6:27–28', url: verse, teaching: 'Jesus calls for kindness toward enemies.'},
       application: 'Seek accountability while refusing retaliation.'},
+    {trait: 'humility', behavior: 'Giving specific thanks', direction: 'supports',
+      excerpt: 'Thank you to the volunteers for bringing food.',
+      source: 'text', scripture: {reference: '1 Thessalonians 5:18', url: 'https://bible.usccb.org/bible/1thessalonians/5',
+        teaching: 'Paul urges his readers to give thanks in all circumstances.'},
+      application: 'The writer gives credit to the volunteers for bringing food.'},
+    ...['The election was postponed.', 'The Nasdaq fell 20%.'].map((excerpt, index) => ({
+      trait: 'truthful_speech' as const, behavior: 'An assertion contradicted by evidence', direction: 'clashes' as const, excerpt,
+      source: 'reviewed_claim' as const, scripture: {reference: 'Ephesians 4:25',
+        url: 'https://bible.usccb.org/bible/ephesians/4', teaching: 'Paul calls for truthful speech.'},
+      application: index ? 'The benchmark fell 10.9% in the stated period.' : 'The county held the election as scheduled.',
+      fact_source_url: 'https://example.com/evidence',
+    })),
   ]};
   const unclear = review(posts[1].content_text, 1);
   unclear.christlike = {verdict: 'unclear', rubric_version: 'christian-alignment-v2', signals: []};
@@ -29,7 +41,7 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   await page.goto('/');
   await expect(page.getByText('2 of 2 posts reviewed')).toBeVisible();
   const comparison = page.getByTestId('post-card').first().getByTestId('christian-alignment');
-  await expect(comparison.locator('summary')).toContainText('In tension');
+  await expect(comparison.locator('summary')).toContainText('Mixed');
   await expect(comparison.locator('summary')).not.toContainText('/100');
   const scripture = comparison.getByRole('link', {name: 'Luke 6:27–28'});
   await expect(scripture).not.toBeVisible();
@@ -39,6 +51,10 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   await expect(scripture).toHaveAttribute('href', verse);
   await expect(comparison.getByText('We should take revenge.', {exact: true})).toBeVisible();
   await expect(comparison.getByText('Seek accountability while refusing retaliation.', {exact: true})).toBeVisible();
+  await expect(comparison.getByRole('link', {name: '1 Thessalonians 5:18'})).toBeVisible();
+  await expect(comparison.getByRole('link', {name: 'Ephesians 4:25'})).toHaveCount(2);
+  await expect(comparison.getByText('The benchmark fell 10.9% in the stated period.')).toBeVisible();
+  await expect(comparison.getByRole('link', {name: 'Evidence from the fact check'})).toHaveCount(2);
   await expect(page.getByTestId('post-card').nth(1).getByTestId('christian-alignment').locator('summary')).toContainText('No clear comparison');
   await page.getByTestId('harm-meter').first().click();
   await expect(page.getByRole('dialog').getByTestId('christian-alignment')).toBeVisible();

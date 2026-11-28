@@ -42,7 +42,9 @@ shows language that aligns with a teaching or puts it in tension. Where an
 item contains both, the label is mixed. The comparison uses explicit text
 cues and identified saved findings and derives its verdict separately from
 the harm and factuality scores. Previously saved items reuse their existing
-review evidence.
+review evidence. Truthfulness comparisons require a material public claim
+with a cited contradiction. Identified findings and explicit wording
+distinguish direct contempt, blanket blame, gratitude, and acts of care.
 
 ## Checks
 
