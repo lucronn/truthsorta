@@ -131,15 +131,19 @@ class ReviewQueue(ReviewRegistry):
             db.execute("INSERT OR REPLACE INTO review_worker_config VALUES('vision_pool',?)", (pool,))
         self._recovered = True
 
-    def run_once(self):
+    def run_once(self, *, prioritize_images: bool = False):
         self.recover_quota_failures()
         with work_budget(120):
             with self._connection() as db:
                 rows = db.execute("""SELECT q.* FROM review_queue q LEFT JOIN jobs j USING(key)
                     WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
                     AND coalesce(j.retry_at,0)<=?
-                    ORDER BY CASE WHEN json_extract(q.input_json,'$.item_type')='post' THEN 0 ELSE 1 END,
-                    q.created_at LIMIT ?""", (time.time(), time.time(), MAX_BATCH)).fetchall()
+                    ORDER BY CASE
+                        WHEN ? AND json_extract(q.input_json,'$.item_type')='comment'
+                            AND json_array_length(q.input_json,'$.image_urls')>0 THEN 0
+                        WHEN json_extract(q.input_json,'$.item_type')='post' THEN 1
+                        ELSE 2 END,
+                    q.created_at LIMIT ?""", (time.time(), time.time(), prioritize_images, MAX_BATCH)).fetchall()
             bodies, size = {}, 0
             for row in rows:
                 body = ReviewRequest.model_validate_json(row["input_json"])
@@ -249,7 +253,9 @@ class ReviewWorkers:
                         next_gap_check = time.monotonic() + 15
                         if process_saved_gap(store):
                             continue
-                    worked = store.run_once()
+                    # One worker can take an eligible image reply while the other
+                    # continues serving the existing post-first queue.
+                    worked = store.run_once(prioritize_images=not primary_worker)
                 except Exception:
                     worked = False  # Durable work remains available after recovery.
                 self.stop_event.wait(0.2 if worked else 0.5)

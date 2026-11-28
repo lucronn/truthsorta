@@ -49,11 +49,14 @@ function PostCard({ post, entries, saved, onSave, onDetails }: { post: Post; ent
     try { await navigator.clipboard.writeText(source); setCopied(true); setTimeout(() => setCopied(false), 2000); }
     catch { window.open(source, '_blank', 'noopener,noreferrer'); }
   }
-  const complete = thread?.comments.filter(comment => entries.get(reviewKey(comment, post))?.status === 'done').length || 0;
-  const failed = thread?.comments.filter(comment => entries.get(reviewKey(comment, post))?.status === 'error').length || 0;
-  const harmful = thread?.comments.filter(comment => showsHarm(entries.get(reviewKey(comment, post)))) || [];
-  const hidden = thread?.comments.filter(comment => { const e = entries.get(reviewKey(comment, post)); return e?.status === 'done' && !showsHarm(e); }).length || 0;
-  const pending = (thread?.comments.length || 0) - complete - failed;
+  const replies = (thread?.comments || []).map(comment => ({comment, review: entries.get(reviewKey(comment, post))}));
+  const complete = replies.filter(reply => reply.review?.status === 'done').length;
+  const failed = replies.filter(reply => reply.review?.status === 'error');
+  const harmful = replies.filter(reply => showsHarm(reply.review)).sort(
+    (a, b) => (b.review?.result?.harm?.score || 0) - (a.review?.result?.harm?.score || 0),
+  );
+  const hidden = replies.filter(reply => reply.review?.status === 'done' && !showsHarm(reply.review)).length;
+  const pending = replies.length - complete - failed.length;
   return <article className="post-card" data-testid="post-card" id={`post-${post.id}`}>
     <div className="post-header"><Avatar account={post.account} /><div className="post-author"><div><strong>{post.account.display_name || 'Donald J. Trump'}</strong>{post.account.verified && <Verified />}<time title={post.created_at}>{date(post.created_at)}</time></div><a href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer">@{post.account.acct || 'realDonaldTrump'}</a></div><a className="icon-button post-more" href={source} target="_blank" rel="noreferrer" aria-label="View original post"><MoreHorizontal size={22} /></a></div>
     <TextContent text={post.content_text} entry={entry} author={post.account.acct || post.account.username} /><Media post={post} />
@@ -67,16 +70,16 @@ function PostCard({ post, entries, saved, onSave, onDetails }: { post: Post; ent
     <Assessment item={post} entry={entry} onOpen={() => onDetails(post)} />
     {entry?.result?.fact_check && <button className="brief-line" onClick={() => onDetails(post)}><span className="brief-mark">In brief</span><span>{entry.result.fact_check.summary}</span><ChevronRight size={14} /></button>}
     {open && <section className="thread" aria-label="Comments" data-testid="thread">
-      <div className="thread-heading"><div><h3>Comments with identified harm <span>{harmful.length}</span></h3><p>From the first 100 · Oldest first</p></div><button className="icon-button" onClick={() => setOpen(false)} aria-label="Collapse comments"><ChevronDown size={19} className="rotate" /></button></div>
+      <div className="thread-heading"><div><h3>Comments with identified harm <span>{harmful.length}</span></h3><p>From the first 100 · Highest harm first</p></div><button className="icon-button" onClick={() => setOpen(false)} aria-label="Collapse comments"><ChevronDown size={19} className="rotate" /></button></div>
       {loading && <div className="thread-loading"><LoaderCircle size={18} className="spin" />Loading comments…</div>}
       {error && <div className="thread-error">Comments couldn’t be loaded.<button className="text-button" onClick={loadThread}>Try again</button></div>}
       {thread && <>
         {!thread.comments_coverage.complete && thread.comments_coverage.stop_reason !== 'comment_limit' && <div className="partial-notice"><Info size={15} />Only part of this thread is available ({thread.comments_fetched} comments retrieved).</div>}
-        {thread.comments.length > 0 && <div className="review-progress"><span><span className={complete + failed < thread.comments.length ? 'status-dot pulsing' : 'status-dot'} />{complete} of {thread.comments.length} reviews complete</span><span>{failed ? `${failed} unavailable` : 'Saved as they finish'}</span></div>}
+        {thread.comments.length > 0 && <div className="review-progress"><span><span className={complete + failed.length < thread.comments.length ? 'status-dot pulsing' : 'status-dot'} />{complete} of {thread.comments.length} reviews complete</span><span>{failed.length ? `${failed.length} unavailable` : 'Saved as they finish'}</span></div>}
         <div className="comment-selection-note">{thread.comments_fetched} retrieved · {thread.comments_skipped} routine replies skipped · {hidden} without identified harm</div>
-        {failed > 0 && <div className="thread-error">{failed} {failed === 1 ? 'review unavailable; this comment has' : 'reviews unavailable; these comments have'} not been classified.<button className="text-button" onClick={() => thread.comments.filter(c => entries.get(reviewKey(c, post))?.status === 'error').forEach(c => reviews.enqueue(c, post, true))}>Retry unavailable reviews</button></div>}
-        {!harmful.length && <div className="empty-comments">{pending > 0 ? 'Comments with identified harm will appear as their reviews finish.' : failed > 0 ? 'No completed review has identified harm yet.' : !thread.comments_fetched ? thread.comments_coverage.complete ? 'No comments yet.' : 'No comments could be retrieved.' : 'No harmful comments identified in the reviewed comments.'}</div>}
-        {harmful.slice(0, visible).map(comment => <Comment key={comment.id} item={comment} entry={entries.get(reviewKey(comment, post))} onOpen={() => onDetails(comment, post)} />)}
+        {failed.length > 0 && <div className="thread-error">{failed.length} {failed.length === 1 ? 'review unavailable; this comment has' : 'reviews unavailable; these comments have'} not been classified.<button className="text-button" onClick={() => failed.forEach(({comment}) => reviews.enqueue(comment, post, true))}>Retry unavailable reviews</button></div>}
+        {!harmful.length && <div className="empty-comments">{pending > 0 ? 'Comments with identified harm will appear as their reviews finish.' : failed.length > 0 ? 'No completed review has identified harm yet.' : !thread.comments_fetched ? thread.comments_coverage.complete ? 'No comments yet.' : 'No comments could be retrieved.' : 'No harmful comments identified in the reviewed comments.'}</div>}
+        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} entry={review} onOpen={() => onDetails(comment, post)} />)}
         {visible < harmful.length && <button className="more-comments" onClick={() => setVisible(v => Math.min(v + 20, 100))}>Show {Math.min(20, harmful.length - visible)} more comments<ChevronDown size={16} /></button>}
       </>}
     </section>}

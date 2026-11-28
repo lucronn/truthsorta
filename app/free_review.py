@@ -51,6 +51,14 @@ needs_context when external research is necessary to interpret harmful language.
 Queries may be empty only when neither factual claims nor contextual research
 are needed. Do not turn a vague suspicion into a definite harmful finding.
 """
+_VISUAL_PLAN_RULES = """
+For visual items, read the captions as part of the image. A caricature and its
+captions can target a group through a racial or gender stereotype. Plan a
+context search if the meaning of a symbol, trope, or coded phrase depends on
+external context. Treat generalized ridicule as rhetoric when it does not
+assert a testable fact. A no-claim plan still requires a visual harm review.
+"""
+
 _EVIDENCE_RULES = """
 The application has ALREADY retrieved the evidence below. You have NO search tool.
 Cite ONLY exact document URLs in this evidence. Search snippets are not evidence.
@@ -505,26 +513,29 @@ def free_review(body: ReviewRequest, *, candidates=None, reuse=None) -> FactRevi
 
 
 def _free_review(body, cfg, candidates, images, started):
-    from .review import _SYSTEM
+    from .review import _SYSTEM, _VISION_SYSTEM
     item = {"text": body.text, "context": body.context, "item_type": body.item_type,
             "media_present": body.media_present, "related_comments": [c.model_dump() for c in body.related_comments]}
     identity = {**item, "images": image_identities(body.image_urls)}
+    plan_prompt = _PLAN + _VISUAL_PLAN_RULES if images else _PLAN
+
     def plan_key(candidate):
         return cache_key("free-review-plan", {"version": PIPELINE_VERSION, "provider": candidate.provider,
-            "model": candidate.model, "plan": _PLAN, "schema": ReviewPlan.model_json_schema()}, identity)
+            "model": candidate.model, "plan": plan_prompt, "schema": ReviewPlan.model_json_schema()}, identity)
     keys = [plan_key(candidate) for candidate in candidates]
     saved = ResultCache(get_settings().cache_path).read_many(keys, ReviewPlan, "free-review-plan")
     plan = next((saved[key].value for key in keys if key in saved), None)
     if plan is None:
         plan = _stage(plan_key(cfg), "free-review-plan", ReviewPlan,
-                      lambda: _generate(_PLAN, item, images, ReviewPlan, cap=25, tokens=4400, cfg=cfg))
+                      lambda: _generate(plan_prompt, item, images, ReviewPlan, cap=25, tokens=4400, cfg=cfg))
     queries = evidence_queries(plan)
     evidence_key = evidence_cache_key(identity, queries, human_lookup=bool(cfg.factcheck_key))
     evidence = _stage(evidence_key, "free-review-evidence", EvidenceBundle,
                       lambda: available_evidence(queries), refresh=not body.use_cache)
     evidence = _bounded_evidence(evidence, queries)
     evidence_payload, catalog = evidence_passages(evidence)
-    prompt = _SYSTEM.replace("(+25 disputed/+10 mixed)", "(under a separate versioned policy)") + _EVIDENCE_RULES
+    system = _VISION_SYSTEM if images else _SYSTEM
+    prompt = system.replace("(+25 disputed/+10 mixed)", "(under a separate versioned policy)") + _EVIDENCE_RULES
     schema = GroundedReview.model_json_schema()
     schema["properties"]["claims"].update(minItems=len(plan.claims), maxItems=len(plan.claims))
     if catalog:

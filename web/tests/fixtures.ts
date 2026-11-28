@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Harm, Review, Verdict } from '../src/types';
+import type { Harm, Post, Review, Verdict } from '../src/types';
 
 const author = { id: '107780257626128497', acct: 'realDonaldTrump', display_name: 'Donald J. Trump', verified: true };
 export const posts = [
@@ -25,7 +25,7 @@ export function review(text: string, images = 0, override?: Verdict): Review {
       sources: opinion ? [] : [{ url: 'https://www.nasa.gov/mission/apollo-11/', title: 'Apollo 11 — NASA' }],
       checked_at: '2026-11-26T07:00:00Z', cached: true, model: 'gpt-6.1-terra', sources_checked: !opinion, verification_method: opinion ? 'no_external_evidence' : 'web_sources', images_included: images } };
 }
-export async function mockAPI(page: Page, options: { partial?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean; savedReviews?: Record<string, Review> } = {}) {
+export async function mockAPI(page: Page, options: { partial?: boolean; imageReply?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean; savedReviews?: Record<string, Review> } = {}) {
   const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
@@ -134,9 +134,12 @@ export async function mockAPI(page: Page, options: { partial?: boolean; failFeed
     }
     if (url.pathname.endsWith('/review-candidates')) {
       stats.commentCalls++;
-      const n = options.mixedComments ? 6 : options.partial ? 2 : 100;
+      const n = options.mixedComments ? 6 : options.partial || options.imageReply ? 2 : 100;
       const mixed = ['Thank you, sir!', '#MAGA 🇺🇸', '[PREVIEW FIXTURE] Benign policy disagreement.', '[PREVIEW FIXTURE] Harmful targeted campaign.', '[PREVIEW FIXTURE] Uncertain interpretation.', '[PREVIEW FIXTURE] Review failed.'];
-      const comments = Array.from({ length: n }, (_, i) => ({ id: String(800+i), content_text: options.mixedComments ? mixed[i] : `[PREVIEW FIXTURE] Comment ${i+1}: You are a worthless fool and should be ashamed.`, created_at: `2026-11-26T07:${String(i%60).padStart(2,'0')}:00Z`, account: { acct: `reader${i+1}`, display_name: `Reader ${i+1}` }, media_attachments: [] }));
+      const comments: Post[] = Array.from({ length: n }, (_, i) => ({ id: String(800+i), content_text: options.mixedComments ? mixed[i] : `[PREVIEW FIXTURE] Comment ${i+1}: You are a worthless fool and should be ashamed.`, created_at: `2026-11-26T07:${String(i%60).padStart(2,'0')}:00Z`, account: { acct: `reader${i+1}`, display_name: `Reader ${i+1}` }, media_attachments: [] }));
+      if (options.imageReply) {
+        comments[1] = {...comments[1], content_text: '', media_attachments: posts[1].media_attachments};
+      }
       comments.forEach(c => remember(c, posts[0]));
       return route.fulfill({ json: { post_id: '501', comments, comments_total: 1250, comments_fetched: n, comments_returned: n, comments_skipped: 0, comments_coverage: { complete: false, pages_fetched: options.partial ? 1 : 3, stop_reason: options.partial ? 'upstream_error' : 'comment_limit', error_code: options.partial ? 'truth_failed' : null } } });
     }

@@ -407,3 +407,24 @@ test('routine, benign, uncertain and failed comments are excluded with honest co
   await page.screenshot({ path: info.outputPath('contextual-findings.png') });
   await noOverflow(page);
 });
+
+test('completed high-harm image reply appears before an older lower-harm text reply', async ({page}) => {
+  const imageReview = review('', 1, 'opinion');
+  imageReview.harm = {...imageReview.harm!, score: 62, level: 'high', ordinal: 3};
+  imageReview.fact_check!.summary = 'A racialized caricature and degrading captions target Black women.';
+  imageReview.fact_check!.content_harm.findings[0] = {
+    ...imageReview.fact_check!.content_harm.findings[0], evidence_from: 'image',
+    target: 'Black women', excerpt: 'The caricature and embedded stereotype.',
+  };
+  const stats = await mockAPI(page, {imageReply: true, savedReads: true, savedReviews: {'801': imageReview}});
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Show first 100 comments'}).first().click();
+  await expect(page.getByText('From the first 100 · Highest harm first')).toBeVisible();
+  const comments = page.getByTestId('comment');
+  await expect(comments).toHaveCount(2);
+  await expect(comments.first()).toContainText('@reader2');
+  await expect(comments.first().getByRole('link', {name: 'Open full-size image'})).toBeVisible();
+  await expect(comments.first()).toContainText('target Black women');
+  await expect(comments.nth(1)).toContainText('@reader1');
+  expect(stats.reviews).toHaveLength(0);
+});

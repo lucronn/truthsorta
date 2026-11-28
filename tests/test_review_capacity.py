@@ -181,3 +181,32 @@ def test_stage_and_final_cache_backoff_keep_provider_reset(vision_pool):
         free_review._stage("stage-test", "free-review-plan", free_review.ReviewPlan,
                            lambda: pytest.fail("Repeated a stage during its cooldown"))
     assert caught.value.retry_after >= 7100
+
+
+def test_image_worker_prefers_due_image_replies_and_leaves_post_worker_available(batch_provider, monkeypatch):
+    store = ReviewQueue()
+    ordered = [
+        ReviewRequest(item_id="1", text="An older text comment", item_type="comment"),
+        ReviewRequest(item_id="2", text="A post", item_type="post"),
+        ReviewRequest(item_id="3", text="", item_type="comment", media_present=True),
+        ReviewRequest(item_id="4", text="", item_type="comment", image_urls=[PNG_URL], media_present=True),
+        ReviewRequest(item_id="5", text="A post with an image", item_type="post", image_urls=[PNG_URL]),
+    ]
+    store.observe(ordered)
+    store.snapshot(["1", "2", "3", "4", "5"], submit=True)
+    seen = []
+
+    def capture(bodies, complete, progress):
+        seen.append([body.item_id for body in bodies.values()])
+        for key in bodies:
+            complete(key, ServiceError("agent_invalid_response"))
+
+    monkeypatch.setattr(review_queue, "batch_review", capture)
+    assert store.run_once(prioritize_images=True)
+    assert seen == [["4"]]
+    # The default worker still takes a post and the image worker respects the
+    # image reply's retry deadline when it falls back to other available work.
+    assert store.run_once()
+    assert store.run_once(prioritize_images=True)
+    assert seen == [["4"], ["2"], ["5"]]
+    assert store.snapshot(["4"]).items["4"].phase == "retrying"

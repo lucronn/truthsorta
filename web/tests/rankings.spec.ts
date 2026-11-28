@@ -260,3 +260,24 @@ test('compact ranked node labels the targets and groups Scripture while keeping 
   expect(stats.reviews).toHaveLength(0);
   expect(stats.batchCalls).toBe(0);
 });
+
+test('image-only ranked cards show reviewer evidence and disclose the original attachment', async ({page}) => {
+  await mockAPI(page);
+  const data = fixture();
+  const row = data.commenters[0];
+  row.item = {...row.item, content_text: '', media_attachments: posts[1].media_attachments};
+  row.review = review('', 1, 'opinion');
+  const image = row.review.fact_check!.content_harm.findings[0];
+  Object.assign(image, {evidence_from: 'image', category: 'dehumanization',
+    excerpt: 'The caricature and captions demean Black women.', target: 'Black women'});
+  await page.route('**/api/rankings', route => route.fulfill({json: data}));
+  await page.goto('/#hall-of-claims');
+  await page.getByRole('tab', {name: 'Commenters', exact: true}).click();
+  const card = page.getByTestId('ranked-card');
+  await expect(card).toContainText('Image evidence · reviewer description');
+  await expect(card).toContainText(image.excerpt);
+  await expect(card.locator('.rank-targets')).toContainText('Black women');
+  await expect(card.getByRole('link', {name: 'Open full-size image'})).not.toBeVisible();
+  await card.getByText('Full comment and ranking context', {exact: true}).click();
+  await expect(card.getByRole('link', {name: 'Open full-size image'})).toBeVisible();
+});

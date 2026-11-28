@@ -128,6 +128,9 @@ export function RankedCard({ row, factualityTab, onOpen }: {
   const source = safeUrl(item.url) || `https://truthsocial.com/@${encodeURIComponent(acct)}/posts/${item.id}`;
   const kind = row.parent ? 'comment' : 'post';
   const excerpt = excerptFor(row);
+  const imageFinding = !excerpt.text && fact?.content_harm.images_assessed
+    ? fact.content_harm.findings.find(finding => finding.status === 'identified' && finding.evidence_from === 'image')
+    : undefined;
   const targets = new Map<string, string>();
   for (const finding of fact?.content_harm.findings || []) {
     const target = finding.target?.trim();
@@ -157,7 +160,10 @@ export function RankedCard({ row, factualityTab, onOpen }: {
     {excerpt.text ? <blockquote className="rank-excerpt">
       <span className="rank-label">{row.parent ? 'Comment' : 'Post'}{excerpt.shortened ? ' excerpt' : ' text'}</span>
       <TextContent text={excerpt.text} entry={entry} author={acct} hideColorKey={excerpt.shortened} />
-    </blockquote> : <p className="rank-attachment-note">Image or media {kind}. The original attachment is below.</p>}
+    </blockquote> : imageFinding ? <p className="rank-attachment-note">
+      <span className="rank-label">Image evidence · reviewer description</span>
+      {shorten(imageFinding.excerpt, excerptLimit)}
+    </p> : <p className="rank-attachment-note">Image or media {kind}. The original attachment is below.</p>}
     {targetList.length > 0 && <p className="rank-targets"><strong>Targets identified</strong>{' '}
       {targetList.slice(0, 3).map(target => shorten(target, 66)).join(' · ')}
       {targetList.length > 3 && ` · +${targetList.length - 3} more in the full review`}

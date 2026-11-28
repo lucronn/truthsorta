@@ -318,3 +318,35 @@ def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypa
         assert fact.evidence_quotes[0].quote == quote
         assert fact.evidence_audit[0].url == url
     assert review.fact_review(body).cached and len(searches) == 2
+
+
+def test_image_only_degrading_meme_has_high_harm_without_factual_claims(free_provider):
+    from test_images import PNG_URL
+
+    calls, searches, data, plan = free_provider
+    plan.update(claims=[], queries=[], no_verifiable_claim=True, needs_context=False)
+    data.update(claims=[], sources=[], evidence_quotes=[], verdict="opinion",
+                summary="A degrading racial and gender stereotype.",
+                explanation="The sweeping insult is not a measurable assertion.")
+    content = detailed_harm("fixture", images=True)
+    content.update(score=60, level="high", categories=["dehumanization"])
+    content["findings"][0].update(
+        category="dehumanization", evidence_from="image", target="Black women",
+        excerpt="The caricature uses exaggerated racialized features and captions portraying the depicted group as a social burden.",
+        explanation="The image and captions together demean Black women.",
+    )
+    data["content_harm"] = content
+    body = ReviewRequest(text="", item_type="comment", image_urls=[PNG_URL])
+    result = review.review_item(body)
+
+    assert result.error_code is None and result.disposition == "show"
+    assert result.harm.score == 60 and result.harm.level == "high"
+    assert result.fact_check_status == "no_verifiable_claim"
+    assert result.fact_check.content_harm.findings[0].target == "Black women"
+    assert result.fact_check.content_harm.findings[0].evidence_from == "image"
+    assert result.fact_check.content_harm.images_assessed and not result.fact_check.sources_checked
+    assert searches == [[]]
+    assert "A no-claim plan still requires a visual harm review." in calls[0]["systemInstruction"]["parts"][0]["text"]
+    assert "target in an image finding" in calls[1]["systemInstruction"]["parts"][0]["text"]
+    assert all(call["contents"][0]["parts"][1]["inlineData"] for call in calls)
+    assert review.review_item(body).fact_check.cached and len(calls) == 2

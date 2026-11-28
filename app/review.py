@@ -117,6 +117,22 @@ ordinary disagreement. Describe only the language evidenced in this item.
 """
 
 
+# Use a compact visual rubric so the free vision routes retain output budget.
+_VISUAL_HARM_RULES = """HARM RUBRIC: Assess threats, incitement, group blame or
+exclusion, direct or coded hate, targeted harassment, manipulated statistics and
+disinformation. Read captions with the image, even when the separate text is
+empty. A racial or gender caricature paired with degrading captions can
+establish targeted group harm. Assess severe group degradation as high harm
+(45–69) even without a threat or factual claim. Describe the visible cues and
+target in an image finding. Consider quotation, criticism, and benign meaning.
+Research context-dependent interpretations. Isolated symbols, slogans and
+political affiliation are insufficient. Avoid inferring real identity or
+private characteristics from appearance.
+
+"""
+_VISION_SYSTEM = _SYSTEM[:_SYSTEM.index("HARM RUBRIC:")] + _VISUAL_HARM_RULES + _SYSTEM[_SYSTEM.index("EVIDENCE:"):]
+
+
 def review_key(body: ReviewRequest) -> str:
     cfg = get_settings()
     return cache_key("sourced-review", {
@@ -148,7 +164,7 @@ def _provider_review(body: ReviewRequest) -> FactReview:
         "related_comments": [c.model_dump() for c in body.related_comments], "media_present": body.media_present}, ensure_ascii=False)}]
     content += [{"type": "input_image", "image_url": url, "detail": "auto"} for url in body.image_urls]
     payload = {
-        "model": cfg.model, "instructions": _SYSTEM,
+        "model": cfg.model, "instructions": _VISION_SYSTEM if body.image_urls else _SYSTEM,
         "input": [{"role": "user", "content": content}],
         "reasoning": {"effort": cfg.reasoning}, "store": False,
         "tools": [{"type": "web_search", "search_context_size": "medium"}],
