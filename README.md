@@ -101,8 +101,10 @@ They disable project environment loading and block outbound network connections.
 
 ## Local
 
+Run these commands from the repository root. Set `TRUTH_OAUTH_CLIENT_SECRET`
+in the ignored `.env` when using password sign-in.
+
 ```bash
-cd targets/truthsocial.com/tools/trump_feed_api
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 test -e .env || cp .env.example .env   # configure server-only credentials
@@ -119,7 +121,9 @@ sets `TRUTH_RELAY_BASE` to a Kali host that *can* reach Truth (Cloudflare Tunnel
 
 Serverless entry: [`api/index.py`](api/index.py).
 
-Required env on the **relay** (Kali): `TRUTH_USERNAME`, `TRUTH_PASSWORD`, `OPENAI_API_KEY`, and `CRON_SECRET` when refresh is enabled. Vercel needs
+The **relay** (Kali) reads `TRUTH_USERNAME`, `TRUTH_PASSWORD`, and
+`TRUTH_OAUTH_CLIENT_SECRET` for password sign-in. It reads `OPENAI_API_KEY` for
+configured OpenAI analysis and `CRON_SECRET` when cron refresh is enabled. Vercel needs
 `TRUTH_RELAY_BASE` and the same `CRON_SECRET` for cron forwarding; it can omit
 Truth and model credentials in relay mode.
 
@@ -459,3 +463,5 @@ Rubric references: [ADL contextual interpretation of symbols](https://www.adl.or
 and [UNESCO on deceptive intent](https://www.unesco.org/en/query-list/d/disinformation).
 Provider integration: [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search)
 and [structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
+
+See the [migration history](docs/migration-history.md) for the original GitHub reviews.

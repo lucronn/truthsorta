@@ -76,7 +76,7 @@ Browser tests intercept API requests with clearly labeled fixtures, exercise des
 - Full text, supplied parent/repetition context and images participate in one combined harm/source review. Video/audio are displayed when supported but are not analyzed as images. Unsupported or failed assessments remain explicit.
 - The UI identifies itself as an independent reader. It does not implement authentication or post/like/follow actions.
 
-Visual reference: the local public-SPA archive at `../../../webpack/unpacked/src/` (collected 2026-10-31), including layout/color tokens. TruthSorta uses its own wordmark and icon. Inter is supplied through `@fontsource/inter`; UI icons use Lucide. The implementation is independent of the archived application's authentication and account code.
+The reader uses an independent wordmark and icon. Inter is supplied by `@fontsource/inter`, and UI icons use Lucide.
 
 No deployment occurs from build/test commands. Publish the frontend and matching API only during an explicitly requested rollout, preserving server credentials and cached data.
 # Free review behavior
