@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from .agent import analyze_thread
 from .budget import work_budget
@@ -22,6 +22,7 @@ from .editorial import (
     Editorial, FeedFilter, SavedFeed, SavedPost, saved_archive_post, saved_editorial, saved_editorial_feed,
 )
 from .errors import MESSAGES, ServiceError
+from .guesses import GuessConsensus, HarmGuess, RecordedGuess, guess_consensus, record_guess
 from .harm import score_text, score_texts, summarize_levels
 from .http_transport import last_transport
 from .images import validate_images
@@ -345,6 +346,24 @@ def create_app() -> FastAPI:
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_archive_post, post_id)
+
+    @app.get("/editorial/posts/{post_id}/guesses", response_model=GuessConsensus)
+    async def read_harm_guesses(request: Request, response: Response, post_id: StatusID):
+        if get_settings().relay_base:
+            relayed = await _relay(request)
+            relayed.headers["Cache-Control"] = "no-store"
+            return relayed
+        response.headers["Cache-Control"] = "no-store"
+        return await _local(guess_consensus, post_id)
+
+    @app.post("/editorial/posts/{post_id}/guesses", response_model=RecordedGuess)
+    async def submit_harm_guess(request: Request, response: Response, post_id: StatusID, guess: HarmGuess):
+        if get_settings().relay_base:
+            relayed = await _relay(request, body=guess.model_dump(mode="json"))
+            relayed.headers["Cache-Control"] = "no-store"
+            return relayed
+        response.headers["Cache-Control"] = "no-store"
+        return await _local(record_guess, post_id, guess)
 
     @app.get("/posts", response_model=list[PostItem])
     async def list_posts(request: Request, limit: int = Query(20, ge=1, le=40),
