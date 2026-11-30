@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { annotatePassages, passageColor, primaryPassageSignal } from '../src/passageAnnotations';
+import { factualityColor, severityPalette } from '../src/severity';
 import { review } from './fixtures';
 
 test('annotations preserve every character and isolate overlapping claims and harm by sentence', () => {
@@ -30,6 +31,19 @@ test('image evidence, changed numbers and repeated excerpts never color unrelate
   expect(annotatePassages(text).filter(p => p.signals.length)).toHaveLength(0);
 });
 
+test('typographic variants anchor harm to the original cleaned wording', () => {
+  const text = 'Put the judge in jail take her to the gallows let’s watch';
+  const fact = review(text).fact_check!;
+  fact.claims = [];
+  Object.assign(fact.content_harm.findings[0], {category: 'incitement', excerpt: text.replace('’', "'")});
+  const highlighted = annotatePassages(text + '\ufffc', fact).filter(p => p.signals.length);
+  expect(highlighted).toHaveLength(1);
+  expect(highlighted[0].signals[0].kind).toBe('violence');
+  expect(highlighted[0].text).toBe(text);
+  const duplicated = (text + '. ').repeat(2);
+  expect(annotatePassages(duplicated, fact).filter(p => p.signals.length)).toHaveLength(2);
+});
+
 test('severity tint follows content harm while confidence and uncertainty remain separate', () => {
   const text = 'The mayor won the election.';
   const fact = review(text).fact_check!;
@@ -56,7 +70,7 @@ test('supported claims stay neutral unless independently annotated for harm', ()
   expect(passage.claims).toHaveLength(1); expect(passage.signals).toHaveLength(0);
 });
 
-test('equal verdicts can have differing solid gold fills from the saved claim points', () => {
+test('saved factuality points distinguish yellow, red, and orange even for the same verdict', () => {
   const text = 'County polling places closed early. The chart uses a July label.';
   const fact = review(text).fact_check!;
   fact.claims = ['County polling places closed early.', 'The chart uses a July label.'].map(claim => ({
@@ -69,6 +83,11 @@ test('equal verdicts can have differing solid gold fills from the saved claim po
   const primary = primaryPassageSignal(strong.signals)!;
   expect(primary.kind).toBe('misinfo');
   expect(primary.intensity).toBeGreaterThan(primaryPassageSignal(mild.signals)!.intensity);
-  expect(passageColor(primary)).toMatch(/^rgba\(/);
+  expect(passageColor(primary)).toContain(severityPalette.high.rgb);
+  expect(passageColor(primaryPassageSignal(mild.signals)!)).toContain(severityPalette.none.rgb);
+  expect(passageColor({...primary, intensity: .95})).toContain(severityPalette.critical.rgb);
   expect(primaryPassageSignal([{kind: 'hate', intensity: .95, uncertain: true}, primary])).toBe(primary);
+  expect(factualityColor('supported')).toBe(severityPalette.none.lightInk);
+  expect(factualityColor('disputed', 30)).toBe(severityPalette.critical.lightInk);
+  expect(factualityColor('unverifiable', 30)).toBeUndefined();
 });

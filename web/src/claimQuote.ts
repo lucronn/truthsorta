@@ -1,3 +1,5 @@
+import type { ScreenshotTranscript } from './types';
+
 /** Select original characters only. Never turn a model paraphrase into a quote. */
 export interface ClaimQuote {
   text: string;
@@ -74,4 +76,23 @@ export function claimQuote(claim: string, original: string, hasImages = false): 
   const best = candidates[0];
   if (!best || candidates.some(candidate => (candidate.end < best.start || candidate.start > best.end) && best.score - candidate.score < .15)) return unmatched;
   return selected(best.start, best.end, true);
+}
+
+
+const uncertainOCR = /\[unclear\]/i;
+export const screenshotAttribution = (transcript: ScreenshotTranscript) =>
+  `Screenshot transcript · ${transcript.speaker || 'Speaker not visible'}`;
+
+export function screenshotClaimQuote(claim: string, transcripts: ScreenshotTranscript[]) {
+  const assertion = claim.replace(/^[^.!?]{1,95}\b(?:asserts?|claims?|alleges?|states?|says?|reports?|writes?|said|reported|claimed|reads?)\s*(?:that\s+|:\s*)/i, '');
+  const negations = (value: string) => (value.match(/\b(?:not|no|never|without|neither)\b|n['’]t\b/gi) || []).length;
+  const matches = transcripts.flatMap(transcript => {
+    // When uncertainty was not localized, show the transcript without assigning the verdict to a span.
+    if (transcript.uncertain && !uncertainOCR.test(transcript.text)) return [];
+    const quote = claimQuote(assertion, transcript.text);
+    if (quote.scope !== 'passage' || uncertainOCR.test(quote.text) || uncertainOCR.test(quote.context || '') ||
+        negations(assertion) !== negations(quote.text)) return [];
+    return [{transcript, quote}];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }

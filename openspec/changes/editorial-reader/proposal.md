@@ -5,8 +5,9 @@ Readers should reach reviewed material quickly and be able to follow a claim, co
 ## What Changes
 
 - Keep Home reviewed-only and collect missing review counts into one status line. Give empty media reviews one compact summary, and move post notes into a right margin on desktop.
-- Add feed filters, consolidate search and refresh controls, and offer an optional score-guessing mode.
+- Add feed filters, consolidate search and refresh controls, and offer an optional five-level guessing mode with public vote counts.
 - Export a portable receipt with a source reference, score, brief review and available Christian teaching comparison.
+- Render attributed transcripts for readable social-media screenshots so the saved claims can be highlighted.
 - Add weekly coverage and patterns from saved Trump posts, browsable Hall of Claims tags, and links between recurring claims.
 
 ## Capabilities

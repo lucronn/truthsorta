@@ -1,5 +1,7 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter, GuessConsensus, Level, RecordedGuess } from './types';
 import { routineReply } from './commentFilter';
+import { cleanText } from './text';
+import { completedReview } from './reviewStatus';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
 const base = (import.meta.env.VITE_API_BASE_URL || defaultAPIBase).replace(/\/$/, '');
@@ -50,15 +52,20 @@ export const fetchArchivedFeed = (filter: ArchiveFilter, cursor?: string) =>
   request<ArchivedFeed>(`/editorial/feed?filter=${filter}${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
 export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editorial/posts/${encodeURIComponent(id)}`);
 
+const guessPath = (postID: string) => `/editorial/posts/${encodeURIComponent(postID)}/guesses`;
+export const fetchGuessConsensus = (postID: string) => request<GuessConsensus>(guessPath(postID));
+export const submitHarmGuess = (postID: string, level: Level, browserID: string) =>
+  request<RecordedGuess>(guessPath(postID), {level, browser_id: browserID});
+
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
-  const context = `${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`;
+  const context = cleanText(`${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`);
   return {
     item_id: item.id, post_id: parent?.id || item.id,
-    text: item.content_text,
+    text: cleanText(item.content_text),
     context: context.length > 4000 ? context.slice(0, 3940) + ' [Parent context truncated to fit the review limit.]' : context,
     image_urls: [...new Set((item.media_attachments || []).filter(m => m.type === 'image').map(m => safeUrl(m.url || m.preview_url)).filter((url): url is string => !!url && url.startsWith('https:')))].slice(0, 4),
     item_type: parent ? 'comment' : 'post', media_present: !!item.media_attachments?.length,
-    related_comments: (item.related_comments || []).slice(0, 6),
+    related_comments: (item.related_comments || []).slice(0, 6).map(comment => ({...comment, text: cleanText(comment.text)})),
   };
 }
 export const reviewKey = (item: Post, parent?: Post) => JSON.stringify(reviewInput(item, parent));
@@ -84,11 +91,14 @@ class ReviewQueue {
   seed(item: Post, parent: Post | undefined, result: Review) {
     const key = reviewKey(item, parent);
     const existing = this.entries.get(key);
+    if (completedReview(existing?.result) && !completedReview(result)) return;
     if (existing && (existing.status === 'queued' || existing.status === 'checking')) {
-      if (!existing.result?.fact_check) this.update(key, { ...existing, result });
+      if (!existing.result?.fact_check || !completedReview(existing.result) && completedReview(result)) {
+        this.update(key, { ...existing, result });
+      }
       return;
     }
-    if (existing?.result?.fact_check && result.fact_check &&
+    if (completedReview(existing?.result) && result.fact_check &&
         Date.parse(existing.result.fact_check.checked_at) > Date.parse(result.fact_check.checked_at)) return;
     this.update(key, { status: 'done', result });
   }
@@ -96,7 +106,7 @@ class ReviewQueue {
     if (parent && routineReply(item)) return;
     const key = reviewKey(item, parent);
     const existing = this.entries.get(key);
-    if (existing && (!refresh || ['queued', 'checking'].includes(existing.status))) return;
+    if (existing && (['queued', 'checking'].includes(existing.status) || !refresh && completedReview(existing.result))) return;
     // Retrying missing work is a cache-first submission, not a source refresh.
     const fresh = refresh && (!!existing?.result?.fact_check || existing?.result?.error_code === 'review_content_changed');
     this.pollFailures.delete(key);
@@ -123,7 +133,7 @@ class ReviewQueue {
     this.polling.delete(key);
     this.nextPollAt.delete(key);
     const previous = this.entries.get(key)?.result;
-    const result: Review = previous ? { ...previous, error_code: code || 'agent_failed' } : {
+    const result: Review = completedReview(previous) ? previous : previous ? { ...previous, error_code: code || 'agent_failed' } : {
       harm: null, content_harm: null, harm_composition: null, fact_check: null,
       error_code: code || 'agent_failed', harm_scope: JSON.parse(key).image_urls?.length ? 'text_and_images' : 'text',
       disposition: 'unavailable', disposition_reason: 'Assessment has not completed.', rubric_version: 'contextual-harm-v2',
@@ -132,8 +142,7 @@ class ReviewQueue {
   }
   private accept(key: string, result: Review) {
     const previous = this.entries.get(key)?.result;
-    const retained = result.error_code && !result.fact_check && previous?.fact_check
-      ? { ...previous, error_code: result.error_code } : result;
+    const retained = completedReview(previous) && !completedReview(result) ? previous : result;
     this.update(key, { ...this.entries.get(key), status: result.error_code ? 'error' : 'done', result: retained,
       error: result.error_code ? reviewErrors[result.error_code] || 'Sources could not be checked. Try again in a minute.' : undefined });
   }
@@ -203,15 +212,7 @@ class ReviewQueue {
         }
         return request<Review>('/review', job.input);
       };
-      readThenReview().then(result => {
-        const previous = this.entries.get(job.key)?.result;
-        // Keep a completed assessment together: a fresh content-only score must
-        // not replace its combined score while retaining the previous evidence.
-        const retained = result.error_code && !result.fact_check && previous?.fact_check
-          ? { ...previous, error_code: result.error_code } : result;
-        this.update(job.key, { ...this.entries.get(job.key), status: result.error_code ? 'error' : 'done', result: retained,
-          error: result.error_code ? reviewErrors[result.error_code] || 'Sources could not be checked. Try again in a minute.' : undefined });
-      }).catch((error: unknown) => {
+      readThenReview().then(result => this.accept(job.key, result)).catch((error: unknown) => {
         this.update(job.key, { ...this.entries.get(job.key), status: 'error', result: this.entries.get(job.key)?.result,
           error: error instanceof APIError ? error.message : 'This review is unavailable. Please try again.' });
       }).finally(() => { this.active--; this.drain(); });

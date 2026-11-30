@@ -1,0 +1,31 @@
+import type { Level, ReviewVerdict } from './types';
+
+export const severityPalette: Record<Level, {rgb: string; lightInk: string; darkInk: string}> = {
+  none: {rgb: '222, 191, 42', lightInk: '#735900', darkInk: '#f3d96b'},
+  low: {rgb: '211, 160, 36', lightInk: '#765200', darkInk: '#edc14a'},
+  medium: {rgb: '196, 125, 43', lightInk: '#854700', darkInk: '#efae61'},
+  high: {rgb: '208, 59, 70', lightInk: '#a42b36', darkInk: '#ff8b90'},
+  critical: {rgb: '249, 111, 33', lightInk: '#a23d00', darkInk: '#ffa165'},
+};
+
+export const severityStrength: Record<Level, number> = { none: .12, low: .22, medium: .45, high: .7, critical: .95 };
+
+export function severityLevel(strength: number): Level {
+  if (strength >= .85) return 'critical';
+  if (strength >= .6) return 'high';
+  if (strength >= .35) return 'medium';
+  if (strength >= .17) return 'low';
+  return 'none';
+}
+
+export function factualityStrength(verdict: ReviewVerdict, points?: number, maximum = 30) {
+  if (verdict === 'supported') return severityStrength.none;
+  if (verdict !== 'mixed' && verdict !== 'disputed') return undefined;
+  return points === undefined ? severityStrength[verdict === 'disputed' ? 'high' : 'medium']
+    : .95 * Math.max(0, Math.min(points / maximum, 1));
+}
+
+export function factualityColor(verdict: ReviewVerdict, points?: number, maximum = 30, tone: 'lightInk' | 'darkInk' = 'lightInk') {
+  const strength = factualityStrength(verdict, points, maximum);
+  return strength === undefined ? undefined : severityPalette[severityLevel(strength)][tone];
+}

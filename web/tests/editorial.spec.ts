@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { mockAPI, posts, review } from './fixtures';
+import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import type { EditorialSnapshot, RankingEntry } from '../src/types';
 
 const old = {...posts[0], id: '418', created_at: '2026-11-19T12:00:00Z'};
 const editorial: EditorialSnapshot = {
   callbacks: {'501': {post_id: old.id, posted_at: old.created_at, relation: 'opposing_verdicts'}},
+  word_usage: {text_posts: 9, terms: [{label: 'biden', count: 6}, {label: 'dumocrats', count: 3}]},
   weeks: [
     {starts_on: '2026-11-23', observed: 10, reviewed: 3, average_harm: 61.2,
       themes: [{label: 'Elections', count: 2}], uppercase_words: [{label: 'GREAT', count: 7}]},
@@ -13,23 +15,28 @@ const editorial: EditorialSnapshot = {
   ],
 };
 
-test('Home consolidates pending work and puts desktop notes beside the post', async ({page}, info) => {
+test('Home withholds pending work and puts desktop notes beside the post', async ({page}, info) => {
   await mockAPI(page, {savedFirstOnly: true, delay: 4000});
   await page.route('**/api/editorial', route => route.fulfill({json: editorial}));
   await page.goto('/');
-  await expect(page.getByText('1 in review', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 reviewed post', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 in review', {exact: true})).toHaveCount(0);
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   await expect(page.getByRole('button', {name: 'Refresh feed', exact: true})).toHaveCount(1);
-  await expect(page.getByRole('textbox', {name: 'Search loaded posts', exact: true})).toHaveCount(1);
+  await expect(page.getByRole('searchbox', {name: 'Search loaded posts', exact: true})).toHaveCount(1);
   const card = page.getByTestId('post-card').first();
   const body = (await card.locator('.post-body').boundingBox())!;
   const notes = (await card.locator('.post-notes').boundingBox())!;
+  const report = (await card.getByTestId('actual-truth').boundingBox())!;
   expect(notes.width).toBeGreaterThan(0);
   if (info.project.name === 'desktop') {
     expect(notes.x).toBeGreaterThan(body.x + body.width);
     expect(Math.abs(notes.y - body.y)).toBeLessThan(4);
+    expect(report.x).toBeGreaterThan(body.x + body.width);
+    expect(report.x + report.width).toBeLessThanOrEqual(notes.x + notes.width + 1);
   } else {
     expect(notes.y).toBeGreaterThanOrEqual(body.y + body.height);
+    expect(report.y).toBeGreaterThanOrEqual(notes.y);
   }
   await page.screenshot({path: info.outputPath('margins.png')});
 });
@@ -46,12 +53,13 @@ test('quick filters, media-only badge, score reveal and share image work togethe
 
   const media = review('', 1, 'opinion');
   Object.assign(media.harm!, {score: 0, level: 'none'});
+  media.fact_check!.verdict = 'no_verifiable_claim';
   media.fact_check!.fact_check_status = 'no_verifiable_claim';
   media.fact_check!.content_harm.findings = [];
   await mockAPI(page, {savedReads: true, savedReviews: {'501': major, '500': media}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], {...posts[1], content_text: ''}], next_cursor: null}}));
   await page.route('**/api/editorial', route => route.fulfill({json: editorial}));
-  await page.addInitScript(() => Object.defineProperty(navigator, 'canShare', {value: () => false}));
+  await page.addInitScript(captureReceiptPaints);
   await page.goto('/');
   const cards = page.getByTestId('post-card');
   await expect(page.getByRole('button', {name: 'Has Claims', exact: true})).toHaveAttribute('aria-pressed', 'true');
@@ -59,10 +67,16 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await expect(page.locator('#post-500')).toHaveCount(0);
   await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await expect(cards).toHaveCount(2);
-  const empty = page.locator('#post-500').getByRole('complementary', {name: 'Post annotations'});
+  const empty = page.locator('#post-500');
   await expect(empty.getByTestId('harm-meter')).toContainText('No claims in saved review');
   await expect(empty.getByTestId('christian-alignment')).toHaveCount(0);
-  await expect(empty.getByText('In brief', {exact: true})).toHaveCount(0);
+  await expect(page.locator('#post-500').getByTestId('actual-truth')).toHaveCount(0);
+  await empty.getByTestId('harm-meter').click();
+  await expect(page.getByRole('dialog').getByTestId('actual-truth')).toContainText('The saved review identified no checkable factual claim.');
+  const facts = page.getByRole('region', {name: 'Detailed fact check'});
+  await expect(facts.getByText('No checkable claim identified')).toBeVisible();
+  await expect(facts.getByText('The content harm assessment still applies.', {exact: false})).toBeVisible();
+  await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Has Claims', exact: true}).click();
   await expect(cards).toHaveCount(1);
   await page.getByRole('button', {name: 'High Harm', exact: true}).click();
@@ -70,10 +84,24 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
   await expect(cards.getByTestId('harm-meter')).toHaveCount(0);
   await expect(cards.getByTestId('passage-highlight')).toHaveCount(0);
-  await expect(cards.getByText('In brief', {exact: true})).toHaveCount(0);
-  await cards.getByRole('spinbutton', {name: 'Guess the harm score'}).fill('67');
-  await cards.getByRole('button', {name: 'Check guess'}).click();
-  await expect(cards.getByText('Your guess 67 · Saved score 68 · 1 point off')).toBeVisible();
+  await expect(cards.getByTestId('actual-truth')).toHaveCount(0);
+  await expect(cards.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  const concealedDownload = page.waitForEvent('download');
+  await cards.getByRole('button', {name: 'Share as image'}).click();
+  expect((await concealedDownload).suggestedFilename()).toBe('truthsorta-501.png');
+  const concealedText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' ').replace(/\s+/g, ' '));
+  expect(concealedText).toContain(posts[0].content_text);
+  expect(concealedText).not.toMatch(/Harm score|68\/100|White Jesus|The Actual Truth/i);
+  const slider = cards.getByRole('slider', {name: 'Guess the harm level'});
+  await slider.press('End');
+  await slider.press('ArrowLeft');
+  await expect(slider).toHaveAttribute('aria-valuetext', 'High');
+  await cards.getByRole('button', {name: 'Submit guess'}).click();
+  await expect(cards.getByTestId('actual-truth')).toBeVisible();
+  await expect(cards.getByText('Your guess High · Saved level High · Match')).toBeVisible();
+  const consensus = cards.getByRole('region', {name: 'Public consensus'});
+  await expect(consensus.getByRole('listitem')).toHaveCount(5);
+  await expect(consensus.getByRole('listitem').filter({hasText: 'High'})).toContainText('1 · 100%');
   const pendingDownload = page.waitForEvent('download');
   await cards.getByRole('button', {name: 'Share as image'}).click();
   const download = await pendingDownload;
@@ -82,7 +110,180 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   const png = await readFile(info.outputPath('receipt.png'));
   expect(png.subarray(1, 4).toString()).toBe('PNG');
   expect(png.readUInt32BE(16)).toBe(880);
-  expect(png.readUInt32BE(20)).toBeGreaterThan(500);
+  expect(png.readUInt32BE(20)).toBeGreaterThan(350);
+  expect(png.readUInt32BE(20)).toBeLessThan(850);
+});
+
+test('full post cards carry through bookmarks and archive, and replies export under their own author', async ({page}) => {
+  const item = {...posts[0], content_text: posts[0].content_text + '\n\n' + 'The archived record continues. '.repeat(30) + 'Final words.'};
+  const saved = review(item.content_text);
+  await mockAPI(page, {savedReads: true, savedReviews: {[item.id]: saved}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [item], next_cursor: null}}));
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: saved}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto('/');
+  const card = page.getByTestId('post-card');
+  const original = card.locator('.post-body .rank-comment-copy .original-text');
+  await expect(original).toHaveText(item.content_text);
+  await card.getByRole('button', {name: 'Bookmark post'}).click();
+  await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
+  await expect(original).toHaveText(item.content_text);
+  await page.goto('/#post-501');
+  await expect(original).toHaveText(item.content_text);
+  await expect(card.getByRole('button', {name: 'Read more'})).toHaveCount(0);
+  await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  await card.getByRole('button', {name: 'Show first 100 comments'}).click();
+  const comment = card.getByTestId('comment').first();
+  const author = await comment.locator('.ranked-author a').textContent();
+  const wording = await comment.locator('.rank-comment-copy .original-text').textContent();
+  const source = new URL((await comment.getByRole('link', {name: 'View original comment'}).getAttribute('href'))!);
+  const download = page.waitForEvent('download');
+  await comment.getByRole('button', {name: 'Share as image'}).click();
+  expect((await download).suggestedFilename()).toBe(`truthsorta-${source.pathname.split('/').pop()}.png`);
+  const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' ').replace(/\s+/g, ' '));
+  expect(paints).toContain('Original comment');
+  expect(paints).toContain(author!);
+  expect(paints).toContain(wording!);
+  expect(paints).toContain('In reply to @realDonaldTrump');
+});
+
+test('The Actual Truth separates cited corrections, gaps, and a grounded rhetorical reading', async ({page}) => {
+  const wording = 'Only fools question the dates.';
+  const first = {...posts[0], content_text: 'Apollo 11 first landed in 1970. ' + wording};
+  const checked = review(first.content_text, 0, 'disputed');
+  const fact = checked.fact_check!;
+  const secondCitation = {
+    title: 'Apollo 11 mission timeline and transcript of the first crewed lunar landing',
+    url: 'https://www.nasa.gov/history/alsj/a11/a11.html',
+  };
+  const contextCitation = {title: 'Mission briefing transcript', url: 'https://example.org/mission-briefing'};
+  fact.sources.push(secondCitation, contextCitation);
+  fact.claims[0].source_urls.push(secondCitation.url);
+  fact.claims.push(
+    {claim: 'An unrelated local event was the largest on record.', verdict: 'unverifiable', explanation: 'A speculative detail must stay out of the brief.', source_urls: []},
+    {claim: 'The government also released a briefing.', verdict: 'supported', explanation: 'This statement has only an unsafe link.', source_urls: ['javascript:alert(1)']},
+    {claim: 'The mission carried three astronauts.', verdict: 'supported', explanation: 'NASA names the three Apollo 11 crew members.', source_urls: [contextCitation.url]},
+  );
+  fact.claim_research = [{claim_index: 1, status: 'inconclusive', query: 'Local event record', sources_reviewed: 1}];
+  Object.assign(fact.content_harm.findings[0], {
+    excerpt: wording, explanation: 'The wording dismisses the people asking for evidence instead of answering the date question.',
+    source_urls: [fact.claims[0].source_urls[0], contextCitation.url],
+  });
+  fact.content_harm.findings.push({...fact.content_harm.findings[0], status: 'possible', confidence: 'high',
+    explanation: 'Speculation about private intent.'});
+  const unresolved = review(posts[1].content_text, 1, 'unverifiable');
+  Object.assign(unresolved.fact_check!, {sources_checked: false, fact_check_status: 'insufficient_evidence'});
+  const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': checked, '500': unresolved}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [first, posts[1]], next_cursor: null}}));
+
+  await page.goto('/');
+  const report = page.locator('#post-501').getByRole('region', {name: 'The Actual Truth'});
+  await expect(report.getByRole('list', {name: 'Sourced findings'}).locator(':scope > li')).toHaveCount(1);
+  await expect(report.getByText('NASA names the three Apollo 11 crew members.', {exact: false})).toHaveCount(0);
+  await expect(report).toContainText('NASA records the lunar landing on July 20, 1969.');
+  const citation = report.getByRole('link', {name: 'Apollo 11 — NASA'});
+  await expect(citation).toHaveCount(1);
+  await expect(citation).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
+  const timeline = report.getByRole('link', {name: secondCitation.title, exact: true});
+  await expect(timeline).toHaveText(secondCitation.title);
+  await expect(timeline).toHaveAttribute('href', secondCitation.url);
+  await expect(report).toContainText('2 claims still lack a sourced conclusion.');
+  await expect(report).not.toContainText('A speculative detail');
+  await expect(report).not.toContainText('unsafe link');
+  await expect(report.getByRole('heading', {name: 'Framing', exact: true})).toBeVisible();
+  await expect(report.locator('.actual-truth-rhetoric').getByRole('link', {name: contextCitation.title})).toHaveAttribute('href', contextCitation.url);
+  await expect(report).toContainText('dismisses the people asking for evidence');
+  await expect(report.locator('q')).toHaveCount(0);
+  await expect(report).not.toContainText('Speculation about private intent');
+  const initialBatches = stats.batchCalls;
+  await report.getByRole('button', {name: 'Full review & sources'}).click();
+  const full = page.getByRole('dialog').getByRole('region', {name: 'The Actual Truth'});
+  await expect(full.getByText('NASA names the three Apollo 11 crew members.', {exact: false})).toBeVisible();
+  await expect(full.locator('q')).toHaveText(wording);
+  await page.getByRole('button', {name: 'Close review'}).click();
+
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  const unavailable = page.locator('#post-500').getByTestId('actual-truth');
+  await expect(unavailable).toContainText('The saved evidence did not establish a factual conclusion.');
+  await expect(unavailable.getByRole('list', {name: 'Sourced findings'})).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  expect(stats.batchCalls).toBe(initialBatches);
+  expect(stats.reviews).toHaveLength(0);
+  expect(stats.freshCalls).toBe(0);
+});
+
+test('long shared receipts include the complete original alongside the saved evidence and footer', async ({page}, info) => {
+  const evidence = 'This is the specific claim that the saved review addresses.';
+  const opening = 'An unrelated allegation comes first.';
+  const item = {...posts[0], content_text: opening + ' ' + 'Opening remarks about the event. '.repeat(18) + evidence + ' Closing remarks.'};
+  const result = review(item.content_text, 0, 'disputed');
+  const fact = result.fact_check!;
+  fact.claims[0].claim = evidence;
+  Object.assign(fact.content_harm.findings[0], {excerpt: evidence, explanation: 'The review covers this specific claim.'});
+  fact.content_harm.findings.unshift({...fact.content_harm.findings[0], excerpt: opening});
+  result.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', direction: 'clashes', behavior: 'An assertion contradicted by evidence',
+    source: 'reviewed_claim', excerpt: evidence, application: 'Correct the record.',
+    scripture: {reference: 'Ephesians 4:25', teaching: 'Speak truthfully.', url: 'https://example.com/scripture'},
+  }]};
+  await mockAPI(page, {savedReads: true, savedReviews: {[item.id]: result}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [item], next_cursor: null}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto('/');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Share as image'}).click();
+  await (await download).saveAs(info.outputPath('long-receipt.png'));
+  const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+  const text = paints.map(row => row.text).join(' ').replace(/\s+/g, ' ');
+  expect(text).toContain('Original post');
+  expect(text).toContain(item.content_text);
+  expect(text).toContain('Reprehensio');
+  expect(text).toContain('putting away falsehood');
+  expect(text).toContain('Apollo 11 — NASA');
+  expect(text).toContain('Ephesians 4:25 (WEB)');
+  expect(text).toContain('truthsocial.com/@realDonaldTrump/posts/501');
+  expect(text).toContain('truthsorta.com/#post-501');
+  expect(paints.every(row => row.x + row.width < row.canvasWidth &&
+    row.y + row.size + 20 <= row.canvasHeight)).toBeTruthy();
+  expect(paints[0].canvasHeight).toBeGreaterThan(850);
+});
+
+test('a long sentence keeps the reviewed wording and its qualifier when the fact brief is clipped', async ({page}, info) => {
+  const id = '1234567890'.repeat(6) + '1234';
+  const claim = 'Apollo 11 landed on the Moon in 1970';
+  const originalUrl = `truthsocial.com/@realDonaldTrump/posts/${id}`;
+  const item = {...posts[0], id, account: {...posts[0].account, acct: 'realDonaldTrump@truthsocial.com'}, url: `https://${originalUrl}?ref=archive`,
+    content_text: 'The briefing began with ' + 'details and observations '.repeat(24)
+      + 'before the witness denied that ' + claim + ', according to the transcript.'};
+  const checked = review(item.content_text, 0, 'disputed');
+  const fact = checked.fact_check!;
+  fact.claims[0].claim = claim;
+  fact.claims[0].explanation = 'NASA records the lunar landing on July 20, 1969. ' + 'The mission record includes further details. '.repeat(18);
+  fact.content_harm.findings[0].excerpt = 'The briefing began';
+  await mockAPI(page);
+  await page.route(`**/api/editorial/posts/${id}`, route => route.fulfill({json: {item, review: checked}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto(`/#post-${id}`);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Share as image'}).click();
+  await (await download).saveAs(info.outputPath('clipped-brief.png'));
+  const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+  const text = paints.map(row => row.text).join(' ').replace(/\s+/g, ' ');
+  expect(text).toContain(`the witness denied that ${claim}`);
+  expect(text).toContain(item.content_text);
+  const handle = paints.find(row => row.text.startsWith('@'))!;
+  const date = paints.find(row => row.text === 'Nov 26, 2026')!;
+  expect(handle.x + handle.width).toBeLessThan(date.x);
+  expect(paints.map(row => row.text).join('')).toContain(originalUrl);
+  expect(text).not.toContain('?ref=archive');
+  const citeIndex = paints.findIndex(row => row.text.includes('Apollo 11 — NASA'));
+  expect(citeIndex).toBeGreaterThan(0);
+  expect(paints[citeIndex - 1].text).toBe('Source');
+  const lastFactLine = paints[citeIndex - 2];
+  expect(lastFactLine.text).toMatch(/…$/);
+  expect(lastFactLine.y + lastFactLine.size).toBeLessThan(paints[citeIndex].y);
+  expect(paints.map(row => row.text).join('')).toContain(`truthsorta.com/#post-${id}`);
+  expect(paints.every(row => row.x + row.width < row.canvasWidth && row.y + row.size + 20 <= row.canvasHeight)).toBeTruthy();
 });
 
 test('archive callbacks, weekly patterns and Hall tags use saved data', async ({page}) => {
@@ -104,12 +305,16 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   await expect(page.locator('#post-418').getByTestId('harm-meter')).toContainText('12/100');
   expect(stats.feedCalls).toBe(1);
   expect(stats.ids).not.toContain('418');
-  await page.getByRole('button', {name: 'Weekly recap', exact: true}).filter({visible: true}).click();
+  await page.getByRole('link', {name: 'Weekly recap', exact: true}).filter({visible: true}).click();
+  const terms = page.getByRole('region', {name: 'Trump’s most-used terms'});
+  await expect(terms.getByText('9 saved posts with text', {exact: false})).toBeVisible();
+  await expect(terms.getByRole('listitem').first()).toHaveText('biden6');
+  await expect(terms.getByRole('listitem').nth(1)).toHaveText('dumocrats3');
   await expect(page.getByText('61.2')).toBeVisible();
   await expect(page.getByText('0 of 4 reviewed')).toBeVisible();
   await page.getByText('Recurring themes and uppercase words').click();
   await expect(page.getByText('GREAT', {exact: false})).toBeVisible();
-  await page.getByRole('button', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
+  await page.getByRole('link', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
   await expect(page.getByTestId('ranked-card')).toHaveCount(2);
   await page.getByRole('button', {name: 'Repeat Claim', exact: true}).click();
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
@@ -154,4 +359,102 @@ test('claim-free recent page opens older saved claims and independent high-harm 
   await expect(page.locator('#post-500')).toBeVisible();
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   expect(stats.reviews).toHaveLength(0);
+});
+
+test('claims filter uses saved assertion attribution for live image posts', async ({page}) => {
+  const photo = {...posts[0], content_text: 'The new aircraft', media_attachments: posts[1].media_attachments};
+  const screenshot = {...posts[1], content_text: ''};
+  const photographed = review(photo.content_text, 1, 'supported');
+  photographed.fact_check!.claims[0].claim = 'The photograph depicts a new aircraft.';
+  photographed.has_post_claim = false;
+  const quoted = review(screenshot.content_text, 1, 'supported');
+  quoted.fact_check!.claims[0].claim = 'The headline states that the bridge was closed for two years.';
+  quoted.has_post_claim = true;
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': photographed, '500': quoted}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [photo, screenshot], next_cursor: null}}));
+
+  await page.goto('/');
+  await expect(page.locator('#post-500')).toBeVisible();
+  await expect(page.locator('#post-501')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await expect(page.locator('#post-501')).toBeVisible();
+  await page.getByRole('button', {name: 'Has Claims', exact: true}).click();
+  await expect(page.locator('#post-501')).toHaveCount(0);
+  await expect(page.locator('#post-500')).toBeVisible();
+});
+
+test('screenshot text preserves speaker, uncertainty, and claim details', async ({page}) => {
+  const imagePost = {...posts[1], content_text: ''};
+  const result = review('', 1, 'disputed');
+  result.has_post_claim = true;
+  result.fact_check!.claims[0].claim = 'Jane Smith claims that the bridge reopened in July 2024.';
+  result.fact_check!.screenshot_transcripts = [
+    {image_index: 0, speaker: '@jane', text: 'The bridge reopened in July 2024.\nThe cost was [unclear].', uncertain: true},
+    {image_index: 0, speaker: null, text: 'Contact https://example.com/meeting for the program.', uncertain: false},
+  ];
+  await mockAPI(page, {savedReads: true, savedReviews: {'500': result}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [imagePost], next_cursor: null}}));
+
+  await page.goto('/');
+  const card = page.getByTestId('post-card');
+  await expect(card.getByRole('img', {name: 'A clearly labeled layout-test illustration of mountains'})).toBeVisible();
+  const transcript = card.getByRole('region', {name: 'Screenshot transcript · @jane'});
+  await expect(transcript).toContainText('Some text is uncertain');
+  await expect(transcript).toContainText('The cost was [unclear].');
+  const unknown = card.getByRole('region', {name: 'Screenshot transcript · Speaker not visible'});
+  await expect(unknown).toContainText('https://example.com/meeting');
+  await expect(unknown.getByRole('link')).toHaveCount(0);
+  await expect(transcript.getByTestId('passage-highlight')).toHaveCount(1);
+  await transcript.getByTestId('passage-highlight').click();
+  const passage = page.getByRole('dialog');
+  await expect(passage.locator('.passage-attribution')).toHaveText('Screenshot transcript · @jane');
+  await expect(passage.locator('.selected-passage')).toHaveText('The bridge reopened in July 2024.');
+  await page.keyboard.press('Escape');
+
+  await card.getByTestId('harm-meter').click();
+  const claim = page.getByRole('dialog').locator('.claim-original');
+  await expect(claim.locator('.quote-attribution')).toHaveText('Screenshot transcript · @jane');
+  await expect(claim.locator('.claim-quote')).toHaveText('CLAIM: The bridge reopened in July 2024.');
+  await page.getByRole('button', {name: 'Close review'}).click();
+  await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
+  await expect(transcript.getByTestId('passage-highlight')).toHaveCount(0);
+  await expect(transcript).toContainText('The bridge reopened in July 2024.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test('revealing without guessing is read-only and a reload retains the first level', async ({page}) => {
+  const stats = await mockAPI(page, {savedReads: true});
+  const toggle = page.getByRole('button', {name: 'Guess the Score', exact: true});
+  const card = page.locator('#post-501');
+  const slider = card.getByRole('slider', {name: 'Guess the harm level'});
+  const results = card.getByRole('region', {name: 'Public consensus'});
+  await page.goto('/');
+  await card.waitFor();
+  await toggle.click();
+  await expect(slider).toHaveAttribute('min', '1');
+  await expect(slider).toHaveAttribute('max', '5');
+  await expect(results).toHaveCount(0);
+  await card.getByRole('button', {name: 'Reveal review', exact: true}).click();
+  await expect(results.getByText('No guesses yet.')).toBeVisible();
+  await expect(results.getByRole('list', {name: 'Guess distribution'})).toHaveCount(0);
+  expect(stats.guessSubmissions).toHaveLength(0);
+  expect(stats.guessReads).toBe(1);
+
+  await toggle.click();
+  await toggle.click();
+  await slider.press('End');
+  await card.getByRole('button', {name: 'Submit guess'}).click();
+  await expect(results.getByText('Most guessed · Critical')).toBeVisible();
+
+  await page.reload();
+  await card.waitFor();
+  await toggle.click();
+  await slider.press('Home');
+  await card.getByRole('button', {name: 'Submit guess'}).click();
+  await expect(results.getByText(/Your guess Critical/)).toBeVisible();
+  await expect(results.getByText('1 guess', {exact: true})).toBeVisible();
+  expect(stats.guessSubmissions).toHaveLength(2);
+  expect(stats.guessSubmissions[0].browser_id).toBe(stats.guessSubmissions[1].browser_id);
+  expect(stats.guessSubmissions[1].level).toBe('none');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

@@ -34,27 +34,51 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during developm
 ## Reader and archive
 
 Home defaults to reviewed posts with checkable claims. Has Claims and High Harm
-include matching saved reviews beyond the latest feed page. Reviewed shows
+include matching saved reviews beyond the latest feed page. Has Claims counts
+checkable assertions in captions and attributed image text. Photo descriptions
+and labels alone do not qualify. Reviewed shows
 all scored posts in the loaded feed, and search narrows the visible set. At desktop widths, review
 notes sit beside the post. A media-only card with a completed zero score and
 no claim, identified finding, or teaching uses one badge to open the review.
 
-Guess the Score conceals review details and highlights until reveal. Share as
-image creates a PNG in the browser with the post excerpt, saved score, brief,
-teaching note and source. The browser can share the file natively or download
-it.
+Guess the Score conceals review details and highlights until reveal. The slider
+uses Minimal, Low, Moderate, High, and Critical. The first guess per browser
+and post contributes to the public distribution, shown after reveal. Revealing
+without guessing leaves the totals alone. A browser identifier is stored
+locally and the relay retains a post-specific digest. Share as image exports the
+complete wording and source from post and comment cards. Revealed reviews add
+their saved findings. Short cards download as a PNG. Longer cards share as
+numbered portrait PNGs in reading order, with a single ZIP download when the
+browser cannot share files directly.
 
 Weekly recap uses the latest eight observed UTC weeks from the cache. Mean
 scores use completed reviews only. Themes count posts and uppercase words count
-mentions among those reviewed. Hall of Claims tags filter entries within the
+mentions among those reviewed. Trump’s most-used terms count repeated names,
+political vocabulary and distinctive labels in original saved post text, including
+posts awaiting review. Counts group capitalization and possessives, and exclude
+links, handles, and common filler. Hall of Claims tags filter entries within the
 selected ranking. Previously on TruthSorta links exact recurring saved
 assertions, explicit negations, and closely related wording to earlier archive entries. These features
 reuse saved evidence and do not queue a review.
+
+Vision reviews can save selectable transcripts of social-media screenshots
+beneath the original image. They keep the screenshot speaker separate from the
+sharing account and mark uncertain text. A clean match in one transcript can
+open the saved claim and sources. Older reviews keep their saved scores and
+can acquire a transcript through an explicit source recheck.
 
 ## Hall of Claims and Christian teaching
 
 The Hall of Claims displays the top 20 qualifying saved entries in each
 existing category. Existing `#top20` links open the same lists.
+Feed, thread, saved, archive and ranked cards show the full original post or
+comment as body text, with the author and available harm score at the top. A separate Review notes footer shows the
+identified targets, fact-check counts, and one linked World English Bible
+Classic quotation when available.
+The satirical judgment describes the reviewed words. A high or critical
+content-harm finding paired with a teaching conflict earns “Judgment: HELL.”
+Readers can expand the ranking context and open the full review for the
+remaining comparisons and sources.
 
 The Christian teaching comparison pairs item evidence with selected New
 Testament verses and explains the connection. Each relevant observation
@@ -87,10 +111,10 @@ Browser tests intercept API requests with clearly labeled fixtures, exercise des
 - Opening a thread retrieves the first 100 chronological comments through the unscored candidate API. Whole-message routine replies without attachments are skipped, using the shared catalog in `app/comment_policy.json`. Identified harmful comments appear highest harm first, with 10 visible initially; “Show more” reveals additional harmful matches. Counts disclose retrieval, exclusions, completion and failures. Unavailable reviews can be retried without displaying them as harm findings.
 - Hover a meter for a preview. Click, tap, or press Enter for the full explanation and cited sources. Escape closes dialogs and restores focus.
 - Review dialogs show the full original post in one scrolling body. Long text grows naturally instead of being clipped into a small nested scroll box; the close and recheck controls remain visible on desktop, mobile, and short screens.
-- The meter uses the `impact-v3` grading policy. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matched passages, and linked harm can add points. Minor errors are capped at five points. Successive distinct cited claims count at half the preceding weight. An eligible presidential post receives a separate 50% authority/potential-reach adjustment on identified risk. The original source check and citations are reused; actual audience size is unknown. Details expose all components, claim weights, evidence gaps, the grading date and any cap. Critical scores require an already-critical direct-content assessment; otherwise the derived ceiling is 69. These are product weights, not calibrated probabilities.
+- The meter uses the `impact-v4` grading policy. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matched passages, and linked harm can add points. Minor errors are capped at five points. Successive distinct cited claims count at half the preceding weight. An eligible presidential post receives a separate 50% authority/potential-reach adjustment on identified risk. The original source check and citations are reused; actual audience size is unknown. Details expose all components, claim weights, evidence gaps, the grading date and any cap. The combined score has a single 100-point limit. The Critical band starts at 70 on the combined score. The detail view shows direct-content harm separately. These are product weights, not calibrated probabilities.
 - Unverified claims receive no falsehood penalty. Unverified claims or partial coverage produce an evidence-gap notice. Zero identified points with an evidence gap displays “Risk unresolved” instead of a green/minimal score.
 - “Regrade saved scores” in the methodology dialog and “Regrade saved score” in a review use cached evidence only. They never trigger model calls, searches or image analysis. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” remains the separate, explicit fresh-analysis action.
-- A pending/failed fact check labels the meter “Content only.” Failed rechecks retain the previous complete score, evidence, and matching breakdown together with a failure notice. Successful compositions reuse durable server caches; composition reuses the completed contextual review. The contextual-harm-v2 evidence extraction persists without routine expiry; impact-v3 regrading reuses it.
+- A pending/failed fact check labels the meter “Content only.” Failed rechecks retain the previous complete score, evidence, and matching breakdown together with a failure notice. Saved contextual-harm-v2 reviews persist without routine expiry and supply the evidence for impact-v4.
 - Completed reviews show their original check date. “Recheck sources” explicitly requests fresh work; ordinary navigation reuses saved results. Failed reviews have a retry control and never imply zero harm.
 - Contextual findings show exact passages or image evidence, targets, interpretation, certainty, citations, campaign scope and material limitations. Coded hate and dog-whistle interpretations require context; duplicate text alone is not proof of coordination, and falsehood alone is not deceptive intent.
 - Full text, supplied parent/repetition context and images participate in one combined harm/source review. Video/audio are displayed when supported but are not analyzed as images. Unsupported or failed assessments remain explicit.
