@@ -51,6 +51,7 @@ class Week(BaseModel):
     starts_on: date
     observed: int = 0
     reviewed: int = 0
+    scored: int = 0
     average_harm: float | None = None
     themes: list[Pattern] = Field(default_factory=list)
     uppercase_words: list[Pattern] = Field(default_factory=list)
@@ -152,9 +153,9 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
             if row["result_key"]:
                 cached = row if row["bound_input"] == digest else None
             else:
-                cached = db.execute("""SELECT r.payload,r.schema_version FROM review_aliases a
-                    JOIN results r ON r.key=a.result_key AND r.kind='sourced-review'
-                    WHERE a.input_key=?""", (digest,)).fetchone()
+                cached = db.execute("""SELECT payload,schema_version FROM results WHERE kind='sourced-review'
+                    AND key=coalesce((SELECT result_key FROM review_aliases WHERE input_key=?),?)""",
+                    (digest, digest)).fetchone()
             try:
                 fact = FactReview.model_validate_json(cached["payload"], strict=True) if (
                     cached and cached["schema_version"] == SCHEMA_VERSION
@@ -180,7 +181,7 @@ def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None
     for item, review in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
         if not review or not review.publishable:
             continue
-        if feed_filter == "high_harm" and review.harm.level not in {"high", "critical"}:
+        if feed_filter == "high_harm" and (not review.has_scored_evidence or review.harm.level not in {"high", "critical"}):
             continue
         if len(items) == limit:
             return SavedFeed(items=items, next_cursor=items[-1].item.id)
@@ -338,13 +339,16 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
     result = []
     for week, items in weeks.items():
         scores = []
+        reviewed = 0
         themes, words = Counter(), Counter()
         for item, review in items:
             if review and review.publishable:
-                scores.append(review.harm.score)
+                reviewed += 1
+                if review.has_scored_evidence:
+                    scores.append(review.harm.score)
                 themes.update(_themes(item, review.fact_check))
                 words.update(_words(item.content_text))
-        result.append(Week(starts_on=week, observed=len(items), reviewed=len(scores),
+        result.append(Week(starts_on=week, observed=len(items), reviewed=reviewed, scored=len(scores),
                            average_harm=round(sum(scores) / len(scores), 1) if scores else None,
                            themes=_patterns(themes), uppercase_words=_patterns(words)))
     usage = _word_usage(item.content_text for items in weeks.values() for item, _ in items)

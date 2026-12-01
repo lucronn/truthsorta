@@ -26,6 +26,7 @@
 .christian-state { display: flex; justify-content: end; flex-wrap: wrap; gap: 2px 5px; font-size: 11px; line-height: 1.25; text-align: right; }
 .christian-latin { font-weight: 750; font-variant: small-caps; }
 .christian-verse-preview { grid-column: 1 / -1; color: #574868; line-height: 1.35; font-size: 12px; overflow-wrap: anywhere; }
+.christian-verse-preview strong { display: block; margin-block-end: 2px; }
 .christian-verse-preview small { color: #695480; white-space: nowrap; }
 .christian-alignment[open] .christian-verse-preview { display: none; }
 .christian-aligns, .christian-supports { color: #365d52; }

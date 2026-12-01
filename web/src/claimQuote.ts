@@ -21,6 +21,10 @@ function wordForm(word: string): string {
 }
 const words = (text: string) => new Set((text.toLocaleLowerCase('en').match(/(?:\p{L}\.){2,}|[\p{L}]+(?:['’][\p{L}]+)?|\d+(?:[.,]\d+)*/gu) || []).filter(w => !stop.has(w)).map(wordForm));
 const numbers = (text: string) => new Set(text.match(/\d+(?:[.,]\d+)*/g) || []);
+export function containsClaimNumbers(claim: string, passage: string): boolean {
+  const found = numbers(passage);
+  return [...numbers(claim)].every(number => found.has(number));
+}
 const refersBack = (text: string) => /^(they|these|those|this|it|he|she|them|their|such)\b/i.test(text.trim());
 
 export function claimQuote(claim: string, original: string, hasImages = false): ClaimQuote {

@@ -33,10 +33,15 @@ def evidence_ranges(text: str, excerpt: str) -> list[tuple[int, int]]:
 
 
 def anchored_evidence_ranges(text: str, excerpt: str) -> list[tuple[int, int]]:
-    matches = evidence_ranges(text, excerpt)
+    return disambiguate_evidence_ranges(text, excerpt, evidence_ranges(text, excerpt))
+
+
+def disambiguate_evidence_ranges(text: str, excerpt: str, matches: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Preserve the original casing preference and the wholly duplicated item exception among eligible matches."""
     if len(matches) == 1:
         return matches
-    exact = [span for span in matches if text[slice(*span)] == clean_text(excerpt).strip()]
+    wording = clean_text(excerpt).strip()
+    exact = [span for span in matches if text[slice(*span)] == wording]
     if len(exact) == 1:
         return exact
     candidates = exact or matches

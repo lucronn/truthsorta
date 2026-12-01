@@ -123,7 +123,7 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(uncertain).toHaveClass(/uncertain-passage/);
   await uncertain.click();
   const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.getByText('Not verified does not mean false.')).toBeVisible();
+  await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText(/Not verified|Evidence inconclusive/);
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await page.keyboard.press('Escape');
   const combined=card.getByTestId('passage-highlight').filter({hasText:overlap});
@@ -134,7 +134,7 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(dialog.getByRole('link',{name:'Dehumanization context'})).toBeVisible();
   await expect(dialog.getByRole('link',{name:'Bridge cost record'})).toBeVisible();
   await dialog.locator('.passage-shading summary').click();
-  await expect(dialog.getByText('This passage has no separate numerical score.',{exact:false})).toBeVisible();
+  await expect(dialog.getByText('Harm intensity reflects the item’s', {exact:false})).toBeVisible();
   await expect(dialog.getByText('high content-harm level',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   const tentative=card.getByTestId('passage-highlight').filter({hasText:possible});

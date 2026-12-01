@@ -253,12 +253,23 @@ class ReviewRegistry(ResultCache):
             db.execute("UPDATE item_reviews SET result_key=? WHERE item_id=?", (key, body.item_id))
         return True
 
-    def saved_input(self, item_id: str) -> ReviewRequest:
+    def saved_input(self, item_id: str, *, current=False) -> ReviewRequest:
         with self._connection() as db:
-            row = db.execute("SELECT input_json FROM item_reviews WHERE item_id=?", (item_id,)).fetchone()
+            if current:
+                row = db.execute("""SELECT b.input_json AS saved, o.input_json AS observed FROM observed_items o
+                    LEFT JOIN item_reviews b USING(item_id) WHERE o.item_id=?""", (item_id,)).fetchone()
+            else:
+                row = db.execute("SELECT input_json AS saved, NULL AS observed FROM item_reviews WHERE item_id=?",
+                                 (item_id,)).fetchone()
         if not row:
             raise ServiceError("cached_review_missing")
         try:
-            return ReviewRequest.model_validate_json(row[0]).model_copy(update={"use_cache": True, "regrade_only": True})
+            observed = ReviewRequest.model_validate_json(row["observed"]) if row["observed"] is not None else None
+            saved = ReviewRequest.model_validate_json(row["saved"]) if row["saved"] is not None else None
+            if observed and saved and input_key(observed) != input_key(saved):
+                raise ServiceError("review_content_changed")
+            # Keep the actual peer sample from the completed review whenever
+            # its binding exists. Peers may have grown since observation.
+            return (saved or observed).model_copy(update={"use_cache": True, "regrade_only": True})
         except ValueError:
             raise CacheError("cache_invalid") from None

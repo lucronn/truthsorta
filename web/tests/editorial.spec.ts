@@ -9,9 +9,13 @@ const editorial: EditorialSnapshot = {
   callbacks: {'501': {post_id: old.id, posted_at: old.created_at, relation: 'opposing_verdicts'}},
   word_usage: {text_posts: 9, terms: [{label: 'biden', count: 6}, {label: 'dumocrats', count: 3}]},
   weeks: [
-    {starts_on: '2026-11-23', observed: 10, reviewed: 3, average_harm: 61.2,
+    {starts_on: '2026-11-23', observed: 10, reviewed: 3, scored: 2, average_harm: 61.2,
       themes: [{label: 'Elections', count: 2}], uppercase_words: [{label: 'GREAT', count: 7}]},
     {starts_on: '2026-11-16', observed: 4, reviewed: 0, average_harm: null, themes: [], uppercase_words: []},
+    {starts_on: '2026-11-09', observed: 2, reviewed: 2, scored: 2, average_harm: 0, themes: [], uppercase_words: []},
+    ...['2026-11-02', '2026-10-26', '2026-10-19', '2026-10-12', '2026-10-05'].map(starts_on => ({
+      starts_on, observed: 0, reviewed: 0, scored: 0, average_harm: null, themes: [], uppercase_words: [],
+    })),
   ],
 };
 
@@ -55,6 +59,7 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   Object.assign(media.harm!, {score: 0, level: 'none'});
   media.fact_check!.verdict = 'no_verifiable_claim';
   media.fact_check!.fact_check_status = 'no_verifiable_claim';
+  media.fact_check!.summary = 'The image shows water covering a tree-lined park.';
   media.fact_check!.content_harm.findings = [];
   await mockAPI(page, {savedReads: true, savedReviews: {'501': major, '500': media}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], {...posts[1], content_text: ''}], next_cursor: null}}));
@@ -68,14 +73,12 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await expect(cards).toHaveCount(2);
   const empty = page.locator('#post-500');
-  await expect(empty.getByTestId('harm-meter')).toContainText('No claims in saved review');
+  await expect(empty.getByTestId('harm-meter')).toContainText('0/100');
   await expect(empty.getByTestId('christian-alignment')).toHaveCount(0);
-  await expect(page.locator('#post-500').getByTestId('actual-truth')).toHaveCount(0);
+  await expect(empty.getByTestId('actual-truth')).toContainText(media.fact_check!.summary);
   await empty.getByTestId('harm-meter').click();
   await expect(page.getByRole('dialog').getByTestId('actual-truth')).toContainText('The saved review identified no checkable factual claim.');
-  const facts = page.getByRole('region', {name: 'Detailed fact check'});
-  await expect(facts.getByText('No checkable claim identified')).toBeVisible();
-  await expect(facts.getByText('The content harm assessment still applies.', {exact: false})).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Detailed fact check'})).toHaveCount(0);
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Has Claims', exact: true}).click();
   await expect(cards).toHaveCount(1);
@@ -128,7 +131,8 @@ test('full post cards carry through bookmarks and archive, and replies export un
   await card.getByRole('button', {name: 'Bookmark post'}).click();
   await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
   await expect(original).toHaveText(item.content_text);
-  await page.goto('/#post-501');
+  await card.getByRole('link', {name: 'Open post from', exact: false}).click();
+  await expect(page.getByRole('heading', {name: 'Archived post'})).toBeVisible();
   await expect(original).toHaveText(item.content_text);
   await expect(card.getByRole('button', {name: 'Read more'})).toHaveCount(0);
   await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
@@ -145,6 +149,28 @@ test('full post cards carry through bookmarks and archive, and replies export un
   expect(paints).toContain(author!);
   expect(paints).toContain(wording!);
   expect(paints).toContain('In reply to @realDonaldTrump');
+});
+
+test('reviewed framing is reachable from empty filters and a rejected quote cannot qualify as high harm', async ({page}) => {
+  const phrase = 'They should be expelled.';
+  const post = {...posts[0], content_text: `The flyer says “${phrase}” I reject that demand.`};
+  const saved = review(post.content_text, 0, 'opinion');
+  saved.has_post_claim = false;
+  Object.assign(saved.harm!, {score: 75, level: 'critical'});
+  Object.assign(saved.fact_check!.content_harm.findings[0], {excerpt: phrase, target: 'the neighbors', category: 'scapegoating'});
+  await mockAPI(page, {savedReads: true, savedReviews: {[post.id]: saved}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [post], next_cursor: null}}));
+  await page.goto('/');
+  const allReviews = page.getByRole('button', {name: 'Show reviewed posts'});
+  await allReviews.click();
+  const card = page.getByTestId('post-card');
+  await expect(card.getByRole('group', {name: 'Original post'}).locator('.original-text')).toHaveText(post.content_text);
+  await expect(card.getByTestId('actual-truth')).toContainText('Passage in context');
+  await expect(card.locator('.rank-targets')).toHaveCount(0);
+  await expect(card.getByTestId('harm-meter')).not.toContainText('/100');
+  await page.getByRole('button', {name: 'High Harm', exact: true}).click();
+  await expect(card).toHaveCount(0);
+  await expect(allReviews).toBeVisible();
 });
 
 test('The Actual Truth separates cited corrections, gaps, and a grounded rhetorical reading', async ({page}) => {
@@ -196,7 +222,7 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
   await expect(report.locator('q')).toHaveCount(0);
   await expect(report).not.toContainText('Speculation about private intent');
   const initialBatches = stats.batchCalls;
-  await report.getByRole('button', {name: 'Full review & sources'}).click();
+  await page.locator('#post-501').getByRole('button', {name: 'Review & sources', exact: true}).click();
   const full = page.getByRole('dialog').getByRole('region', {name: 'The Actual Truth'});
   await expect(full.getByText('NASA names the three Apollo 11 crew members.', {exact: false})).toBeVisible();
   await expect(full.locator('q')).toHaveText(wording);
@@ -204,7 +230,7 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
 
   await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   const unavailable = page.locator('#post-500').getByTestId('actual-truth');
-  await expect(unavailable).toContainText('The saved evidence did not establish a factual conclusion.');
+  await expect(unavailable).toContainText('1 claim still lacks a sourced conclusion.');
   await expect(unavailable.getByRole('list', {name: 'Sourced findings'})).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   expect(stats.batchCalls).toBe(initialBatches);
@@ -289,8 +315,8 @@ test('a long sentence keeps the reviewed wording and its qualifier when the fact
 test('archive callbacks, weekly patterns and Hall tags use saved data', async ({page}) => {
   const stats = await mockAPI(page, {savedReads: true});
   const row = (index: number): RankingEntry => ({
-    rank: index + 1, item: posts[index], parent: null, review: review(posts[index].content_text),
-    factuality_points: 5, disputed_claims: 1, mixed_claims: 0, unverified_claims: 0, harmful_comments: 0, avatar_available: false,
+    rank: index + 1, item: posts[index], parent: null, review: review(posts[index].content_text, posts[index].media_attachments.length, 'disputed'),
+    factuality_points: 30, disputed_claims: 1, mixed_claims: 0, unverified_claims: 0, harmful_comments: 0, avatar_available: false,
   });
   await page.route('**/api/editorial', route => route.fulfill({json: editorial}));
   await page.route('**/api/editorial/posts/418', route => route.fulfill({json: {item: old, review: review(old.content_text)}}));
@@ -300,8 +326,8 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
     generated_at: '2026-11-26T12:00:00Z', scope: 'Saved reviews', methodology: {untruthful: '', harmful: '', commenters: ''},
   }}));
   await page.goto('/');
-  await page.getByRole('link', {name: /Previously on TruthSorta.*Opposite cited verdicts/}).click();
-  await expect(page.getByRole('heading', {name: 'From the archive'})).toBeVisible();
+  await page.getByRole('link', {name: /Earlier claim with an opposing verdict/}).click();
+  await expect(page.getByRole('heading', {name: 'Archived post'})).toBeVisible();
   await expect(page.locator('#post-418').getByTestId('harm-meter')).toContainText('12/100');
   expect(stats.feedCalls).toBe(1);
   expect(stats.ids).not.toContain('418');
@@ -310,9 +336,22 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   await expect(terms.getByText('9 saved posts with text', {exact: false})).toBeVisible();
   await expect(terms.getByRole('listitem').first()).toHaveText('biden6');
   await expect(terms.getByRole('listitem').nth(1)).toHaveText('dumocrats3');
+  await expect(page.getByText('3 of 10 reviewed · 2 scored')).toBeVisible();
   await expect(page.getByText('61.2')).toBeVisible();
   await expect(page.getByText('0 of 4 reviewed')).toBeVisible();
-  await page.getByText('Recurring themes and uppercase words').click();
+  await expect(page.getByText('0/100 average harm', {exact: true})).toBeVisible();
+  const emptyWeeks = page.locator('details').filter({has: page.getByText('5 weeks with no archived posts', {exact: true})});
+  await expect(emptyWeeks.locator('time:visible')).toHaveCount(0);
+  await expect(terms.getByRole('heading')).toBeInViewport();
+  const toggle = emptyWeeks.locator('summary');
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(emptyWeeks.locator('time:visible')).toHaveCount(5);
+  await expect(emptyWeeks.locator('time[datetime="2026-11-02"]')).toHaveText(/Nov 2.+8, 2026/);
+  await expect(emptyWeeks.locator('time[datetime="2026-10-05"]')).toHaveText(/Oct 5.+11, 2026/);
+  await page.keyboard.press('Enter');
+  await expect(emptyWeeks.locator('time:visible')).toHaveCount(0);
+  await page.getByText('Themes & uppercase words').click();
   await expect(page.getByText('GREAT', {exact: false})).toBeVisible();
   await page.getByRole('link', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
   await expect(page.getByTestId('ranked-card')).toHaveCount(2);

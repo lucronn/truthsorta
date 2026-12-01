@@ -16,6 +16,7 @@ def grade(case, result):
     fact = result.get("fact_check") or {}
     findings = (fact.get("content_harm") or {}).get("findings", [])
     categories = {f["category"] for f in findings if f["status"] == "identified"}
+    verdicts = {claim["verdict"] for claim in fact.get("claims", [])}
     failures = []
     if result.get("disposition") != case["expect"]:
         failures.append("disposition")
@@ -23,9 +24,13 @@ def grade(case, result):
         failures.append("missed_category")
     if categories.intersection(case["forbid"]):
         failures.append("false_positive_category")
+    if case.get("any_claim_verdict") and not verdicts.intersection(case["any_claim_verdict"]):
+        failures.append("missed_claim_verdict")
+    if verdicts.intersection(case.get("forbid_claim_verdict", [])):
+        failures.append("false_positive_claim_verdict")
     return {"id": case["id"], "passed": not failures, "failures": failures,
             "expected": case["expect"], "actual": result.get("disposition"),
-            "identified_categories": sorted(categories), "error_code": result.get("error_code")}
+            "identified_categories": sorted(categories), "claim_verdicts": sorted(verdicts), "error_code": result.get("error_code")}
 
 
 def main():

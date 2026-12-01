@@ -29,6 +29,9 @@ export const scriptureChapters: Record<string, {file: string; verses: Record<num
     4: "Or how will you tell your brother, ‘Let me remove the speck from your eye,’ and behold, the beam is in your own eye?",
     5: "You hypocrite! First remove the beam out of your own eye, and then you can see clearly to remove the speck out of your brother’s eye.",
   }},
+  "Matthew 5": {file: "MAT05", verses: {
+    9: "Blessed are the peacemakers, for they shall be called children of God.",
+  }},
   "Matthew 25": {file: "MAT25", verses: {
     35: "for I was hungry and you gave me food to eat. I was thirsty and you gave me drink. I was a stranger and you took me in.",
     36: "I was naked and you clothed me. I was sick and you visited me. I was in prison and you came to me.’",
@@ -41,12 +44,30 @@ export const scriptureChapters: Record<string, {file: string; verses: Record<num
     9: "With it we bless our God and Father, and with it we curse men who are made in the image of God.",
     10: "Out of the same mouth comes blessing and cursing. My brothers, these things ought not to be so.",
   }},
+  "James 2": {file: "JAS02", verses: {
+    8: "However, if you fulfill the royal law according to the Scripture, “You shall love your neighbor as yourself,” you do well.",
+    9: "But if you show partiality, you commit sin, being convicted by the law as transgressors.",
+  }},
+  "John 7": {file: "JHN07", verses: {
+    24: "Don’t judge according to appearance, but judge righteous judgment.”",
+  }},
+  "1 Corinthians 4": {file: "1CO04", verses: {
+    5: "Therefore judge nothing before the time, until the Lord comes, who will both bring to light the hidden things of darkness and reveal the counsels of the hearts. Then each man will get his praise from God.",
+  }},
+  "Romans 12": {file: "ROM12", verses: {
+    15: "Rejoice with those who rejoice. Weep with those who weep.",
+    17: "Repay no one evil for evil. Respect what is honorable in the sight of all men.",
+  }},
   "Ephesians 4": {file: "EPH04", verses: {
     25: "Therefore, putting away falsehood, speak truth each one with his neighbor, for we are members of one another.",
     29: "Let no corrupt speech proceed out of your mouth, but only what is good for building others up as the need may be, that it may give grace to those who hear.",
   }},
   "1 Thessalonians 5": {file: "1TH05", verses: {
     18: "In everything give thanks, for this is the will of God in Christ Jesus toward you.",
+    21: "Test all things, and hold firmly that which is good.",
+  }},
+  "2 Timothy 1": {file: "2TI01", verses: {
+    7: "For God didn’t give us a spirit of fear, but of power, love, and self-control.",
   }},
   "Philippians 2": {file: "PHP02", verses: {
     4: "each of you not just looking to his own things, but each of you also to the things of others.",

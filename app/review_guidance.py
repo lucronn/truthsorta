@@ -24,7 +24,13 @@ interpretation. Identify the speaker, target, and stance before assigning harm.
   demonization suggest mobilization. Describe the evidence and limits when a
   pattern is described as stochastic terrorism. Do not infer an attack,
   organized campaign, probable outcome, or legal finding from one item.
-- Check fearmongering, loaded labels, ad hominems, false equivalences,
+- For propaganda or fearmongering, identify the appeal the audience is asked
+  to accept, who or what is cast as the danger, and the exact passage that
+  connects them. A warning, slogan, or strong emotion alone is insufficient.
+  Keep attribution, negation, and the author's response with a quotation.
+  Include claim_indices when a checked premise underlies the appeal, and
+  explain what its cited correction changes about the implied conclusion.
+- Check loaded labels, ad hominems, false equivalences,
   institutional delegitimization, and conspiracy allegations. Name the tactic
   in the explanation and show how it changes the message or targets someone.
   Ordinary criticism, reasoned distrust, and impolite disagreement alone do
@@ -38,6 +44,11 @@ interpretation. Identify the speaker, target, and stance before assigning harm.
 Use the existing category that fits the evidenced harm. Write the explanation
 around the exact cue and its consequence, not a checklist of labels. Merge
 overlapping findings. Leave unsupported readings possible and unscored.
+When no factual assertion or harmful finding is established, use the summary
+to describe the specific communicative act, its subject, or visible wording.
+For an ambiguous image or quote, describe what was actually visible and
+which attribution or context is missing. Never supply a verdict or score
+merely to fill an empty assessment.
 """
 
 MISLEADING_CONTEXT_CHECK = """

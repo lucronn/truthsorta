@@ -16,6 +16,7 @@ from app.review_registry import input_key
 from app.settings import get_review_settings
 from test_free_review import free_provider
 from test_images import PNG_URL
+from test_reader import detailed_harm
 
 
 @pytest.fixture
@@ -54,6 +55,9 @@ def batch_provider(monkeypatch):
                                           "limitations": [], "images_assessed": False}}
                 if options.get("bad") == index:
                     value["claims"][0]["evidence_ids"] = ["INVENTED"]
+                if options.get("bad_anchor") == index:
+                    harm = detailed_harm("This excerpt is absent.", score=70, level="critical")
+                    value["content_harm"] = {k: v for k, v in harm.items() if k not in {"level", "categories"}}
                 if options.get("no_evidence"):
                     value["claims"][0].update(verdict="unverifiable", evidence_basis="no_evidence", evidence_ids=[])
                 if options.get("malformed") == index:
@@ -97,6 +101,25 @@ def test_eight_reviews_share_searches_and_reuse_completed_results(batch_provider
     assert len(calls) == 2
 
 
+def test_presidential_prompt_scope_is_per_item_in_a_batch(batch_provider):
+    calls, _, _ = batch_provider
+    store = ReviewQueue()
+    post = ReviewRequest(item_id="1", text="Apollo 11 landed in 1969.",
+                         context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
+    comment = ReviewRequest(item_id="2", post_id="1", item_type="comment",
+                            text="Apollo 11 landed in 1969, as the parent says.", context=f"Parent post: {post.text}")
+    store.observe([post, comment])
+    store.snapshot(["1", "2"], submit=True)
+    assert store.run_once()
+    assert all(item.status == "done" for item in store.snapshot(["1", "2"]).items.values())
+    assert len(calls) == 2
+    for request in calls:
+        assert "PRESIDENTIAL POSTS" in request["messages"][0]["content"]
+        payload = json.loads(request["messages"][1]["content"])
+        items = [row.get("item", row) for row in payload["items"]]
+        assert {item["item_type"]: item["presidential_post"] for item in items} == {"post": True, "comment": False}
+
+
 @pytest.mark.parametrize("mode", ["bad", "malformed", "duplicate"])
 def test_partial_batch_commits_valid_neighbors(batch_provider, mode):
     calls, _, options = batch_provider
@@ -111,6 +134,20 @@ def test_partial_batch_commits_valid_neighbors(batch_provider, mode):
     assert next(s for s in states if s.status == "pending").phase == "retrying"
     assert len(calls) == 2
     assert sum(bool(store.read_many([input_key(b)], FactReview, "sourced-review")) for b in bodies) == 2
+
+
+def test_invalid_harm_excerpt_retries_without_saving_the_comment(batch_provider):
+    _, _, options = batch_provider
+    options["bad_anchor"] = 0
+    body = ReviewRequest(item_id="2", post_id="1", text="Apollo 11 landed in 1969.", item_type="comment")
+    store = ReviewQueue()
+    store.observe([body])
+    store.snapshot(["2"], submit=True)
+    assert store.run_once()
+    state = store.snapshot(["2"]).items["2"]
+    assert (state.status, state.phase, state.error_code) == ("pending", "retrying", "agent_invalid_response")
+    assert store.lookup(body) is None
+    assert not store.read_many([input_key(body)], FactReview, "sourced-review")
 
 
 def test_restart_and_expired_lease_recovery(batch_provider):

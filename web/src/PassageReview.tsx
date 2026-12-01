@@ -81,14 +81,13 @@ function PassageBody({ selection }: { selection: PassageSelection }) {
       {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
       <p>{claim.explanation}</p>
       {research && <p className="passage-caveat">{researchNote(research)}</p>}
-      {claim.verdict === 'unverifiable' && <p className="passage-caveat">Not verified does not mean false.</p>}
       <PassageSources urls={claim.source_urls} fact={fact} />
       {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><PassageSources urls={[q.source_url]} fact={fact} /></figure>)}</details>}
     </section>; })}
     <details className="passage-shading"><summary>How to read the color intensity</summary>
-      {!!passage.findings.length && <p>Harm intensity uses the saved item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>. This passage has no separate numerical score. Confidence and possible interpretations are shown separately.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality color follows the claim’s saved points. Older reviews without points use their saved verdict.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks unresolved evidence, not established misinformation.</p>}
+      {!!passage.findings.length && <p>Harm intensity reflects the item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
+      {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
+      {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks unresolved evidence.</p>}
     </details>
     <p className="passage-date">Saved review · {new Date(fact.checked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
   </div>;

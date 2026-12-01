@@ -1,5 +1,6 @@
-import { claimQuote, screenshotClaimQuote } from './claimQuote';
-import { anchoredEvidenceRanges, cleanText } from './text';
+import { claimQuote, containsClaimNumbers, screenshotClaimQuote } from './claimQuote';
+import { cleanText } from './text';
+import { findingPassage, rejectsImage } from './reviewStatus';
 import { factualityStrength, severityLevel, severityPalette, severityStrength } from './severity';
 import type { ClaimContribution, FactReview, HarmFinding, Level, ScreenshotTranscript } from './types';
 
@@ -33,8 +34,8 @@ function findingSignal(finding: HarmFinding, level: Level): PassageSignal {
   return {kind: categoryKind(finding.category), intensity: severityStrength[level], uncertain: finding.status === 'possible'};
 }
 
-export function imageEvidencePassages(fact?: FactReview | null): Passage[] {
-  if (!fact?.content_harm.images_assessed) return [];
+export function imageEvidencePassages(fact?: FactReview | null, caption = ''): Passage[] {
+  if (!fact?.content_harm.images_assessed || !fact.images_included || rejectsImage(caption)) return [];
   return fact.content_harm.findings.flatMap((finding, index) => {
     const text = cleanText(finding.excerpt).trim();
     return finding.evidence_from === 'image' && text ? [{
@@ -83,11 +84,23 @@ export function annotatePassages(
   fact.claims.forEach((claim, index) => {
     const match = screenshot ? screenshotClaimQuote(claim.claim, fact.screenshot_transcripts || []) : undefined;
     const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : claimQuote(claim.claim, text);
+    if (!screenshot) {
+      const exact = findingPassage(text, claim.claim) ?? findingPassage(text, claim.claim.replace(/[.!?]$/, ''));
+      if (exact) {
+        const selected = passages.filter(p => exact.ranges.some(range => intersects(p, range)));
+        if (!exact.contextual && containsClaimNumbers(claim.claim, selected.map(p => p.text).join(' '))) {
+          selected.forEach(p => p.claims.push({index, claim, context: quote?.context, points: pointsByClaim.get(index)}));
+        }
+        return;
+      }
+      if (quote?.scope === 'passage' && findingPassage(text, quote.text)?.contextual) return;
+    }
     const range = quote?.scope === 'passage' ? uniqueRange(text, quote.text) : null;
     if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push({ index, claim, context: quote?.context, points: pointsByClaim.get(index) }));
   });
   fact.content_harm.findings.forEach((finding, index) => {
-    const ranges = !screenshot && finding.evidence_from === 'text' ? anchoredEvidenceRanges(text, finding.excerpt) : [];
+    const attribution = !screenshot && finding.evidence_from === 'text' ? findingPassage(text, finding.excerpt) : undefined;
+    const ranges = attribution && !attribution.contextual ? attribution.ranges : [];
     passages.filter(p => ranges.some(range => intersects(p, range))).forEach(p => p.findings.push({ index, finding }));
   });
   for (const passage of passages) {

@@ -1,7 +1,6 @@
-import { factBrief } from './ActualTruth';
 import { christianJudgment, leadingChristianObservation, verdictLabels } from './ChristianAlignment';
 import { screenshotAttribution } from './claimQuote';
-import { completedReview } from './reviewStatus';
+import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { severityPalette } from './severity';
@@ -244,7 +243,8 @@ async function zipImages(files: File[], name: string) {
 
 export async function shareReceipt(post: Post, review: Review | null | undefined, source: string, options: ReceiptOptions = {}) {
   const saved = review && completedReview(review) ? review : undefined;
-  const harm = saved?.harm;
+  const reading = saved ? reviewReading(post, saved) : undefined;
+  const harm = reading ? displayHarm(saved, reading) : undefined;
   const fact = saved?.fact_check;
   const kind = options.kind || (options.parent ? 'comment' : 'post');
   const canvas = document.createElement('canvas');
@@ -279,7 +279,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const right = width - padding;
   const evidenceGap = saved?.harm_composition?.evidence_status === 'gaps';
   if (harm) {
-    const harmLabel = evidenceGap && harm.score === 0 ? 'Content harm' : 'Harm score';
+    const harmLabel = reading?.scoreState === 'limited' ? 'Recorded harm' : 'Harm score';
     const score = `${harm.score}/100`;
     const scoreFont = `700 35px ${sans}`;
     const scoreX = right - measure(score, scoreFont);
@@ -293,11 +293,14 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
         color: i < Math.ceil(harm.score / 5) ? `rgb(${severity.rgb})` : rule});
     }
   }
-  let y = 99;
-  if (evidenceGap) y = block('The saved check has unverified claims.', metaFont, muted, padding, y,
-    contentWidth, 1, 34) + 2;
+  let y = 88;
+  if (reading && reading.scoreState !== 'assessed') {
+    y = block('Limited assessment', metaFont, muted, padding, y, contentWidth, 1, 34) + 2;
+  } else if (evidenceGap) {
+    y = block('Some claims remain unresolved.', metaFont, muted, padding, y, contentWidth, 1, 34) + 2;
+  }
   fills.push({x: padding, y, w: contentWidth, h: 2, color: rule});
-  y += 18;
+  y += 14;
 
   if (options.rank !== undefined) {
     const category = options.ranking ? ` · ${rankingNames[options.ranking]}` : '';
@@ -318,7 +321,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const inlineAuthor = measure(author, metaFont) <= dateX - handleX - (date ? 18 : 0);
   if (inlineAuthor) put(author, metaFont, muted, handleX, y + 2);
   if (date) put(date, metaFont, muted, dateX, y + 2);
-  y += 39;
+  y += 35;
   if (!inlineAuthor) y = block(author, metaFont, muted, padding, y, contentWidth, Infinity, 31) + 5;
   const parentHandle = options.parent?.account.acct || options.parent?.account.username;
   if (kind === 'comment' && parentHandle) y = block(`In reply to @${parentHandle}`, metaFont, muted, padding, y, contentWidth, Infinity, 31) + 5;
@@ -349,7 +352,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     if (index + 1 < bodies.length) y += 12;
   }
   const originalUrl = source.replace(/^https?:\/\//i, '').replace(/[?#].*$/, '');
-  y = block(originalUrl, metaFont, linkColor, padding, y + 7, contentWidth, Infinity, 29) + 18;
+  y = block(originalUrl, metaFont, linkColor, padding, y + 4, contentWidth, Infinity, 29) + 12;
   together.push([finalLine, y]);
 
   const notesStart = y;
@@ -358,19 +361,21 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     const briefTop = y;
     const inset = padding + 20;
     const briefWidth = right - inset - 15;
-    put(finding ? 'The Actual Truth' : 'In brief', labelFont, linkColor, inset, y + 15);
-    y = block(finding?.report || fact.summary, `600 32px ${sans}`, ink, inset, y + 53, briefWidth, 4, 40);
-    if (finding) {
-      const [href, title] = finding.links[0];
+    const note = reading?.note;
+    put(finding ? 'The Actual Truth' : note?.label || 'In brief', labelFont, linkColor, inset, y + 11);
+    y = block(finding?.report || note?.text || fact.summary, `600 30px ${sans}`, ink, inset, y + 44, briefWidth, 4, 36);
+    const source = finding?.links[0] || (note?.sources[0] && [note.sources[0].url, note.sources[0].title]);
+    if (source) {
+      const [href, title] = source;
       const sourceX = inset + measure('Source', metaFont) + 13;
       const available = briefWidth - (sourceX - inset);
       ctx.font = metaFont;
       const sourceText = lineWrap(ctx, title, available, 2).truncated ? new URL(href).hostname : title;
-      y += 7;
+      y += 4;
       put('Source', metaFont, muted, inset, y);
       y = block(sourceText, metaFont, linkColor, sourceX, y, available, 2, 31);
     }
-    y += 16;
+    y += 12;
     fills.push({x: padding, y: briefTop, w: contentWidth, h: y - briefTop, color: panel});
     fills.push({x: padding, y: briefTop, w: 5, h: y - briefTop, color: '#9f84c0'});
   }
@@ -381,21 +386,25 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     const judgment = christianJudgment(teaching.verdict, saved?.content_harm?.level ?? fact?.content_harm.level);
     const verse = scriptureExcerpt(signal.scripture.reference);
     const verdict = judgment ? `${judgment.latin} · ${judgment.label}` : verdictLabels[teaching.verdict];
-    y += 20;
+    y += 14;
     put('White Jesus says', labelFont, ink, padding, y);
     put(verdict, metaFont, muted, right - measure(verdict, metaFont), y + 2);
-    const wording = verse ? `“${verse.quote}”` : `Teaching summary · ${signal.scripture.teaching}`;
-    y = block(wording, `400 30px ${verse ? serif : sans}`, ink, padding, y + 38, contentWidth, verse ? Infinity : 3, 36);
-    y = block(verse ? `${verse.label} (WEB)` : signal.scripture.reference, metaFont, linkColor, padding, y + 5, contentWidth, 2, 29);
+    y = block(signal.behavior, `600 26px ${sans}`, ink, padding, y + 34, contentWidth, 2, 30);
+    const wording = verse ? `“${verse.quote}”` : signal.scripture.teaching;
+    y = block(wording, `400 28px ${verse ? serif : sans}`, ink, padding, y + 3, contentWidth, verse ? Infinity : 3, 33);
+    y = block(verse ? `${verse.label} (WEB)` : signal.scripture.reference, metaFont, linkColor, padding, y + 2, contentWidth, 2, 28);
+    if (signal.application && signal.application !== signal.behavior) {
+      y = block(cleanText(signal.application), metaFont, muted, padding, y + 4, contentWidth, 3, 29);
+    }
   }
   const host = window.location.hostname;
   const reviewHost = host.endsWith('.trycloudflare.com') ? host : 'truthsorta.com';
   const archiveID = kind === 'comment' ? options.parent?.id : post.id;
   const reviewUrl = archiveID ? `${reviewHost}/#post-${archiveID}` : options.rank ? `${reviewHost}/#hall-of-claims` : undefined;
   if (reviewUrl && saved) {
-    y += 20;
+    y += 14;
     fills.push({x: padding, y, w: contentWidth, h: 2, color: rule});
-    y += 16;
+    y += 12;
     const footerLabel = !archiveID ? 'Hall of Claims' : kind === 'comment' ? 'Parent post and replies' : 'Review and sources';
     put(footerLabel, labelFont, ink, padding, y);
     const urlWidth = measure(reviewUrl, metaFont);

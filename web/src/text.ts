@@ -15,8 +15,16 @@ export function cleanText(value: string): string {
   );
 }
 
+export function safeUrl(value?: string | null): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
+  } catch { return undefined; }
+}
+
 /** Match harmless typography differences, retaining offsets in the original. */
-export function anchoredEvidenceRanges(text: string, excerpt: string): [number, number][] {
+export function anchoredEvidenceRanges(text: string, excerpt: string, include?: (range: [number, number]) => boolean): [number, number][] {
   const value = cleanText(excerpt).trim();
   if (!value) return [];
   const literal = value.split(/\s+/).map(part =>
@@ -24,7 +32,8 @@ export function anchoredEvidenceRanges(text: string, excerpt: string): [number, 
   ).join('\\s+');
   const prefix = letterOrNumber.test(value[0]) ? '(?<![\\p{L}\\p{N}_])' : '';
   const suffix = letterOrNumber.test(value.at(-1)!) ? '(?![\\p{L}\\p{N}_])' : '';
-  const matches = [...text.matchAll(new RegExp('(?=(' + prefix + literal + suffix + '))', 'giu'))];
+  const matches = [...text.matchAll(new RegExp('(?=(' + prefix + literal + suffix + '))', 'giu'))]
+    .filter(match => !include || include([match.index!, match.index! + match[1].length]));
   const spans = (rows: RegExpMatchArray[]) => rows.map(match => [match.index!, match.index! + match[1].length] as [number, number]);
   if (matches.length === 1) return spans(matches);
   const exact = matches.filter(match => match[1] === value);

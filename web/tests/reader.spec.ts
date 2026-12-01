@@ -139,7 +139,8 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   const stats = await mockAPI(page, options);
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
-  await page.getByRole('button', { name: 'How this feed works', exact: true }).click();
+  await page.getByRole('button', { name: 'About the scores', exact: true }).click();
+  await page.getByRole('dialog').getByText('Saved reviews', {exact: true}).click();
   await page.getByRole('button', { name: 'Regrade saved scores', exact: true }).click();
   await expect.poll(() => stats.regradeCalls).toBe(2);
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
@@ -159,20 +160,18 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   await noOverflow(page);
 });
 
-test('known content scores stay visible while factual risk remains unresolved', async ({ page }, info) => {
+test('unresolved factual risk shows the reading and keeps the zero out of the headline', async ({ page }, info) => {
   await mockAPI(page, { unverified: true });
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const meter = page.getByTestId('harm-meter').first();
-  await expect(meter).toContainText('Content only');
-  await expect(meter).toContainText('0/100');
-  await expect(meter).toHaveAttribute('aria-label', /factual risk unresolved/);
+  await expect(meter).toHaveText('Assessment limits');
+  await expect(meter).not.toContainText('0/100');
   await meter.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading', { name: 'Factual risk unresolved' })).toBeVisible();
-  await expect(dialog.locator('.detail-score')).toContainText('0');
-  await expect(dialog.getByText('CONTENT HARM', {exact: true})).toBeVisible();
-  await dialog.getByText('Score calculation', {exact: true}).click();
+  await expect(dialog.getByRole('heading', { name: 'Assessment limits' })).toBeVisible();
+  await expect(dialog.locator('.detail-score')).toHaveCount(0);
+  await dialog.getByText('What was assessed', {exact: true}).click();
   await expect(dialog.getByText('Evidence gap · Risk unresolved.', {exact: true})).toBeVisible();
   await dialog.locator('.evidence-gap').scrollIntoViewIfNeeded();
   await page.screenshot({path: info.outputPath('unresolved-risk.png')});
@@ -295,7 +294,9 @@ test('all hundred comments get a queued review and details work', async ({ page 
   const meter = page.getByTestId('comment').first().getByTestId('harm-meter');
   if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByRole('dialog').getByText('An expression of personal opinion, not a claim of fact.')).toBeVisible();
+  const lead = page.getByRole('dialog').getByRole('region', {name: 'Review at a glance'});
+  await expect(lead).toContainText('This fixture represents targeted abusive language.');
+  await expect(lead.locator('blockquote')).toContainText('Comment ');
   await noOverflow(page);
   await page.screenshot({ path: info.outputPath('comment-review.png') });
   await page.getByRole('button', { name: 'Close review' }).click();
@@ -357,7 +358,7 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
   await dialog.getByRole('button', { name: /Claims and sources/ }).press('Enter');
   await expect(dialog.getByRole('region', { name: 'Detailed fact check' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(dialog.locator('.fact-explanation > summary')).toBeFocused();
+  await expect(dialog.locator('#review-facts').locator('summary, button, a').first()).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0); await expect(meter).toBeFocused();
   await noOverflow(page);
@@ -459,7 +460,7 @@ test('pending comments stay hidden until harm is identified', async ({ page }) =
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   options.delay = 2500;
   await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
-  await expect(page.getByText('No reviewed comments with identified harm.')).toBeVisible();
+  await expect(page.getByText('Awaiting 2 reviews.')).toBeVisible();
   await expect(page.getByTestId('comment')).toHaveCount(0);
   await expect(page.getByTestId('comment')).toHaveCount(2);
 });
@@ -469,6 +470,7 @@ test('routine, benign, uncertain and failed comments are excluded with honest co
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
+  await page.getByText('First 100 replies · Highest harm first').click();
   await expect(page.getByText('6 retrieved · 2 routine replies skipped · 2 without identified harm')).toBeVisible();
   await expect(page.getByTestId('comment')).toHaveCount(1);
   await expect(page.getByTestId('comment')).toContainText('Harmful targeted campaign');
@@ -481,7 +483,7 @@ test('routine, benign, uncertain and failed comments are excluded with honest co
   await expect(findings.locator('.finding-card').first()).not.toBeVisible();
   await findings.getByText('Harm findings', {exact: false}).click();
   await expect(findings.getByText('harassment campaign', { exact: true })).toBeVisible();
-  await expect(findings.getByText('A call to mobilize harassment; participation is not established.')).toBeVisible();
+  await expect(findings.getByText('The passage calls for people to take part in harassment.')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Review limitations' })).toBeVisible();
   await findings.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('contextual-findings.png') });
@@ -494,19 +496,19 @@ test('completed high-harm image reply appears before an older lower-harm text re
   imageReview.fact_check!.summary = 'A racialized caricature and degrading captions target Black women.';
   imageReview.fact_check!.content_harm.findings[0] = {
     ...imageReview.fact_check!.content_harm.findings[0], evidence_from: 'image',
-    target: 'Black women', excerpt: 'The caricature and embedded stereotype.',
+    target: 'Black women', excerpt: 'The caricature and embedded stereotype.', explanation: imageReview.fact_check!.summary,
   };
   const stats = await mockAPI(page, {imageReply: true, savedReads: true, savedReviews: {'801': imageReview}});
   await page.goto('/');
   await page.getByRole('button', {name: 'Show first 100 comments'}).first().click();
-  await expect(page.getByText('From the first 100 · Highest harm first')).toBeVisible();
+  await expect(page.getByText('First 100 replies · Highest harm first')).toBeVisible();
   const comments = page.getByTestId('comment');
   await expect(comments).toHaveCount(2);
   await expect(comments.first()).toContainText('@reader2');
   await expect(comments.first().getByRole('link', {name: 'Open full-size image'})).toBeVisible();
   const notes = comments.first().locator('.rank-comment-review');
   await expect(notes.locator('.rank-targets')).toHaveText('Targets Black women');
-  await expect(notes.locator('.rank-comment-facts')).toHaveText('A racialized caricature and degrading captions target Black women.');
+  await expect(notes.locator('.card-reading')).toContainText('Framing in the attachment A racialized caricature and degrading captions target Black women.');
   await expect(notes).toContainText('The caricature and embedded stereotype.');
   await expect(comments.nth(1)).toContainText('@reader1');
   expect(stats.reviews).toHaveLength(0);

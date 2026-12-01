@@ -46,6 +46,34 @@ def test_archive_recaps_keep_missing_scores_separate_and_preserve_public_records
         assert db.execute("SELECT * FROM results ORDER BY key").fetchall() == original
 
 
+def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
+    store = ReviewRegistry()
+    first = trump(
+        600, "The they this. They say ILLEGALS, dumocrats, radicals and Biden’s. "
+        "He met with Starmer at the Golf Course and spoke about tariffs. biden https://example.org/illegals www.example.org/biden @radicals",
+        "2026-11-23T10:00:00Z",
+    )
+    second = trump(
+        601, "THE the they this. Illegals and DUMOCRATS; radicals and Biden. "
+        "We met Starmer by the Course, and starmer discussed TARIFFS.",
+        "2026-11-25T10:00:00Z",
+    )
+    outside_window = trump(602, "biden Biden ilLegals", "2026-08-01T10:00:00Z")
+    link_only = trump(603, "https://example.org/illegals @Biden", "2026-11-26T10:00:00Z")
+    unrelated = item(604, "other", text="dumocrats radicals illegals")
+    comment = item(605, "realDonaldTrump", text="Biden radicals radicals")
+    save(store, first, verdict="disputed")
+    store.observe([observed_input(p) for p in (second, outside_window, link_only, unrelated)])
+    store.observe([observed_input(comment, first)])
+
+    usage = TestClient(create_app()).get("/editorial").json()["word_usage"]
+    assert usage["text_posts"] == 2
+    assert [(t["label"], t["count"]) for t in usage["terms"]] == [
+        ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("illegals", 2),
+        ("radicals", 2), ("tariffs", 2),
+    ]
+
+
 def test_archive_routes_reject_changed_reviews_and_non_posts():
     store = ReviewRegistry()
     older = trump(110, "The Nasdaq advanced by 3.5% last Friday.", "2026-11-20T11:00:00Z")
@@ -91,6 +119,7 @@ def test_similar_claims_link_with_a_distinct_label_and_keep_numeric_anchors():
 def test_saved_feed_filters_before_paging_and_includes_zero_and_unverified_claims():
     store = ReviewRegistry()
     save(store, item(900), verdict="opinion")
+    save(store, item(602), verdict="unverifiable", score=90, research="incomplete")
     save(store, item(601), verdict="unverifiable", score=0)
     save(store, item(600), verdict="satire", score=85)
     save(store, item(599), verdict="supported", score=14)
@@ -99,11 +128,60 @@ def test_saved_feed_filters_before_paging_and_includes_zero_and_unverified_claim
     api = TestClient(create_app())
 
     first = api.get("/editorial/feed?limit=1").json()
+    assert api.get("/editorial/posts/602").status_code == 404
     assert [row["item"]["id"] for row in first["items"]] == ["601"]
     assert first["items"][0]["review"]["harm"]["score"] == 0
     rest = api.get("/editorial/feed?max_id=" + first["next_cursor"]).json()
     assert [row["item"]["id"] for row in rest["items"]] == ["599", "500"]
     assert rest["next_cursor"] is None
     high = api.get("/editorial/feed?filter=high_harm").json()
-    assert [row["item"]["id"] for row in high["items"]] == ["600", "500"]
+    assert [row["item"]["id"] for row in high["items"]] == ["500"]
     assert api.get("/editorial/feed?filter=other").status_code == 422
+
+
+def test_claims_feed_distinguishes_visual_descriptions_from_assertions():
+    from app.review_models import FactReview
+    from test_reader import SOURCE, detailed_harm, fact_content
+
+    store = ReviewRegistry()
+    snapshots = [
+        ("708", "", "The image depicts two officials next to an aircraft.", False),
+        ("707", "", "The banner reads “APEC CHINA 2026 SHENZHEN IN ACTION”.", False),
+        ("706", "https://example.com/photo", "The aircraft fuselage displays the US flag.", False),
+        ("705", "The new aircraft", "The photograph shows the new aircraft on a runway.", False),
+        ("704", "", "Howard Lutnick asserts that GDP was revised up from 3.4% to 4.3%.", True),
+        ("703", "", "The headline states that the bridge was closed for two years.", True),
+        ("702", "The new bridge cost $4 million.", "The bridge cost $4 million.", True),
+        ("701", "This is a photo of a gold airplane model.", "The photo shows a gold airplane model.", False),
+        ("700", "", "The new airport opened in 2024.", True),
+    ]
+    for post_id, text, claim, _ in snapshots:
+        post = item(post_id).model_copy(update={"content_text": text})
+        post = type(post).model_validate({
+            **post.model_dump(),
+            "media_attachments": [{"type": "image", "url": f"https://example.com/{post_id}.jpg"}],
+        })
+        body = observed_input(post)
+        store.observe([body], [post])
+        fact = FactReview(**fact_content(content_harm=detailed_harm(images=True, score=0), claims=[{
+            "claim": claim, "verdict": "supported", "explanation": "Cached fixture.", "source_urls": [SOURCE],
+        }]), model="fixture", checked_at="2026-11-26T10:00:00Z", verification_method="web_sources",
+            sources_checked=True, images_included=1, latency_ms=1,
+            screenshot_transcripts=[{
+                "image_index": 0, "speaker": "@fixture", "text": claim + "\n[unclear]", "uncertain": True,
+            }] if post_id == "700" else [])
+        key = f"fixture:image:{post_id}"
+        assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+        store.remember(body, key)
+
+    api = TestClient(create_app())
+    first = api.get("/editorial/feed?filter=claims&limit=2").json()
+    assert [row["item"]["id"] for row in first["items"]] == ["704", "703"]
+    second = api.get("/editorial/feed?filter=claims&max_id=" + first["next_cursor"]).json()
+    assert [row["item"]["id"] for row in second["items"]] == ["702", "700"]
+    for post_id, _, _, expected in snapshots:
+        archive = api.get(f"/editorial/posts/{post_id}").json()
+        assert archive["review"]["has_post_claim"] is expected
+        assert archive["review"]["harm"]["score"] == 0
+        fact = api.get(f"/reviews/{post_id}").json()
+        assert fact["has_post_claim"] is expected

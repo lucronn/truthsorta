@@ -1,11 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ImageDown } from 'lucide-react';
+import { ArrowUpRight, ImageDown } from 'lucide-react';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
 import { Avatar, TextContent, Verified } from './PostContent';
 import { shareReceipt } from './receipt';
+import { factBrief, groundedFindings, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
+import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
 import './ranked-card.css';
 
@@ -28,11 +30,11 @@ const targetCategories = new Set([
   'harassment_campaign', 'hate_slur', 'incitement', 'scapegoating',
 ]);
 
-export function identifiedTargets(review?: Review | null): string[] {
+export function identifiedTargets(item: Post, review?: Review | null): string[] {
   const targets = new Map<string, string>();
-  for (const finding of review?.fact_check?.content_harm.findings || []) {
+  for (const finding of groundedFindings(item, review)) {
     const target = finding.target?.trim();
-    if (target && finding.status === 'identified' && targetCategories.has(finding.category)) {
+    if (target && targetCategories.has(finding.category)) {
       targets.set(target.toLowerCase(), target);
     }
   }
@@ -49,32 +51,43 @@ export function CardTargets({ targets }: { targets: string[] }) {
   </p>;
 }
 
+export function CardReading({ item, review, preferClaims = false }: { item: Post; review: Review; preferClaims?: boolean }) {
+  const note = reviewReading(item, review).note;
+  const fact = review.fact_check;
+  const claim = fact && (preferClaims || !note) ? factBrief(fact, review).shown[0] : undefined;
+  const label = claim ? {supported: 'Supported', mixed: 'Mixed evidence', disputed: 'Correction'}[claim.verdict] : note?.label;
+  const text = claim?.report || note?.text;
+  if (!text) return null;
+  const links = claim?.links || note?.sources.slice(0, 2).map(source => [source.url, source.title]);
+  return <div className="card-reading">
+    <p>{label && <strong>{label} </strong>}{text}</p>
+    {!!links?.length && <ul aria-label="Sources for this finding">{links.map(([url, title]) =>
+      <li key={url}><a href={url} target="_blank" rel="noreferrer">{title}<ArrowUpRight size={12} aria-hidden="true" /></a></li>)}</ul>}
+  </div>;
+}
+
 export function itemSourceUrl(item: Post) {
   const acct = item.account.acct || item.account.username || 'unknown';
   return safeUrl(item.url) || `https://truthsocial.com/@${encodeURIComponent(acct)}/posts/${encodeURIComponent(item.id)}`;
 }
 
-export function CardHeader({ children }: { children?: ReactNode }) {
-  return <header className="rank-capture-header">
-    <span className="rank-capture-brand"><img src="/brand/truthsorta-mark.svg" alt="" />TruthSorta</span>
-    {children}
-  </header>;
-}
-
-export function CardAuthor({ item, inlineDate = false, headingLevel = 3 }: {
-  item: Post; inlineDate?: boolean; headingLevel?: 2 | 3 | 4;
+export function CardAuthor({ item, headingLevel = 3, rank, permalink }: {
+  item: Post; headingLevel?: 2 | 3 | 4; rank?: number; permalink?: string;
 }) {
   const acct = item.account.acct || item.account.username;
   const Heading = headingLevel === 2 ? 'h2' : headingLevel === 4 ? 'h4' : 'h3';
-  const timestamp = item.created_at && <time dateTime={item.created_at}>{stamp(item.created_at)}</time>;
+  const date = item.created_at && stamp(item.created_at);
+  const timestamp = date && <time dateTime={item.created_at}>{date}</time>;
   const handle = acct && <a href={`https://truthsocial.com/@${encodeURIComponent(acct)}`} target="_blank" rel="noreferrer">@{acct}</a>;
   return <div className="ranked-author">
     <Avatar account={item.account} />
     <div>
-      <div><Heading>{item.account.display_name || acct || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
-      {inlineDate ? <div className="rank-author-meta">{handle}{timestamp}</div> : handle}
+      <div>{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
+        <Heading>{item.account.display_name || acct || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
+      <div className="rank-author-meta">{handle}
+        {timestamp && (permalink ? <a href={permalink} aria-label={`Open post from ${date}`}>{timestamp}</a> : timestamp)}
+      </div>
     </div>
-    {!inlineDate && timestamp}
   </div>;
 }
 
@@ -91,12 +104,15 @@ export function CardTeaching({ review }: { review: Review }) {
   const assessment = review.christlike;
   const verdict = assessment?.verdict;
   if (!verdict || verdict === 'unclear' && assessment.evidence_note) return null;
-  const scripture = leadingChristianObservation(assessment.signals)?.scripture;
+  const observation = leadingChristianObservation(assessment.signals);
+  const scripture = observation?.scripture;
   const verse = scripture && scriptureExcerpt(scripture.reference);
   const url = verse?.url || safeUrl(scripture?.url);
   const reference = verse?.label || scripture?.reference;
   const judgment = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
-  const status = judgment ? `Judgment: ${judgment.label}` : 'No clear comparison';
+  const status = judgment?.label || 'No clear comparison';
+  const reading = observation && (observation.application.length <= 150 || observation.behavior === scripture?.reference
+    ? observation.application : observation.behavior);
   return <section className={`rank-teaching${scripture ? '' : ' rank-teaching-empty'}`} aria-label="Christian teaching" data-testid="ranked-teaching">
     <div className="rank-teaching-heading">
       <h4>White Jesus says</h4>
@@ -105,18 +121,30 @@ export function CardTeaching({ review }: { review: Review }) {
         <span>{status}</span>
       </span>
     </div>
+    {reading && <p className="rank-teaching-reading">{observation?.source === 'image' && 'Shared image · '}{reading}</p>}
     {scripture && <dl className="rank-scripture-row">
       <dt>{url ? <a href={url} target="_blank" rel="noreferrer">{reference}</a> : reference}
         {verse && <small title="World English Bible Classic">WEB</small>}
       </dt>
-      <dd>{verse ? <q cite={url}>{verse.quote}</q> : <span>Teaching summary · {shortenSummary(scripture.teaching, 120)}</span>}</dd>
+      <dd>{verse ? <q cite={url}>{verse.quote}</q> : <span>Teaching summary · {scripture.teaching}</span>}</dd>
     </dl>}
   </section>;
 }
 
-export function CardShareImage({ item, review, kind, parent, rank, ranking }: {
+type CardActionProps = {
   item: Post; review?: Review | null; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
-}) {
+};
+
+export function CardActions({ onOpen, children, ...card }: CardActionProps & { onOpen: () => void; children?: ReactNode }) {
+  return <div className="rank-card-footer">
+    {children}
+    {card.review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}>Review &amp; sources</button>}
+    <CardShareImage {...card} />
+    <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={`View original ${card.kind}`}>Original<ArrowUpRight size={14} aria-hidden="true" /></a>
+  </div>;
+}
+
+function CardShareImage({ item, review, kind, parent, rank, ranking }: CardActionProps) {
   const [sharing, setSharing] = useState(false);
   const [failed, setFailed] = useState(false);
   const inFlight = useRef(false);

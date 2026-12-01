@@ -11,9 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .budget import work_budget
 from .errors import ServiceError
 from .models import StatusID
-from .review import review_key, saved_review, compose_saved_review
+from .review import compose_saved_review, lookup_saved_fact
 from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
-from .review_models import FactReview, ItemReview, ReviewRequest
+from .review_models import ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
 from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES
 from .settings import get_settings, get_openai_review_fallback, get_review_candidates, get_review_settings
@@ -65,23 +65,12 @@ class ReviewQueue(ReviewRegistry):
                 body = self.observed(item_id)
                 # Reuse bindings across provider changes and recover completed
                 # results even if a process stopped before writing the binding.
-                found = self.lookup(body)
+                found = lookup_saved_fact(self, body)
                 key = input_key(body)
-                if not found:
-                    keys = [key, review_key(body)]
-                    saved = self.read_many(keys, FactReview, "sourced-review")
-                    found = next(((k, saved[k]) for k in keys if k in saved), None)
                 if found:
                     if submit:
                         self.remember(body, found[0])
-                    try:
-                        reviewed = saved_review(item_id, store=self)
-                    except ServiceError as exc:
-                        if exc.code != "cached_review_missing" or submit:
-                            raise
-                        # An identical item can share an alias without a binding;
-                        # serve the committed result without mutating the registry.
-                        reviewed = compose_saved_review(body, found[1].value)
+                    reviewed = compose_saved_review(body, found[1].value, persist_grade=submit, grade_store=self)
                     result[item_id] = ReviewState(status="done", result=reviewed)
                     continue
                 with self._connection(write=submit) as db:

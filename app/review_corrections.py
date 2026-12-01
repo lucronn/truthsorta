@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 from .review_models import DetailedHarm, FactReview, ReviewRequest
 from .text import clean_text, unique_evidence_range
@@ -21,6 +22,24 @@ _CHECKED_ANCHORS = {
         "until We-The-People are finally satisfied that the Fraudulent Midterm Elections have been fully and properly addressed",
     ),
 }
+
+# Earlier reviews used opinion/satire even when their written assessment
+# explicitly recorded that the inspected item made no factual assertion.
+_NO_ASSERTION = re.compile(
+    r"(?:^|[.!?]\s+)(?:(?:the|this) (?:post|item|image|caption)|it) "
+    r"(?:(?:contains|makes|presents) no (?:checkable |verifiable |substantive )?factual (?:claims?|assertions?)"
+    r"|is (?:a|an) [^.,!?\n]{1,60}, not a (?:checkable |verifiable |substantive )?factual (?:claim|assertion))"
+    r"[.!?](?:\s|$)", re.I)
+
+
+def _assessed_no_assertion(body: ReviewRequest, fact: FactReview) -> bool:
+    if fact.fact_check_status is not None or not _NO_ASSERTION.search(fact.explanation):
+        return False
+    if body.media_present or body.image_urls:
+        if not (body.image_urls and fact.images_included and fact.content_harm.images_assessed):
+            return False
+    wording = re.sub(r"https?://\S+", "", body.text, flags=re.I).strip()
+    return bool(body.image_urls and fact.content_harm.images_assessed or wording and wording.casefold() != "rt:")
 
 
 def repair_checked_anchor(body: ReviewRequest, fact: FactReview) -> FactReview:
@@ -45,8 +64,8 @@ def presidential_verdict(body: ReviewRequest, fact: FactReview) -> FactReview:
         return fact
     nonfactual = {"opinion", "satire"}
     if not fact.claims:
-        if fact.fact_check_status == "no_verifiable_claim":
-            return fact.model_copy(update={"verdict": "no_verifiable_claim"})
+        if fact.fact_check_status == "no_verifiable_claim" or fact.verdict in nonfactual and _assessed_no_assertion(body, fact):
+            return fact.model_copy(update={"verdict": "no_verifiable_claim", "fact_check_status": "no_verifiable_claim"})
         if fact.verdict in nonfactual:
             return fact.model_copy(update={
                 "verdict": "unverifiable",

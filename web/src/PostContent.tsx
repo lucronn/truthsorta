@@ -39,9 +39,9 @@ export function AnnotationKey({ passages }: { passages: Passage[] }) {
   )}<span>Extreme</span></div><p>Outlines identify the kind of finding. Fill color runs from yellow for the lowest risk to red for high risk and orange for extreme risk. Open a highlight to see every category that applies. Dashed outlines mark possible harm or unresolved claims.</p></details>;
 }
 
-export function ImageEvidence({ entry, compact = false }: { entry?: ReviewEntry; compact?: boolean }) {
+export function ImageEvidence({ entry, compact = false, caption = '' }: { entry?: ReviewEntry; compact?: boolean; caption?: string }) {
   const fact = entry?.result?.fact_check;
-  const passages = imageEvidencePassages(fact);
+  const passages = imageEvidencePassages(fact, caption);
   if (!passages.length) return null;
   const visible = compact ? [passages.find(p => p.findings[0].finding.status === 'identified') || passages[0]] : passages;
   return <div className="post-copy rank-attachment-note">
@@ -107,7 +107,7 @@ export function Media({ post, entry, hideHighlights = false, hideImageEvidence =
     const src = safeUrl(m.url || m.preview_url);
     return m.type === 'video' || m.type === 'gifv' ? <video key={m.id || i} controls playsInline preload="none" poster={safeUrl(m.preview_url)} src={src} aria-label={m.description || 'Post video'} /> : m.type === 'image' ? <a key={m.id || i} href={src} target="_blank" rel="noreferrer" aria-label="Open full-size image"><img src={safeUrl(m.preview_url) || src} alt={m.description || 'Image attached to the post'} loading="lazy" referrerPolicy="no-referrer" /></a> : <a className="media-link" href={src} key={m.id || i} target="_blank" rel="noreferrer">View attachment <ArrowUpRight aria-hidden="true" size={16} /></a>;
     })}</div>
-    {!hideHighlights && !hideImageEvidence && <ImageEvidence entry={entry} />}
+    {!hideHighlights && !hideImageEvidence && <ImageEvidence entry={entry} caption={post.content_text} />}
     {transcripts.map((transcript, index) => <section className="screenshot-transcript" key={`${transcript.image_index}-${index}`} aria-label={screenshotAttribution(transcript)}>
       <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
       <TextContent text={transcript.text} entry={hideHighlights ? undefined : entry} screenshot={transcript} />

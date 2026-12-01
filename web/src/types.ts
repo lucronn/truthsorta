@@ -35,7 +35,7 @@ export interface ChristianAlignmentAssessment {
   rubric_version: string;
   evidence_note?: string | null;
 }
-export interface Review { has_post_claim?: boolean | null; highlight_recheck_required?: boolean; christlike?: ChristianAlignmentAssessment | null; harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
+export interface Review { has_scored_evidence?: boolean; has_post_claim?: boolean | null; highlight_recheck_required?: boolean; christlike?: ChristianAlignmentAssessment | null; harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
 export interface ReviewInput { item_id?: string; post_id?: string; text: string; context: string; image_urls: string[]; item_type: 'post' | 'comment'; media_present: boolean; related_comments: RelatedComment[]; use_cache?: boolean; regrade_only?: boolean }
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
 export interface CommenterPattern { kind: 'claim_driven' | 'lower_harm_replies' | 'targeted_abuse' | 'recurring_harm'; count: number }
@@ -44,7 +44,7 @@ export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: Ran
 
 export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim' }
 export interface PatternCount { label: string; count: number }
-export interface RecapWeek { starts_on: string; observed: number; reviewed: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
+export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
 export interface WordUsage { text_posts: number; terms: PatternCount[] }
 export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null }
 export interface ArchivedPost { item: Post; review: Review }

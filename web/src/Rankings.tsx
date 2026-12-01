@@ -4,13 +4,12 @@ import { editorialTags, postTags, type EditorialTag } from './Editorial';
 import { RankedCard, stamp } from './RankedCard';
 import { fetchRankings, reviewKey, reviews } from './api';
 import { commenterBadges } from './commenterBadges';
-import { completedReview } from './reviewStatus';
+import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
 import type { ArchiveCallback, Post, Rankings, ReviewEntry } from './types';
 
 const tabs = ['untruthful', 'harmful', 'commenters'] as const;
 type Tab = typeof tabs[number];
 const tabLabels = { untruthful: 'Pravda', harmful: 'Harmful posts', commenters: 'Commenters' };
-const titles = { untruthful: 'The receipts disagree', harmful: 'Most harmful posts', commenters: 'Most harmful comments' };
 const countFormat = new Intl.NumberFormat();
 
 export function RankingsView({ entries, callbacks, onDetails }: {
@@ -38,7 +37,10 @@ export function RankingsView({ entries, callbacks, onDetails }: {
   }
   useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; }; }, []);
   const rows = data ? (tab === 'untruthful' ? data.untruthful_posts : tab === 'harmful' ? data.harmful_posts : data.commenters)
-    .filter(row => completedReview(row.review)) : [];
+    .filter(({item, review}) => {
+      if (!completedReview(review) || !displayHarm(review, reviewReading(item, review))?.score) return false;
+      return tab !== 'untruthful' || factBrief(review.fact_check, review).checked.some(claim => claim.verdict === 'mixed' || claim.verdict === 'disputed');
+    }) : [];
   const labels = new Map(rows.map(row => [row.item.id, tab === 'commenters' ? [] : postTags(row.item, callbacks?.[row.item.id])]));
   const available = editorialTags.filter(value => rows.some(row => labels.get(row.item.id)?.includes(value)));
   const selectedTag = tag && available.includes(tag) ? tag : null;
@@ -55,17 +57,14 @@ export function RankingsView({ entries, callbacks, onDetails }: {
       if (event.key === 'ArrowLeft') next = tabs[(index + tabs.length - 1) % tabs.length];
       if (event.key === 'Home') next = tabs[0]; if (event.key === 'End') next = tabs[2];
       if (next) { event.preventDefault(); selectTab(next); document.getElementById(`ranking-tab-${next}`)?.focus(); }
-    }}>{tabLabels[value]}</button>)}</div>
+    }}>{tabLabels[value]}{value === 'untruthful' && <small>Fact checks</small>}</button>)}</div>
     <div id="ranking-results" role="tabpanel" aria-labelledby={`ranking-tab-${tab}`}>
-      <div className="ranking-section-heading">
-        <div><h2>{titles[tab]}</h2>
-          {data && <p aria-live="polite">
-            {selectedTag ? `${shown.length} of ${rows.length} ranked posts · ${selectedTag}` : `${rows.length} ranked ${rankedNoun}${rows.length === 1 ? '' : 's'}`}
+      <div className="ranking-tools">
+          {data && <p className="ranking-sample" aria-live="polite">
+            {selectedTag ? `${shown.length} of ${rows.length} ranked posts` : `${rows.length} ranked ${rankedNoun}${rows.length === 1 ? '' : 's'}`}
             {reviewedCount !== undefined && ` · ${countFormat.format(reviewedCount)} ${reviewedNoun}${reviewedCount === 1 ? '' : 's'} reviewed`}
           </p>}
-        </div>
         <button className="icon-button" aria-label="Refresh saved rankings" title="Refresh saved rankings" onClick={load} disabled={loading}><RefreshCw size={18} aria-hidden="true" className={loading ? 'spin' : ''} /></button>
-      </div>
       {data && <details className="ranking-method">
         <summary>Method and coverage</summary>
         {coverage && <dl className="ranking-coverage" aria-label="Review coverage">
@@ -83,15 +82,15 @@ export function RankingsView({ entries, callbacks, onDetails }: {
         {coverage?.oldest_post && coverage?.newest_post && <p>Posts observed from {stamp(coverage.oldest_post)} to {stamp(coverage.newest_post)}.</p>}
         <p>Updated <time dateTime={data.generated_at}>{new Date(data.generated_at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}</time></p>
       </details>}
-      {loading && !data && <div className="rankings-loading" role="status"><LoaderCircle size={22} className="spin" /><span>Opening the Hall of Claims…</span></div>}
-      {error && <div className="feed-error" role="alert"><Info size={22} /><h3>The Hall of Claims couldn’t be loaded.</h3>{data && <p>Showing the last loaded list.</p>}<button className="secondary-button" onClick={load}>Try again</button></div>}
+      </div>
+      {loading && !data && <div className="rankings-loading" role="status"><LoaderCircle aria-hidden="true" size={22} className="spin" /><span>Loading rankings…</span></div>}
+      {error && <div className="feed-error" role="alert"><Info aria-hidden="true" size={22} /><h2>The Hall of Claims couldn’t be loaded.</h2>{data && <p>Showing the last loaded list.</p>}<button className="secondary-button" onClick={load}>Try again</button></div>}
       {!!available.length && <div className="editorial-tags rank-tag-filters" role="group" aria-label="Editorial tags">
-        <button aria-pressed={!selectedTag} onClick={() => setTag(null)}>All tags</button>
-        {available.map(value => <button key={value} aria-pressed={selectedTag === value} onClick={() => setTag(value)}>{value}</button>)}
+        {available.map(value => <button key={value} aria-pressed={selectedTag === value} onClick={() => setTag(selectedTag === value ? null : value)}>{value}</button>)}
       </div>}
-      {changed && <p className="ranking-count" role="status">Refresh the rankings to include the updated review in the scores and ordering.</p>}
+      {changed && <p className="ranking-count" role="status">A review changed. Refresh to update the rankings.</p>}
       {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} tags={labels.get(row.item.id)} category={tab} onOpen={() => onDetails(row.item, row.parent || undefined)} />)}
-      {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen size={30} /><h3>No qualifying {tab === 'commenters' ? 'comments' : 'posts'} yet.</h3><p>{tab === 'untruthful' ? 'This list requires sourced disputed or mixed claims. Missing evidence does not count as falsehood.' : tab === 'commenters' ? 'Accounts appear here when a completed review identifies harm in a substantive comment from the first 100 replies.' : 'No completed Trump post review has identified harm in the saved sample.'}</p></div>}
+      {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen aria-hidden="true" size={30} /><h2>No qualifying {tab === 'commenters' ? 'comments' : 'posts'} yet.</h2><p>{tab === 'untruthful' ? 'No saved posts have a disputed or mixed claim backed by sources.' : tab === 'commenters' ? 'No reviewed replies in this sample qualified for the ranking.' : 'No saved post in this sample met the harm threshold.'}</p></div>}
     </div>
   </section>;
 }

@@ -12,6 +12,11 @@ const passages: Record<string, [reference: string, chapter: string, verse: numbe
   'Ephesians 4:29': ['Ephesians 4:29', 'EPH04', 29, 'Let no corrupt speech proceed out of your mouth'],
   '1 Thessalonians 5:18': ['1 Thessalonians 5:18', '1TH05', 18, 'In everything give thanks'],
   'Philippians 2:4': ['Philippians 2:4', 'PHP02', 4, 'each of you also to the things of others'],
+  'James 2:8-9': ['James 2:9', 'JAS02', 9, 'if you show partiality, you commit sin'],
+  'John 7:24': ['John 7:24', 'JHN07', 24, 'Don’t judge according to appearance, but judge righteous judgment.'],
+  '1 Corinthians 4:5': ['1 Corinthians 4:5', '1CO04', 5, 'judge nothing before the time, until the Lord comes'],
+  'Romans 12:15': ['Romans 12:15', 'ROM12', 15, 'Weep with those who weep.'],
+  'Romans 12:17': ['Romans 12:17', 'ROM12', 17, 'Repay no one evil for evil.'],
 };
 
 export function scriptureExcerpt(reference: string) {

@@ -21,7 +21,7 @@ from .images import image_identities
 from .models import HARM_ORDINAL, HarmScore
 from .review_assertions import SCREENSHOT_TRANSCRIPTION, display_fact_review, post_has_claim, transcripts_for_images
 from .review_corrections import correct_review_attribution, presidential_verdict
-from .review_evidence import anchor_findings, clean_review_input, needs_highlight_recheck
+from .review_evidence import anchor_findings, clean_review_input, has_scored_evidence, needs_highlight_recheck
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY, RHETORICAL_ANALYSIS
 from .review_models import FactReview, ItemReview, ReviewContent, ReviewRequest, VisualReviewContent, source_url
 from .review_registry import ReviewRegistry, input_key
@@ -361,9 +361,8 @@ def review_item(body: ReviewRequest) -> ItemReview:
             result.harm = composed.harm
             result.harm_composition = composed.composition
         if result.fact_check and result.harm:
-            identified = any(f.status == "identified" for f in result.fact_check.content_harm.findings)
-            factual_risk = result.harm_composition.factuality_risk > 0
-            show = result.harm.score > 0 and (identified or factual_risk)
+            result.has_scored_evidence = has_scored_evidence(body, result.fact_check, result.harm_composition)
+            show = result.harm.score > 0 and result.has_scored_evidence
             result.disposition = "show" if show else "hide"
             result.disposition_reason = "Identified harm or cited factuality risk." if show else "No evidenced harm identified in this review."
         if result.fact_check:
@@ -384,16 +383,26 @@ def _cached_fact(fact: FactReview) -> FactReview:
 def saved_review(item_id: str, *, historical: bool = False, store=None) -> ItemReview:
     """Read an immutable saved input and its current grade, with no provider work."""
     store = store or ReviewRegistry()
-    body = store.saved_input(item_id)
-    if not historical and input_key(store.observed(item_id)) != input_key(body):
-        raise ServiceError("review_content_changed")
-    found = store.lookup(body)
+    body = store.saved_input(item_id, current=not historical)
+    found = lookup_saved_fact(store, body)
     if not found:
         raise ServiceError("cached_review_missing")
-    return compose_saved_review(body, found[1].value)
+    return compose_saved_review(body, found[1].value, persist_grade=False, grade_store=store)
 
 
-def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade: bool = True) -> ItemReview:
+def lookup_saved_fact(store, body: ReviewRequest):
+    """Recover an exact committed result even before a worker writes its binding."""
+    found = store.lookup(body)
+    if found:
+        return found
+    for key in (input_key(body), review_key(body)):
+        row = store.read_many([key], FactReview, "sourced-review").get(key)
+        if row:
+            return key, row
+    return None
+
+
+def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade: bool = True, grade_store=None) -> ItemReview:
     """Render a saved result, including aliases whose item binding is not written yet."""
     fact = anchor_findings(body, correct_review_attribution(body, presidential_verdict(body, _cached_fact(fact))))
     if fact.provider == "local" and body.item_type == "comment":
@@ -403,15 +412,17 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
     harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                      categories=content.categories, rationale=content.rationale,
                      engine="heuristic" if fact.provider == "local" else "agent", model=fact.model, cached=True)
-    if persist_grade:
-        composed = composed_harm(harm, fact, speaker_context(body))
+    if persist_grade or grade_store is not None:
+        composed = composed_harm(harm, fact, speaker_context(body), store=grade_store, read_only=not persist_grade)
     else:
         from .harm_composition import compose_harm
         composed = compose_harm(harm, fact, speaker_context(body))
         composed.harm.cached = composed.composition.cached = True
         composed.composition.graded_at = None  # Derived on read; no persisted regrade took place.
-    show = composed.harm.score > 0 and (any(f.status == "identified" for f in content.findings) or composed.composition.factuality_risk > 0)
+    grounded = has_scored_evidence(body, fact, composed.composition)
+    show = composed.harm.score > 0 and grounded
     return ItemReview(christlike=christian_alignment(body, fact), harm=composed.harm, content_harm=harm,
+                      has_scored_evidence=grounded,
                       highlight_recheck_required=needs_highlight_recheck(body, fact),
                       has_post_claim=post_has_claim(body, fact) if body.item_type == "post" else None,
                       harm_composition=composed.composition, fact_check=display_fact_review(fact),

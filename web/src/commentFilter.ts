@@ -1,7 +1,7 @@
 import policy from '../../app/comment_policy.json';
 import type { Post, ReviewEntry } from './types';
 import { cleanText } from './text';
-import { completedReview } from './reviewStatus';
+import { completedReview, displayHarm, reviewReading } from './reviewStatus';
 
 export function routineReply(item: Post): boolean {
   if (item.media_attachments?.length) return false;
@@ -12,7 +12,8 @@ export function routineReply(item: Post): boolean {
   return !value || policy.phrases.includes(value);
 }
 
-export function showsHarm(entry?: ReviewEntry): boolean {
+export function reviewedCommentHarm(item: Post, entry?: ReviewEntry) {
   const review = entry?.result;
-  return completedReview(review) && review.disposition === 'show' && review.harm.score > 0;
+  if (!completedReview(review) || review.disposition !== 'show' || review.harm.score <= 0) return;
+  return displayHarm(review, reviewReading(item, review));
 }

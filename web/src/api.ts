@@ -1,6 +1,6 @@
 import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter, GuessConsensus, Level, RecordedGuess } from './types';
 import { routineReply } from './commentFilter';
-import { cleanText } from './text';
+import { cleanText, safeUrl } from './text';
 import { completedReview } from './reviewStatus';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
@@ -22,13 +22,7 @@ class APIError extends Error {
   constructor(public status: number, public code?: string) { super(code && reviewErrors[code] || `Request unavailable (${status}). Please try again.`); }
 }
 
-export function safeUrl(value?: string | null): string | undefined {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : undefined;
-  } catch { return undefined; }
-}
+export { safeUrl };
 
 export async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(base + path, {

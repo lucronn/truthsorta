@@ -329,6 +329,7 @@ class ChristianAlignment(BaseModel):
 
 class ItemReview(BaseModel):
     has_post_claim: bool | None = None
+    has_scored_evidence: bool | None = None
     highlight_recheck_required: bool = False
     christlike: ChristianAlignment | None = None
     harm: HarmScore | None = None

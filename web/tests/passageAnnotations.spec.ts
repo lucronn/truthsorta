@@ -44,6 +44,30 @@ test('typographic variants anchor harm to the original cleaned wording', () => {
   expect(annotatePassages(duplicated, fact).filter(p => p.signals.length)).toHaveLength(2);
 });
 
+test('quoted and rejected language is left plain when the author uses the same wording independently', () => {
+  const allegation = 'the town cannot survive these families';
+  const quoted = 'The columnist said, “' + allegation + '.”';
+  const denied = 'I do not believe ' + allegation + '.';
+  const authored = 'I stand by my warning: ' + allegation + '.';
+  const text = [quoted, denied, authored].join(' ');
+  const fact = review(text, 0, 'disputed').fact_check!;
+  Object.assign(fact.claims[0], {claim: allegation});
+  Object.assign(fact.content_harm.findings[0], {category: 'scapegoating', excerpt: allegation});
+  const highlighted = annotatePassages(text, fact).filter(p => p.signals.length);
+  expect(highlighted.map(p => p.text)).toEqual([authored]);
+  expect(highlighted[0].claims).toHaveLength(1);
+  expect(highlighted[0].findings).toHaveLength(1);
+  expect(annotatePassages(quoted + ' ' + denied, fact).filter(p => p.signals.length)).toEqual([]);
+});
+
+test('the punctuation at the end of a short claim never turns a decimal prefix into an exact match', () => {
+  const text = 'The plan cost 4.39.';
+  const fact = review(text, 0, 'disputed').fact_check!;
+  fact.content_harm.findings = [];
+  fact.claims[0].claim = 'The plan cost 4.';
+  expect(annotatePassages(text, fact).filter(p => p.signals.length)).toEqual([]);
+});
+
 test('severity tint follows content harm while confidence and uncertainty remain separate', () => {
   const text = 'The mayor won the election.';
   const fact = review(text).fact_check!;

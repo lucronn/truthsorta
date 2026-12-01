@@ -47,9 +47,12 @@ def openai_requests(monkeypatch):
         else:
             assert name == "ClaimAnswers"
             assert payload["tools"][0]["type"] == "web_search" and payload["max_tool_calls"] == 4
-            data = {"claims": [{"claim_index": 1, "verdict": "disputed", "explanation": "Completion was in 1800.",
+            data = {"claims": [{"claim_index": options.get("claim_index", 1), "verdict": "disputed", "explanation": "Completion was in 1800.",
                                 "quote": QUOTE if not options.get("wrong_quote") else "Fabricated passage not on the page.",
                                 "source_url": URL}]}
+            if options.get("inconclusive"):
+                data["claims"][0].update(verdict="unverifiable", explanation="The available records did not settle the claim.",
+                                         quote=None, source_url=None)
         return httpx.Response(200, json=response_body(data, [{"url": URL}] if not options.get("wrong_url") else []))
 
     monkeypatch.setattr(fallback, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
@@ -104,8 +107,8 @@ def test_research_changes_only_unresolved_claims_and_reuses_attempt(openai_reque
     result = fallback.supplement_review(body, prior)
     assert result.content_harm == prior.content_harm and result.claims[0] == prior.claims[0]
     assert result.claims[1].verdict == ("unverifiable" if mode else "disputed")
-    if mode != "rate_limit":
-        assert result.review_fallback.resolved_claim_indices == ([] if mode else [1])
+    if not mode:
+        assert result.review_fallback.resolved_claim_indices == [1]
         assert store.publish_supplement(body, key, 1, result)
         assert not store.publish_supplement(body, key, 1, result)
         assert store.lookup(body)[1].value == result
@@ -113,6 +116,55 @@ def test_research_changes_only_unresolved_claims_and_reuses_attempt(openai_reque
     else:
         assert result is prior
     assert fallback.supplement_review(body, prior) == result and len(calls) == 1
+
+
+def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_requests):
+    calls, options = openai_requests
+    options["inconclusive"] = True
+    store = ReviewRegistry()
+    body = observe(store)
+    payload = fact_content()
+    payload["claims"].append({"claim": "An uncertain construction claim.", "verdict": "unverifiable",
+                              "explanation": "The prior search was interrupted.", "source_urls": []})
+    original = FactReview(**payload, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
+                          verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12,
+                          claim_research=[{"claim_index": 1, "status": "incomplete", "query": "Search the NPS record", "sources_reviewed": 0}])
+    key = input_key(body)
+    assert store.complete(store.claim_many([key])[key], original, "sourced-review")
+    store.remember(body, key)
+
+    assert fallback.process_saved_gap(store)
+    result = store.lookup(body)[1].value
+    assert result.claims[1].verdict == "unverifiable"
+    assert result.claim_research[0].status == "inconclusive"
+    assert result.content_harm == original.content_harm
+    assert not result.pending_research()
+    assert not fallback.process_saved_gap(store) and len(calls) == 1
+
+
+def test_saved_worker_revisits_a_partly_completed_follow_up(openai_requests):
+    calls, options = openai_requests
+    store = ReviewRegistry()
+    body = observe(store)
+    data = fact_content()
+    data["claims"].extend({"claim": wording, "verdict": "unverifiable",
+                           "explanation": "Prior check interrupted.", "source_urls": []}
+                          for wording in ("The White House was completed in 1792.", "The original floor plans are public."))
+    prior = FactReview(**data, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
+                       verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12)
+    key = input_key(body)
+    assert store.complete(store.claim_many([key])[key], prior, "sourced-review")
+    store.remember(body, key)
+
+    assert fallback.process_saved_gap(store)
+    first = store.lookup(body)[1].value
+    assert first.claims[1].verdict == "disputed" and list(first.pending_research()) == [2]
+    options.update(claim_index=2, inconclusive=True)
+    assert fallback.process_saved_gap(store)
+    second = store.lookup(body)[1].value
+    assert second.claims[1] == first.claims[1]
+    assert second.claim_research[-1].status == "inconclusive"
+    assert not second.pending_research() and len(calls) == 2
 
 
 def test_anonymous_requests_cannot_spend_fallback_budget(openai_requests):
@@ -181,11 +233,13 @@ def test_missing_openai_reviews_can_continue_after_twenty_requests(openai_reques
     with quota._connection(write=True) as db:
         db.executemany("INSERT INTO review_calls VALUES (?, ?)", [(quota.scope, now - 61)] * 20)
     ReviewQuota(get_review_settings()).block(daily=True)
-    result = fact_review(observe(ReviewRegistry()))
+    body = observe(ReviewRegistry())
+    result = fact_review(body)
     assert result.provider == "openai_fallback" and len(calls) == 2
-    with pytest.raises(ServiceError) as exc:
-        ReviewQuota(fallback._research_settings()).check()
-    assert exc.value.code == "review_quota_exhausted"
+    unfinished = result.model_copy(update={"claims": [*result.claims, result.claims[0].model_copy(
+        update={"verdict": "unverifiable", "claim": "The White House was completed in 1792.", "source_urls": []})]})
+    assert fallback.supplement_review(body, unfinished).claims[1].verdict == "disputed"
+    assert len(calls) == 3
 
 
 def test_worker_reconsiders_prior_free_deadline_when_openai_is_enabled(openai_requests, monkeypatch):

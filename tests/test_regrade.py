@@ -63,17 +63,28 @@ def test_uncertain_and_partial_coverage_survive_regrade():
     assert evidence.claims[1].verdict == "unverifiable"
 
 
-def test_quantity_and_office_alone_cannot_establish_critical_harm():
-    result = compose_harm(content(15, "low"), fact("disputed", ["disputed"] * 8), speaker_context(president()))
-    assert result.harm.score == 69 and result.harm.level == "high"
-    assert result.composition.ceiling_applied
-    severe = compose_harm(content(75, "critical"), fact("disputed"), speaker_context(president()))
-    assert severe.harm.score == 100 and severe.harm.level == "critical"
+@pytest.mark.parametrize("score, level, combined, authority, ceiling_applied", [
+    (40, "medium", 90, 30, False),
+    (55, "high", 100, 25, True),
+    (75, "critical", 100, 5, True),
+])
+def test_presidential_combined_harm_uses_full_scale(score, level, combined, authority, ceiling_applied):
+    result = compose_harm(content(score, level), fact("disputed"), speaker_context(president()))
+    assert result.harm.score == combined and result.harm.level == "critical"
+    assert result.composition.content_score == score
+    assert result.composition.factuality_adjustment == 20
+    assert result.composition.authority_adjustment == authority
+    assert result.composition.severity_ceiling == 100
+    assert result.composition.ceiling_applied == ceiling_applied
+    if ceiling_applied:
+        before_limit = score + 20 + result.composition.authority_risk
+        assert f"total {before_limit} before the 100-point limit" in result.composition.explanation
 
 
 def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeypatch):
     body = president()
     evidence = fact("mixed", ["mixed"] * 4)
+    evidence.content_harm = evidence.content_harm.model_copy(update={"score": 40, "level": "medium"})
     store = ResultCache(get_settings().cache_path)
     key = review.review_key(body)
     claim = store.claim_many([key])[key]
@@ -86,7 +97,8 @@ def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeyp
     request = body.model_copy(update={"regrade_only": True, "use_cache": False})
     first = review.review_item(request)
     again = review.review_item(request)
-    assert first.harm.score == 47  # Existing direct-content score + cumulative risk.
+    assert first.harm.score == 89 and first.harm.level == "critical"
+    assert first.content_harm.score == 40 and first.content_harm.level == "medium"
     assert again.harm.cached and again.fact_check.cached
     assert first.fact_check.checked_at == evidence.checked_at
     current = store.read_many([key], FactReview, "sourced-review")[key]

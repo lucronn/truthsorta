@@ -29,7 +29,9 @@ def free_provider(monkeypatch):
     def handle(request):
         payload = json.loads(request.content)
         calls.append(payload)
-        data = plan if "queries" in payload["generationConfig"]["responseJsonSchema"]["properties"] else {
+        properties = payload["generationConfig"]["responseJsonSchema"]["properties"]
+        data = {**plan, **({"screenshot_transcripts": plan.get("screenshot_transcripts", [])}
+                         if "screenshot_transcripts" in properties else {})} if "queries" in properties else {
             **{k: v for k, v in result.items() if k not in {"claims", "sources", "evidence_quotes"}},
             "content_harm": {k: v for k, v in result["content_harm"].items() if k not in {"level", "categories"}},
             "claims": [{"claim_index": i, "verdict": claim["verdict"], "explanation": claim["explanation"],
@@ -57,6 +59,10 @@ def test_independent_grounding_no_paid_fallback_and_cache(free_provider, monkeyp
     assert len(calls) == 2 and len(searches) == 1
     assert searches == [["Apollo 11 landed in 1969", "Apollo 11 landing date NASA"]]
     assert all("tools" not in call for call in calls)
+    assert "loaded questions" in calls[0]["systemInstruction"]["parts"][0]["text"]
+    instructions = calls[1]["systemInstruction"]["parts"][0]["text"]
+    assert "stochastic terrorism" in instructions
+    assert "Test the takeaway" in instructions
     monkeypatch.setenv("REVIEW_MODEL", "gemini-3.8-flash")
     monkeypatch.delenv("REVIEW_GEMINI_API_KEY")
     second = review.review_item(ReviewRequest(text="Apollo 11 landed in 1969."))
@@ -125,13 +131,25 @@ def test_routine_filter_is_cached_and_not_applied_to_allegations(free_provider):
     assert free_review.routine_review(ReviewRequest(text="MAGA", media_present=True)) is None
 
 
-def test_images_in_both_stages(free_provider, monkeypatch):
-    calls, _, data, _ = free_provider
+def test_images_in_both_stages_and_screenshot_transcript_is_cached(free_provider, monkeypatch):
+    calls, _, data, plan = free_provider
     data["content_harm"]["images_assessed"] = True
+    plan["screenshot_transcripts"] = [
+        {"image_index": 0, "speaker": "@fixture_author", "text": "Apollo 11 landed in 1969.\n[unclear]", "uncertain": False},
+        {"image_index": 3, "speaker": None, "text": "The wrong attachment.", "uncertain": False},
+    ]
     monkeypatch.setattr(free_review, "image_parts", lambda body: [{"inlineData": {"mimeType": "image/png", "data": "fixture"}}])
-    result = review.review_item(ReviewRequest(text="claim", image_urls=["https://cdn.example.com/photo.png"]))
+    request = ReviewRequest(text="claim", image_urls=["https://cdn.example.com/photo.png"])
+    result = review.review_item(request)
     assert result.fact_check.images_included == 1 and result.harm_scope == "text_and_images"
     assert all(call["contents"][0]["parts"][1]["inlineData"]["data"] == "fixture" for call in calls)
+    transcript, = result.fact_check.screenshot_transcripts
+    assert transcript.speaker == "@fixture_author" and transcript.uncertain
+    assert transcript.text == "Apollo 11 landed in 1969.\n[unclear]"
+    assert "screenshot_transcripts" not in calls[1]["contents"][0]["parts"][0]["text"]
+    cached = review.review_item(request)
+    assert cached.fact_check.cached and cached.fact_check.screenshot_transcripts == [transcript]
+    assert len(calls) == 2
 
 
 def test_quota_shared_concurrency_and_no_paid_calls(free_provider, monkeypatch):
@@ -348,5 +366,29 @@ def test_image_only_degrading_meme_has_high_harm_without_factual_claims(free_pro
     assert searches == [[]]
     assert "A no-claim plan still requires a visual harm review." in calls[0]["systemInstruction"]["parts"][0]["text"]
     assert "target in an image finding" in calls[1]["systemInstruction"]["parts"][0]["text"]
+    assert "PRESIDENTIAL POSTS" in calls[1]["systemInstruction"]["parts"][0]["text"]
     assert all(call["contents"][0]["parts"][1]["inlineData"] for call in calls)
     assert review.review_item(body).fact_check.cached and len(calls) == 2
+
+
+@pytest.mark.parametrize("basis, expected", [("direct_contradiction", "disputed"), ("nonfactual", "unverifiable")])
+def test_presidential_claim_framed_as_humor_is_kept(free_provider, basis, expected):
+    from app.review_registry import ReviewRegistry
+    calls, _, data, plan = free_provider
+    claim = "Apollo 11 landed in 1959."
+    plan["claims"] = [claim]
+    data["verdict"] = "satire"
+    data["claims"][0].update(verdict="satire", evidence_basis=basis)
+    if basis == "nonfactual":
+        data["evidence_quotes"] = []
+    body = ReviewRequest(item_id="123", text=f"{claim} Very funny, isn't it?",
+                         context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
+    ReviewRegistry().observe([body])
+    fact = review.fact_review(body)
+    for call in calls[:2]:
+        assert "PRESIDENTIAL POSTS" in call["systemInstruction"]["parts"][0]["text"]
+        request = json.loads(call["contents"][0]["parts"][0]["text"])
+        assert request.get("item", request)["presidential_post"] is True
+    assert fact.verdict == fact.claims[0].verdict == expected
+    assert bool(fact.evidence_quotes) == (basis == "direct_contradiction")
+    assert review.fact_review(body).verdict == expected

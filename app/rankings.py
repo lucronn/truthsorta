@@ -101,37 +101,48 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
             FROM observed_items o LEFT JOIN item_reviews b USING(item_id)
             LEFT JOIN item_display d USING(item_id)""").fetchall()
         aliases = dict(db.execute("SELECT input_key,result_key FROM review_aliases"))
-        results = {row["key"]: row for row in db.execute("""SELECT key,payload,schema_version
-            FROM results WHERE kind='sourced-review' AND key IN
-            (SELECT result_key FROM item_reviews UNION SELECT result_key FROM review_aliases)""")}
-    observed = {}
-    for row in rows:
-        try:
-            body = ReviewRequest.model_validate_json(row["input_json"])
-            if body.item_id != row["item_id"]:
-                raise ValueError("Mismatched identity")
-            digest = input_key(body)
-            item = legacy_public_item(body)
-            if row["display_json"] and row["display_input"] == digest:
-                item = PostItem.model_validate_json(row["display_json"])
-            observed[row["item_id"]] = (body, digest, item, row)
-        except (ValidationError, ValueError, TypeError):
-            result.coverage.excluded_reviews += 1
+        observed = {}
+        keys = set()
+        for row in rows:
+            try:
+                body = ReviewRequest.model_validate_json(row["input_json"])
+                if body.item_id != row["item_id"]:
+                    raise ValueError("Mismatched identity")
+                digest = input_key(body)
+                item = legacy_public_item(body)
+                if row["display_json"] and row["display_input"] == digest:
+                    item = PostItem.model_validate_json(row["display_json"])
+                key = row["result_key"] or aliases.get(digest, digest)
+                if row["bound_input"] and row["bound_input"] != digest:
+                    key = None
+                if key:
+                    keys.add(key)
+                observed[row["item_id"]] = (body, item, key)
+            except (ValidationError, ValueError, TypeError):
+                result.coverage.excluded_reviews += 1
+        results = {}
+        # Bound query sizes and fetch only current observed revisions.
+        keys = list(keys)
+        for start in range(0, len(keys), 500):
+            batch = keys[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            results.update((row["key"], row) for row in db.execute(
+                f"SELECT key,payload,schema_version FROM results WHERE kind='sourced-review' AND key IN ({placeholders})", batch))
 
-    trump_posts = {id: item for id, (body, _, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
+    trump_posts = {id: item for id, (body, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
     dates = sorted(p.created_at for p in trump_posts.values() if p.created_at)
     result.coverage.oldest_post = dates[0] if dates else None
     result.coverage.newest_post = dates[-1] if dates else None
     posts, comments = [], []
-    for body, digest, item, row in observed.values():
+    for body, item, key in observed.values():
         is_post = body.item_type == "post"
         parent = None if is_post else trump_posts.get(body.post_id)
         if (is_post and item.id not in trump_posts) or (not is_post and parent is None):
             continue
         field = "posts_observed" if is_post else "comments_observed"
         setattr(result.coverage, field, getattr(result.coverage, field) + 1)
-        cached = results.get(row["result_key"] or aliases.get(digest))
-        if (row["bound_input"] and row["bound_input"] != digest) or not cached or cached["schema_version"] != SCHEMA_VERSION:
+        cached = results.get(key)
+        if not cached or cached["schema_version"] != SCHEMA_VERSION:
             result.coverage.excluded_reviews += 1
             continue
         try:

@@ -62,7 +62,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   const sourcePage = pages.find(rows => rows.some(line => line.includes('truthsocial.com/')));
   expect(sourcePage?.join('')).toContain('This is the end of the complete original.');
   const reviewPage = pages.find(rows => rows.includes('The Actual Truth'));
-  for (const label of ['Apollo 11 — NASA', 'White Jesus says', 'Ephesians 4:25 (WEB)', 'truthsorta.com/#post-501']) {
+  for (const label of ['Apollo 11 — NASA', 'White Jesus says', 'An assertion contradicted by evidence', 'Ephesians 4:25 (WEB)', 'Correct the recorded date.', 'truthsorta.com/#post-501']) {
     expect(reviewPage).toContain(label);
   }
 });
@@ -127,6 +127,6 @@ test('image-only shares distinguish saved screenshot wording from the posting ac
   const withoutTranscript = await exportImage();
   expect(withoutTranscript.name).toBe('truthsorta-500.png');
   expect(withoutTranscript.text).toContain('Media attachment. See the original post.');
-  expect(withoutTranscript.text).toContain('Harm score');
+  expect(withoutTranscript.text).toContain('Limited assessment');
   expect(withoutTranscript.text).not.toContain('Screenshot transcript');
 });

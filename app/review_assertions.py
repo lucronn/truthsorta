@@ -46,7 +46,25 @@ def display_fact_review(fact: FactReview) -> FactReview:
     for claim in fact.claims:
         assertion = clean_assertion(claim.claim) or "The extracted assertion is unavailable."
         claims.append(claim if assertion == claim.claim else claim.model_copy(update={"claim": assertion}))
-    return fact.model_copy(update={"claims": claims})
+    updates = {"claims": claims}
+    # The narrative was written before follow-up research. Once a claim has
+    # been resolved, lead with the current source record on every read surface.
+    # This display projection happens after grading and never changes its input.
+    concluded = {note.claim_index for note in fact.claim_research if note.status == "concluded"}
+    if fact.review_fallback:
+        concluded.update(fact.review_fallback.resolved_claim_indices)
+    priority = {"disputed": 0, "mixed": 1, "supported": 2}
+    if concluded and fact.sources_checked and fact.verification_method == "web_sources":
+        checked = [(priority[claim.verdict], i not in concluded, i, claim) for i, claim in enumerate(claims)
+                   if claim.verdict in priority and claim.source_urls]
+        if checked:
+            updates["summary"] = min(checked, key=lambda row: row[:3])[3].explanation
+            counts = [(sum(c.verdict == verdict for c in claims), label) for verdict, label in
+                      (("supported", "supported"), ("mixed", "mixed"), ("disputed", "disputed"),
+                       ("unverifiable", "unverified"))]
+            updates["explanation"] = "The current claim checks found " + ", ".join(
+                f"{count} {label}" for count, label in counts if count) + "."
+    return fact.model_copy(update=updates)
 
 
 # A visual description or verification of a label is different from an assertion
@@ -58,8 +76,8 @@ _STOP = frozenset(
 )
 _REPORTING = r"(?:asserts?|claims?|alleges?|states?|says?|reports?|writes?|reads?|said|reported|claimed)"
 _IMAGE_TEXT = re.compile(
-    r"^(?:in the (?:image|screenshot|graphic),?\s*)?(?:the )?(?:overlaid |on[- ]screen )?"
-    r"(?:image text|text|headline|caption|graphic|poster|sign|banner|screenshot)"
+    r"^(?:in the (?:image|screenshot|graphic),?\s*)?(?:the )?(?:(?:post|chart|graphic|image)['’]s )?"
+    r"(?:overlaid |on[- ]screen )?(?:image text|text|headline|caption|graphic|chart|graph|table|poster|sign|banner|screenshot)"
     r"(?: (?:in|on) the (?:image|graphic|screenshot))?\s+" + _REPORTING + r"\b[\s:–—-]*(?:that\s+)?",
     re.I,
 )
@@ -77,6 +95,17 @@ _PREDICATE = re.compile(
     r"added|cut|grew|rank(?:s|ed)|became|began|ended|starts?|ends?|occurred)\b|\d(?:[.,]\d+)?%",
     re.I,
 )
+_NEGATION = re.compile(r"\b(?:not|never|no|without|neither)\b|n['’]t\b", re.I)
+_CHART = re.compile(r"\b(?:chart|graph|table)\b", re.I)
+_CHART_READING = re.compile(
+    r"^(?:the|this) (?P<subject>[^;.!?]{0,55})\b(?:chart|graph|table)\s+(?:lists?|plots?|shows?|depicts?|displays?|reports?)\b", re.I)
+_QUANTITY = re.compile(r"\b(?:total(?:ed|led|s)?|amounted|reached|peaked|increased|declined|decreased|grew|fell|rose|dropped)\b", re.I)
+_POLICY_GRAPHIC = re.compile(
+    r"\b(?:graphic|infographic|poster|image|chart)\s+(?:lists?|listing|enumerat(?:es|ing)|claims?) "
+    r"(?:[\w-]+\s+){0,4}(?:achievements?|accomplishments?|policy (?:changes?|outcomes?|claims?)|administration claims?)\b", re.I)
+_POLICY_ACTION = re.compile(
+    r"\b(?:achieved|adopted|built|cut|created|defeated|delivered|eliminated|enacted|ended|expanded|funded|"
+    r"increased|lowered|passed|raised|reduced|removed|restored|secured|signed)\b", re.I)
 
 
 def _claim_tokens(text: str) -> set[str]:
@@ -88,6 +117,8 @@ def _caption_supports(assertion: str, caption: str, caption_tokens: set[str]) ->
     if _VISUAL_DESCRIPTION.match(assertion) or not _PREDICATE.search(caption) or not tokens:
         return False
     if any(token[0].isdigit() or token[0] in "+-" for token in tokens - caption_tokens):
+        return False
+    if bool(_NEGATION.search(assertion)) != bool(_NEGATION.search(caption)):
         return False
     return len(tokens & caption_tokens) >= max(2, (7 * len(tokens) + 9) // 10)
 
@@ -103,26 +134,69 @@ def _visual_assertion(assertion: str) -> bool:
     return bool(_PREDICATE.search(assertion[source.end():]))
 
 
+def _saved_chart_claim(assertion: str, explanation: str) -> bool:
+    # Legacy reviewers sometimes retained the attribution in the claim
+    # explanation. Use the direct chart reading, before any source comparison.
+    observation = re.split(r";|(?<=[.!?])\s+", explanation, maxsplit=1)[0]
+    chart = _CHART_READING.match(observation)
+    if not chart or not _QUANTITY.search(assertion):
+        return False
+    tokens = _claim_tokens(assertion)
+    chart_subject = _claim_tokens(chart["subject"]) - {"post", "image", "attached", "supplied", "visible"}
+    if not chart_subject <= tokens:
+        return False
+    visible = _claim_tokens(observation)
+    numbers = {token for token in tokens if token[0].isdigit() or token[0] in "+-"}
+    subject = {token for token in (tokens & visible) - numbers if len(token) > 2}
+    return bool(numbers and numbers <= visible and len(subject) >= 2
+                and bool(_NEGATION.search(assertion)) == bool(_NEGATION.search(observation)))
+
+
+def _audited_policy_graphic(fact: FactReview) -> bool:
+    # The legacy planner sometimes saved the policy bullet without a prefix
+    # or transcript. Require both the original review's description of the
+    # graphic and a source passage explicitly tied to that specific subject.
+    description = " ".join([fact.summary, fact.content_harm.rationale, *fact.content_harm.limitations])
+    if not (fact.sources_checked and fact.verification_method == "web_sources" and _POLICY_GRAPHIC.search(description)):
+        return False
+    topics = {word for word in _claim_tokens(description) if len(word) > 3} - {
+        "achieved", "claimed", "claims", "graphic", "image", "post", "achievement", "achievements",
+        "administration", "policy", "president", "government", "record", "reports", "sources", "political"}
+    audited = {audit.url for audit in fact.evidence_audit if audit.content_sha256}
+    for quote in fact.evidence_quotes:
+        if quote.claim_index >= len(fact.claims) or quote.source_url not in audited:
+            continue
+        claim = fact.claims[quote.claim_index]
+        if (claim.verdict in {"supported", "mixed", "disputed"} and quote.source_url in claim.source_urls
+                and _POLICY_ACTION.search(claim.claim) and not _VISUAL_DESCRIPTION.match(claim.claim)
+                and topics.intersection(_claim_tokens(claim.claim))):
+            return True
+    return False
+
+
 def post_has_claim(body: ReviewRequest, fact: FactReview) -> bool:
     """Classify saved claim presence without rechecking sources or media."""
     if body.item_type != "post" or fact.fact_check_status == "no_verifiable_claim":
         return False
-    assertions = [clean_assertion(claim.claim) for claim in fact.claims
-                  if claim.verdict not in {"opinion", "satire"}]
-    assertions = [assertion for assertion in assertions if assertion]
+    assertions = []
+    for claim in fact.claims:
+        if claim.verdict not in {"opinion", "satire"} and (assertion := clean_assertion(claim.claim)):
+            assertions.append((assertion, claim.explanation))
     if not assertions:
         return False
     caption = _LINK.sub("", body.text).strip()
-    caption_tokens = _claim_tokens(caption)
     if not body.media_present and not body.image_urls:
-        return bool(caption_tokens)
-    screenshot_lines = []
+        return bool(_claim_tokens(caption))
+    passages = [(line, _claim_tokens(line)) for line in re.split(r"(?<=[.!?])\s+|\n+", caption) if line]
+    assessed_image = body.image_urls and fact.images_included and fact.content_harm.images_assessed
+    if not assessed_image:
+        return any(_caption_supports(assertion, line, tokens) for assertion, _ in assertions for line, tokens in passages)
     for transcript in transcripts_for_images(fact.screenshot_transcripts, len(body.image_urls)):
         if transcript.uncertain and "[unclear]" not in transcript.text.casefold():
             continue
-        screenshot_lines.extend((line, _claim_tokens(line)) for line in transcript.text.splitlines()
-                                if "[unclear]" not in line.casefold())
-    return any(_caption_supports(assertion, caption, caption_tokens)
-               or any(_caption_supports(assertion, line, tokens) for line, tokens in screenshot_lines)
-               or bool(body.image_urls and _visual_assertion(assertion))
-               for assertion in assertions)
+        passages.extend((line, _claim_tokens(line)) for line in transcript.text.splitlines() if "[unclear]" not in line.casefold())
+    chart = _CHART.search(fact.summary) or _CHART.search(fact.content_harm.rationale)
+    present = any(_visual_assertion(assertion)
+                  or any(_caption_supports(assertion, line, tokens) for line, tokens in passages)
+                  or (chart and _saved_chart_claim(assertion, explanation)) for assertion, explanation in assertions)
+    return present or _audited_policy_graphic(fact)

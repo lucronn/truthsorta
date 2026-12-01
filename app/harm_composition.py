@@ -191,17 +191,23 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
     })
 
 
-def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None) -> ComposedHarm:
+def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None, *,
+                  store: ResultCache | None = None, read_only: bool = False) -> ComposedHarm:
     if fact is None or content.fallback_reason:
         return compose_harm(content, fact, speaker)
     cfg = get_settings()
-    store = ResultCache(cfg.cache_path, lease_seconds=cfg.lease_seconds)
+    store = store or ResultCache(cfg.cache_path, lease_seconds=cfg.lease_seconds)
     key = composition_key(content, fact, speaker)
     while True:
         previous = store.read_many([key], ComposedHarm, "composed-harm").get(key)
         if previous:
             result = previous.value.model_copy(deep=True)
             result.harm.cached = result.composition.cached = True
+            return result
+        if read_only:
+            result = compose_harm(content, fact, speaker)
+            result.harm.cached = result.composition.cached = True
+            result.composition.graded_at = None
             return result
         claim = store.claim_many([key])[key]
         if claim.state == "ready":
