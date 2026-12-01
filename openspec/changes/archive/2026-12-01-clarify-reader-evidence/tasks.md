@@ -8,4 +8,4 @@
 
 ## 2. Verification and release
 
-- [ ] 2.1 Run the build, behavioral tests and responsive browser checks, compare saved production examples and verify the release and review submission.
+- [x] 2.1 Run the build, behavioral tests and responsive browser checks, compare saved production examples and verify the release and review submission.
