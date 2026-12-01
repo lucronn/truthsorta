@@ -34,6 +34,28 @@ AUTHORITY_UPLIFT = 0.5
 ROLE_VERIFIED_THROUGH = "2026-11-26"
 ROLE_SOURCE = "https://www.whitehouse.gov/administration/donald-j-trump/"
 PARTIAL_COVERAGE = re.compile(r"\b(partial|unexamined|not checked|not verified|could not|unable to|insufficient|unavailable|not analyzed|not analysed|cannot verify|limited source coverage|missing context)\b", re.I)
+SOURCE_ACCESS = re.compile(
+    r"\b(?:sources?|source pages?|web pages?|articles?|documents?) (?:could not be|were not|were unable to be) "
+    r"(?:read|accessed|opened|retrieved)|\b(?:original|initial|retrieved|limited) source coverage\b", re.I,
+)
+SEPARATE_LIMIT = re.compile(r"\b(?:images?|videos?|audio|attachment|footage|speaker|author identity|intent|missing context|additional claims?)\b", re.I)
+
+
+def _source_access_resolved(fact: FactReview) -> bool:
+    """A later source audit may settle every claim affected by an original retrieval failure."""
+    gaps = [note for note in fact.content_harm.limitations if PARTIAL_COVERAGE.search(note)]
+    if not gaps or not all(SOURCE_ACCESS.search(note) and not SEPARATE_LIMIT.search(note) for note in gaps):
+        return False
+    settled = {note.claim_index for note in fact.claim_research if note.status == "concluded"}
+    if fact.review_fallback:
+        settled.update(fact.review_fallback.resolved_claim_indices)
+    claims = [(i, c) for i, c in enumerate(fact.claims) if c.verdict not in {"opinion", "satire"}]
+    if not claims or not fact.sources_checked or fact.verification_method != "web_sources":
+        return False
+    audited = {a.url for a in fact.evidence_audit} & {source.url for source in fact.sources}
+    return all(i in settled and c.verdict in {"supported", "disputed", "mixed"} and any(
+        q.claim_index == i and q.source_url in audited and q.source_url in c.source_urls for q in fact.evidence_quotes
+    ) for i, c in claims)
 
 
 def _round(value: float) -> int:
@@ -121,7 +143,7 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     uncertain, partial = [], False
     if fact:
         uncertain = [i for i, claim in enumerate(fact.claims) if claim.verdict == "unverifiable"]
-        partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations)
+        partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations) and not _source_access_resolved(fact)
         if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
         contributions = _factuality_contributions(fact)
@@ -183,6 +205,7 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
         "max_combined_harm": MAX_COMBINED_HARM, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
+        **({"source_access_settled": True} if _source_access_resolved(fact) else {}),
         "thresholds": [(score, name) for score, _, name in _LEVEL_THRESHOLDS],
     }, {
         "content": content.model_dump(exclude={"cached"}),
