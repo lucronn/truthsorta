@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import replace
 import hashlib
 import json
 import time
@@ -16,8 +15,10 @@ from .budget import remaining
 from .cache import cache_key
 from .errors import CacheError, ServiceError
 from .evidence import fetch_document
+from .review_corrections import presidential_verdict
 from .review_models import ClaimResearch, EvidenceAudit, EvidenceQuote, FactReview, ReviewFallback, SourcedClaim, source_url
 from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES, QuotaError, ReviewQuota
+from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY
 from .review_registry import input_key
 from .settings import get_openai_review_fallback, get_review_candidates
 
@@ -119,6 +120,7 @@ class VerifiedClaim(BaseModel):
 class ClaimResearchCache(BaseModel):
     checked_at: str
     verified: list[VerifiedClaim] = Field(max_length=8)
+    inconclusive: list[int] = Field(default_factory=list, max_length=8)
 
 
 _CHECK = """Use web search to investigate the unresolved assertions in this observed social post
@@ -130,23 +132,28 @@ URL and one exact, contiguous quote of 10 to 350 characters that directly suppor
 verdict. If the evidence does not settle the assertion use unverifiable with null URL and
 quote. Absence of evidence does not prove falsehood. Use mixed only when the quoted passage
 substantiates both a true component and a material qualification. Never invent a quotation.
-"""
+""" + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
 
 
 def _research(body, pending, cfg):
     from .free_review import _normalized, _now
     wire, retrieved = request_openai(_CHECK, {"item_type": body.item_type, "text": body.text, "context": body.context,
+                                            "presidential_post": body.presidential_post,
                                             "claims": [{"claim_index": i, "claim": c} for i, c in pending.items()]},
                                      [], ClaimAnswers, cfg=cfg, cap=34, tokens=3800, search=True)
     by_index = {}
     for answer in wire.claims:
         by_index.setdefault(answer.claim_index, []).append(answer)
-    candidates = []
+    candidates, inconclusive = [], []
     for i, group in by_index.items():
         if i not in pending or len(group) != 1:
             continue
         answer = group[0]
-        if answer.verdict == "unverifiable" or not answer.source_url or not answer.quote:
+        if answer.verdict == "unverifiable":
+            if answer.source_url is None and answer.quote is None:
+                inconclusive.append(i)
+            continue
+        if not answer.source_url or not answer.quote:
             continue
         try:
             url = source_url(answer.source_url)
@@ -178,42 +185,40 @@ def _research(body, pending, cfg):
                 explanation=answer.explanation, quote=quote, title=doc.title,
                 audit=EvidenceAudit(url=quote.source_url, retrieved_at=doc.retrieved_at, kind=doc.kind,
                                     content_sha256=hashlib.sha256(doc.text.encode()).hexdigest())))
-    return ClaimResearchCache(checked_at=_now(), verified=verified)
+    if not verified and not inconclusive:
+        raise ServiceError("evidence_unavailable")
+    return ClaimResearchCache(checked_at=_now(), verified=verified, inconclusive=inconclusive)
 
 
 def _research_key(body, pending, cfg):
-    return cache_key("openai-claim-research", {"version": 1, "model": cfg.model},
+    return cache_key("openai-claim-research", {"version": 2, "model": cfg.model},
                      {"item": input_key(body), "claims": list(pending.items())})
-
-
-def _research_settings():
-    cfg = get_openai_review_fallback()
-    if cfg and not cfg.daily_requests:
-        return replace(cfg, daily_requests=20)
-    return cfg
 
 
 def process_saved_gap(store) -> bool:
     """Revisit a recent cached gap in the background while its original stays readable."""
     from .budget import work_budget
 
-    cfg = _research_settings()
+    cfg = get_openai_review_fallback()
     if cfg is None:
         return False
     try:
         ReviewQuota(cfg).check()
     except ServiceError:
         return False
-    now = time.time()
     with store._connection() as db:
         ids = [row[0] for row in db.execute("""SELECT i.item_id FROM item_reviews i
             JOIN observed_items o USING(item_id) JOIN results r ON r.key=i.result_key
-            WHERE o.observed_at >= ? AND r.kind='sourced-review'
-            AND json_extract(r.payload,'$.provider') IN ('mercury','gemini_free','openrouter_free','groq_free','openai_fallback')
-            AND coalesce(json_extract(r.payload,'$.review_fallback.mode'),'') != 'claim_research'
-            AND EXISTS (SELECT 1 FROM json_each(r.payload,'$.claims') c WHERE json_extract(c.value,'$.verdict')='unverifiable')
+            WHERE r.kind='sourced-review' AND coalesce(json_extract(r.payload,'$.provider'),'') != 'local'
+            AND EXISTS (SELECT 1 FROM json_each(r.payload,'$.claims') c
+                WHERE (json_extract(c.value,'$.verdict')='unverifiable'
+                    OR (json_extract(o.input_json,'$.item_type')='post'
+                        AND lower(json_extract(o.input_json,'$.context')) LIKE 'author: @realdonaldtrump. %'
+                        AND json_extract(c.value,'$.verdict') IN ('opinion','satire')))
+                AND NOT EXISTS (SELECT 1 FROM json_each(r.payload,'$.claim_research') a
+                    WHERE json_extract(a.value,'$.claim_index')=c.key AND json_extract(a.value,'$.status')='inconclusive'))
             ORDER BY json_extract(i.input_json,'$.item_type')='post' DESC,
-                     length(i.item_id) DESC,i.item_id DESC LIMIT 12""", (now - 30 * 86400,))]
+                     length(i.item_id) DESC,i.item_id DESC""")]
     for item_id in ids:
         try:
             body = store.observed(item_id)
@@ -221,17 +226,21 @@ def process_saved_gap(store) -> bool:
             if found is None:
                 continue
             key, previous = found
-            pending = {i: c.claim for i, c in enumerate(previous.value.claims) if c.verdict == "unverifiable"}
+            pending = presidential_verdict(body, previous.value).pending_research()
+            if not pending:
+                continue
+            research_key = _research_key(body, pending, cfg)
             with store._connection() as db:
-                job = db.execute("SELECT retry_at,lease_until FROM jobs WHERE key=?",
-                                 (_research_key(body, pending, cfg),)).fetchone()
+                job = db.execute("SELECT retry_at,lease_until FROM jobs WHERE key=?", (research_key,)).fetchone()
+                cached = db.execute("SELECT 1 FROM results WHERE key=?", (research_key,)).fetchone()
             if job and max(job) > time.time():
                 continue
             with work_budget(60):
                 result = supplement_review(body, previous.value)
                 if result is not previous.value:
                     return store.publish_supplement(body, key, previous.generation, result)
-            return False
+            if not cached:
+                return False
         except ServiceError:
             continue
     return False
@@ -239,17 +248,19 @@ def process_saved_gap(store) -> bool:
 
 def supplement_review(body, fact: FactReview) -> FactReview:
     from .free_review import _stage, aggregate_verdict
-    if not body.item_id or fact.provider is None or fact.provider == "local":
+    if not body.item_id or fact.provider == "local":
         return fact
-    cfg = _research_settings()
-    pending = {i: c.claim for i, c in enumerate(fact.claims) if c.verdict == "unverifiable"}
-    if not cfg or not pending or fact.review_fallback and fact.review_fallback.mode == "claim_research":
-        return fact
+    cfg = get_openai_review_fallback()
+    original = fact
+    fact = presidential_verdict(body, fact)
+    pending = fact.pending_research()
+    if not cfg or not pending:
+        return original
     key = _research_key(body, pending, cfg)
     try:
         research = _stage(key, "openai-claim-research", ClaimResearchCache, lambda: _research(body, pending, cfg))
     except ServiceError:
-        return fact
+        return original
     sources = {source.url: source.model_dump() for source in fact.sources}
     audits = {audit.url: audit for audit in fact.evidence_audit}
     claims, quotes = list(fact.claims), list(fact.evidence_quotes)
@@ -259,26 +270,36 @@ def supplement_review(body, fact: FactReview) -> FactReview:
         i = result.claim_index
         url = result.quote.source_url
         # A later citation must not overwrite the audit of an earlier excerpt.
-        if url in audits and audits[url] != result.audit:
+        if url in audits and audits[url].content_sha256 != result.audit.content_sha256:
             continue
         if i not in pending or i in resolved or len(quotes) == 40 or len(sources) == 12 and url not in sources:
             continue
         claims[i] = SourcedClaim(claim=pending[i], verdict=result.verdict, explanation=result.explanation, source_urls=[url])
         quotes.append(result.quote)
         sources.setdefault(url, {"url": url, "title": result.title})
-        audits[url] = result.audit
-        search_notes[i] = ClaimResearch(claim_index=i, query=pending[i][:200], status="concluded", sources_reviewed=1)
+        audits.setdefault(url, result.audit)
+        search_notes[i] = ClaimResearch(claim_index=i, query=f"Verify {pending[i]}"[:200], status="concluded", sources_reviewed=1)
         resolved.append(i)
+    inconclusive = [i for i in research.inconclusive if i in pending and i not in resolved]
+    for i in inconclusive:
+        claims[i] = claims[i].model_copy(update={
+            "explanation": "The follow-up search did not find evidence that settles this assertion.",
+            "source_urls": [],
+        })
+        search_notes[i] = ClaimResearch(claim_index=i, query=f"Verify {pending[i]}"[:200], status="inconclusive", sources_reviewed=0)
+    if not resolved and not inconclusive:
+        return original
+    unresolved = sum(c.verdict == "unverifiable" for c in claims)
     payload = fact.model_dump()
-    payload.update(review_fallback=ReviewFallback(provider="openai", model=cfg.model, mode="claim_research",
+    payload.update(claims=claims, claim_research=list(search_notes.values()),
+                   explanation=f"Follow-up research settled {len(resolved)} additional claim(s). {unresolved} remain unverified.",
+                   review_fallback=ReviewFallback(provider="openai", model=cfg.model, mode="claim_research",
                                                   checked_at=research.checked_at, resolved_claim_indices=resolved))
     if resolved:
-        unresolved = sum(c.verdict == "unverifiable" for c in claims)
-        payload.update(claims=claims, sources=list(sources.values()), evidence_quotes=quotes, evidence_audit=list(audits.values()),
-                       claim_research=list(search_notes.values()), sources_checked=True, verification_method="web_sources",
+        payload.update(sources=list(sources.values()), evidence_quotes=quotes, evidence_audit=list(audits.values()),
+                       sources_checked=True, verification_method="web_sources",
                        verdict=aggregate_verdict([c.model_dump() for c in claims], fact.verdict),
-                       fact_check_status="insufficient_evidence" if unresolved else "checked",
-                       explanation=f"Follow-up research resolved {len(resolved)} additional claim(s). {unresolved} remain unresolved.")
+                       fact_check_status="insufficient_evidence" if unresolved else "checked")
     return FactReview.model_validate(payload)
 
 

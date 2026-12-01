@@ -3,9 +3,10 @@ from __future__ import annotations
 from enum import IntEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .images import validate_images
+from .text import clean_text
 
 
 class HarmLevel(IntEnum):
@@ -195,7 +196,7 @@ class CommentItem(BaseModel):
     language: str | None = None
     url: str | None = None
     content_html: str
-    content_text: str
+    content_text: Annotated[str, AfterValidator(clean_text)]
     account: AccountBrief
     favourites_count: int | None = None
     reblogs_count: int | None = None
@@ -217,7 +218,7 @@ class PostItem(BaseModel):
     visibility: str | None = None
     language: str | None = None
     content_html: str
-    content_text: str
+    content_text: Annotated[str, AfterValidator(clean_text)]
     media_attachments: list[MediaItem] = Field(default_factory=list)
     replies_count: int | None = None
     reblogs_count: int | None = None

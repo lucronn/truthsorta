@@ -15,6 +15,7 @@ from .free_review import (PIPELINE_VERSION, ReviewPlan, GroundedReview, _PLAN, _
                           finish_review, free_review, routine_review, validate_evidence,
                           _bounded_evidence, evidence_cache_key, evidence_queries)
 from .images import image_identities
+from .review_evidence import clean_review_input
 from .settings import get_settings, get_review_settings
 
 MAX_BATCH = 8
@@ -54,7 +55,7 @@ def _batch_generate(prompt, payload, model, *, tokens, cfg=None):
 def _identity(body):
     item = {"text": body.text, "context": body.context, "item_type": body.item_type,
             "media_present": body.media_present, "related_comments": [c.model_dump() for c in body.related_comments]}
-    return item, {**item, "images": image_identities(body.image_urls)}
+    return {**item, "presidential_post": body.presidential_post}, {**item, "images": image_identities(body.image_urls)}
 
 
 def _merge(bundles):
@@ -82,6 +83,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
     started = time.perf_counter()
     text = {}
     for key, body in bodies.items():
+        body = clean_review_input(body)
         local = routine_review(body)
         if local:
             complete(key, local)
@@ -115,7 +117,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
               "schema": ReviewPlan.model_json_schema()}
     for key, body in text.items():
         items[key], identities[key] = _identity(body)
-        plan_keys[key] = cache_key("free-review-plan", config, identities[key])
+        plan_keys[key] = cache_key("free-review-plan", {**config, "presidential_post": body.presidential_post}, identities[key])
     saved = store.read_many(list(plan_keys.values()), ReviewPlan, "free-review-plan")
     missing = {}
     for key in text:
@@ -173,7 +175,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
         return
     progress(list(payload), "reviewing")
     try:
-        values = _batch_generate(_SYSTEM.replace("(+25 disputed/+10 mixed)", "(under a separate versioned policy)") + _EVIDENCE_RULES,
+        values = _batch_generate(_SYSTEM + _EVIDENCE_RULES,
                                  payload, GroundedReview, tokens=8500 * len(payload), cfg=cfg)
     except ServiceError as exc:
         for key in payload:
@@ -182,8 +184,8 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
     for key in payload:
         try:
             wire = GroundedReview.model_validate(values.get(key))
-            data = assemble_review(wire, plans[key], evidence[key])
-            validate_evidence(data, evidence[key], plans[key], text[key])
+            data = assemble_review(wire, plans[key], evidence[key], presidential_post=text[key].presidential_post)
+            data = validate_evidence(data, evidence[key], plans[key], text[key])
             complete(key, finish_review(data, plans[key], evidence[key], text[key], cfg, started))
         except (ValidationError, ServiceError) as exc:
             complete(key, exc if isinstance(exc, ServiceError) else ServiceError("agent_invalid_response"))

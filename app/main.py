@@ -4,16 +4,18 @@ import hmac
 import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 import httpx
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 
 from .agent import analyze_thread
 from .budget import work_budget
@@ -268,6 +270,8 @@ def _authenticate_cron(request: Request) -> None:
 
 def create_app() -> FastAPI:
     cfg = get_settings()
+    reader_path = os.environ.get("TRUTH_READER_DIR")
+    reader = Path(reader_path).resolve() if reader_path and not cfg.relay_base else None
     @asynccontextmanager
     async def lifespan(app):
         workers = ReviewWorkers()
@@ -460,7 +464,13 @@ def create_app() -> FastAPI:
 
     @app.get("/")
     async def root():
+        if reader:
+            return FileResponse(reader / "index.html", media_type="text/html", headers={"Cache-Control": "no-cache"})
         return {"service": "truth-trump-feed", "docs": "/docs", "health": "/health", "posts": "/posts", "brief": "/posts/{id}/brief", "analyze": "POST /analyze"}
+
+    if reader:
+        for folder in ("assets", "brand"):
+            app.mount(f"/{folder}", StaticFiles(directory=reader / folder), name=f"reader-{folder}")
 
     app.add_middleware(PublicBoundaryMiddleware)
     app.add_middleware(CORSMiddleware, allow_origins=list(cfg.cors_origins), allow_credentials=False,

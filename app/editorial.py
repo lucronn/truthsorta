@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 import re
@@ -14,6 +15,7 @@ from .cache import SCHEMA_VERSION
 from .errors import ServiceError
 from .models import PostItem
 from .review import compose_saved_review
+from .review_assertions import post_has_claim
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item
 
@@ -54,9 +56,15 @@ class Week(BaseModel):
     uppercase_words: list[Pattern] = Field(default_factory=list)
 
 
+class WordUsage(BaseModel):
+    text_posts: int
+    terms: list[Pattern]
+
+
 class Editorial(BaseModel):
     weeks: list[Week]
     callbacks: dict[str, Callback]
+    word_usage: WordUsage | None = None
 
 
 # The labels group visible subject matter. They do not infer intent or coordination.
@@ -76,6 +84,36 @@ SCOPE_WORDS = frozenset("no not never neither without before after over under fe
 AUXILIARIES = frozenset("is are was were has have had will can could should must".split())
 NEGATION_QUALIFIERS = frozenset("only just merely necessarily always".split())
 COMMON = frozenset("the a an is are was were with in on of for from and or to by has had have that this it its as be".split())
+WORD_NOISE = re.compile(r"https?://\S+|www\.\S+|(?<!\w)@[\w.-]+", re.IGNORECASE)
+POST_WORDS = re.compile(r"(?<!\w)[^\W\d_]+(?:'[^\W\d_]+)*(?!\w)")
+WORD_FILLER = COMMON | frozenset("""
+    about above across actually again all almost also always am among any anyone around back been before being
+    below best better both bring but can come coming could create day days did do does done down during each
+    early end enough even ever every everything everyone far few find first follow further get getting give go
+    goes going good got great greatest here high him his how however i if important into just keep kind know
+    last later latest least less let let's like little look lot made make making many may me might mine months
+    more most much must my near need needed never new next nice no not now off often old once one only other
+    our ours out over own part people place please put quite really right said same say says see set she should
+    since so some something still such sure take tell thank thanks them then there these they thing things think
+    those through time times today together tomorrow too top true try two under until up upon us use very want
+    way we well went were what when where which while who why will wish within without wonderful work working
+    world would year years yesterday yet you your yours america american americans country nation
+    president presidential secretary governor senator congressman congresswoman mayor minister federal national
+    agency artificial building center club company course department group headquarters meeting program street team
+    united states house office state dear mr ms mrs dr monday tuesday wednesday thursday friday saturday sunday
+    january february march april june july august september october november december
+""".split())
+POLITICAL_TERMS = re.compile(
+    r"illegals?|democrats?|dumocrats?|demoncrats?|radicals?|republicans?|leftists?|"
+    r"liberals?|conservatives?|socialis[mt]s?|communis[mt]s?|maga|rinos?|gop|biden|obama|"
+    r"trump|clinton|harris|pelosi|schumer|congress|senate|congressional|impeach\w*|"
+    r"migrants?|asylum|refugees?|citizenship|amnesty|sanctuary|invasions?|cartels?|"
+    r"welfare|benefits|obamacare|affordability|tax(?:es|ation)?|trade|deficit|"
+    r"recession|salaries|wages|manufacturing|fentanyl|opioids?|overdoses?|"
+    r"fraud|corruption|hoax(?:es)?|rigged|weaponiz\w*|pardon\w*|"
+    r"transgender|dei|woke|antifa|terroris(?:m|ts?)|hostages?|hamas|"
+    r"ukraine|russia|china|israel|iran|gaza|venezuela|ice|doj|fbi|nato"
+)
 
 
 def _records(store: ReviewRegistry, item_id: str | None = None, *,
@@ -121,10 +159,7 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
                 fact = FactReview.model_validate_json(cached["payload"], strict=True) if (
                     cached and cached["schema_version"] == SCHEMA_VERSION
                 ) else None
-                if feed_filter == "claims" and not (
-                    fact and fact.fact_check_status != "no_verifiable_claim"
-                    and any(c.claim.strip() and c.verdict not in {"opinion", "satire"} for c in fact.claims)
-                ):
+                if feed_filter == "claims" and (not fact or not post_has_claim(body, fact)):
                     continue
                 review = compose_saved_review(body, fact, persist_grade=False) if fact else None
             except (ValidationError, ValueError, TypeError):
@@ -134,7 +169,7 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
 
 def saved_archive_post(item_id: str, store: ReviewRegistry | None = None) -> SavedPost:
     for item, review in _records(store or ReviewRegistry(), item_id):
-        if review and review.harm and review.fact_check:
+        if review and review.publishable:
             return SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review)
     raise ServiceError("post_not_found")
 
@@ -143,7 +178,7 @@ def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None
                          store: ReviewRegistry | None = None) -> SavedFeed:
     items = []
     for item, review in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
-        if not review or not review.harm or not review.fact_check:
+        if not review or not review.publishable:
             continue
         if feed_filter == "high_harm" and review.harm.level not in {"high", "critical"}:
             continue
@@ -171,9 +206,36 @@ def _themes(item: PostItem, fact: FactReview) -> Counter:
     return Counter(label for label, pattern in THEMES.items() if pattern.search(text))
 
 
-def _patterns(counts: Counter) -> list[Pattern]:
+def _patterns(counts: Counter, limit: int = 8) -> list[Pattern]:
     return [Pattern(label=label, count=count) for label, count in
-            sorted(counts.items(), key=lambda entry: (-entry[1], entry[0])) if count > 1][:8]
+            sorted(counts.items(), key=lambda entry: (-entry[1], entry[0])) if count > 1][:limit]
+
+
+def _word_usage(texts: Iterable[str]) -> WordUsage:
+    counts, name_posts = Counter(), Counter()
+    text_posts = 0
+    for text in texts:
+        text = WORD_NOISE.sub(" ", unicodedata.normalize("NFKC", text)).replace("’", "'")
+        words = list(POST_WORDS.finditer(text))
+        text_posts += bool(words)
+        names, previous_end = set(), 0
+        for match in words:
+            raw = match.group()
+            word = raw.casefold().removesuffix("'s")
+            gap = text[previous_end:match.start()]
+            within_sentence = previous_end and not any(mark in gap for mark in ".!?\n")
+            previous_end = match.end()
+            if word in WORD_FILLER or len(word) < 3 or "'" in word:
+                continue
+            counts[word] += 1
+            if within_sentence and raw[0].isupper() and raw[1:].islower():
+                names.add(word)
+        name_posts.update(names)
+    important = Counter({word: count for word, count in counts.items() if count > 1 and (
+        POLITICAL_TERMS.fullmatch(word) or name_posts[word] >= 2
+        or any(theme.fullmatch(word) for theme in THEMES.values())
+    )})
+    return WordUsage(text_posts=text_posts, terms=_patterns(important, limit=12))
 
 
 def _assertions(fact: FactReview) -> dict[tuple[str, ...], str | None]:
@@ -238,7 +300,7 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
         week = posted.date() - timedelta(days=posted.weekday())
         if week in weeks:
             weeks[week].append((item, review))
-        if not review or not review.harm or not review.fact_check:
+        if not review or not review.publishable:
             continue
         candidates: list[tuple[int, datetime, str, Relation]] = []
         comparisons = []
@@ -278,11 +340,12 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
         scores = []
         themes, words = Counter(), Counter()
         for item, review in items:
-            if review and review.harm and review.fact_check:
+            if review and review.publishable:
                 scores.append(review.harm.score)
                 themes.update(_themes(item, review.fact_check))
                 words.update(_words(item.content_text))
         result.append(Week(starts_on=week, observed=len(items), reviewed=len(scores),
                            average_harm=round(sum(scores) / len(scores), 1) if scores else None,
                            themes=_patterns(themes), uppercase_words=_patterns(words)))
-    return Editorial(weeks=result, callbacks=callbacks)
+    usage = _word_usage(item.content_text for items in weeks.values() for item, _ in items)
+    return Editorial(weeks=result, callbacks=callbacks, word_usage=usage)

@@ -6,6 +6,7 @@ from typing import Any
 
 from .models import AccountBrief, CommentItem, HarmScore, MediaItem, PostItem
 from .public import public_safe
+from .text import clean_text
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -17,7 +18,7 @@ def html_to_text(html: str | None) -> str:
     text = unescape(html)
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     text = re.sub(r"</p\s*>", "\n", text, flags=re.I)
-    text = _TAG_RE.sub("", text)
+    text = clean_text(_TAG_RE.sub("", text))
     text = _WS_RE.sub(" ", text).strip()
     return text
 

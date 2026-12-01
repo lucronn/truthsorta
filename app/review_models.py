@@ -25,6 +25,11 @@ class ReviewRequest(BaseModel):
     def images(cls, value):
         return validate_images(value)
 
+    @property
+    def presidential_post(self) -> bool:
+        return bool(self.item_id and self.item_type == "post"
+                    and self.context.casefold().startswith("author: @realdonaldtrump. "))
+
 
 def source_url(value: str) -> str:
     try:
@@ -174,7 +179,37 @@ class ReviewFallback(BaseModel):
     resolved_claim_indices: list[int] = Field(default_factory=list, max_length=8)
 
 
+class ScreenshotTranscript(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    image_index: int = Field(ge=0, le=3)
+    speaker: str | None = Field(max_length=120)
+    text: str = Field(min_length=1, max_length=1800)
+    uncertain: bool
+
+    @field_validator("text")
+    @classmethod
+    def readable_text(cls, value):
+        if not value.strip():
+            raise ValueError("Blank screenshot transcript")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def record_uncertainty(self):
+        if self.speaker is not None:
+            self.speaker = self.speaker.strip() or None
+        self.uncertain = self.uncertain or "[unclear]" in self.text.casefold()
+        return self
+
+
+ScreenshotTranscripts = Annotated[list[ScreenshotTranscript], Field(max_length=8)]
+
+
+class VisualReviewContent(ReviewContent):
+    screenshot_transcripts: ScreenshotTranscripts
+
+
 class FactReview(ReviewContent):
+    verdict: Literal[Verdict, "no_verifiable_claim"]
     model: str
     checked_at: str
     cached: bool = False
@@ -188,6 +223,12 @@ class FactReview(ReviewContent):
     evidence_audit: list[EvidenceAudit] = Field(default_factory=list, max_length=12)
     claim_research: list[ClaimResearch] = Field(default_factory=list, max_length=8)
     review_fallback: ReviewFallback | None = None
+    screenshot_transcripts: ScreenshotTranscripts = Field(default_factory=list)
+
+    def pending_research(self) -> dict[int, str]:
+        inconclusive = {note.claim_index for note in self.claim_research if note.status == "inconclusive"}
+        return {i: claim.claim for i, claim in enumerate(self.claims)
+                if claim.verdict == "unverifiable" and i not in inconclusive}
 
 
 class SpeakerContext(BaseModel):
@@ -283,9 +324,12 @@ class ChristianAlignment(BaseModel):
     verdict: Literal["aligns", "in_tension", "mixed", "unclear"]
     signals: list[ChristianObservation] = Field(max_length=12)
     rubric_version: str
+    evidence_note: str | None = None
 
 
 class ItemReview(BaseModel):
+    has_post_claim: bool | None = None
+    highlight_recheck_required: bool = False
     christlike: ChristianAlignment | None = None
     harm: HarmScore | None = None
     content_harm: HarmScore | None = None
@@ -298,3 +342,9 @@ class ItemReview(BaseModel):
     disposition: Literal["show", "hide", "skipped", "unavailable"] = "unavailable"
     disposition_reason: str = "Review is incomplete."
     rubric_version: str = "contextual-harm-v2"
+
+    @property
+    def publishable(self) -> bool:
+        fact = self.fact_check
+        return bool(self.harm and fact and not self.error_code and not fact.pending_research()
+                    and (fact.claims or fact.fact_check_status != "insufficient_evidence"))

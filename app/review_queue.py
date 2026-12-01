@@ -258,11 +258,12 @@ class ReviewWorkers:
                 try:
                     if store is None:
                         store = ReviewQueue()
-                    # Missing reviews take priority over extra research on a saved score.
-                    worked = store.run_once(prioritize_images=not primary_worker)
-                    if not worked and primary_worker and time.monotonic() >= next_gap_check:
+                    worked = False
+                    if primary_worker and time.monotonic() >= next_gap_check:
                         next_gap_check = time.monotonic() + 15
                         worked = process_saved_gap(store)
+                    if not worked:
+                        worked = store.run_once(prioritize_images=not primary_worker)
                 except Exception:
                     worked = False  # Durable work remains available after recovery.
                 self.stop_event.wait(0.2 if worked else 0.5)

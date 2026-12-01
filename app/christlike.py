@@ -7,14 +7,26 @@ from urllib.parse import urlencode, urlsplit
 
 from .claim_context import PUBLIC_STAKES, is_incidental
 from .review_assertions import clean_assertion
+from .review_evidence import TARGETED, VIOLENCE
 from .review_models import (
     ChristianAlignment, ChristianObservation, FactReview, HarmFinding, ReviewRequest, ScriptureReference, SourcedClaim,
 )
+from .text import anchored_evidence_ranges, clean_text
 
-RUBRIC_VERSION = "christian-alignment-v3"
+RUBRIC_VERSION = "christian-alignment-v5"
 COMMITMENT = r"(?:we (?:should|must|will|can|need to)|i will|let['’]s|please)\s+"
 NEIGHBORS = r"(?:the (?:hungry|homeless|poor|sick|unhoused)|(?:hungry|unhoused) people|refugees|families in need)"
-QUOTED_TEXT = re.compile(r'“[^”]*(?:”|$)|"[^"]*(?:"|$)|(?<!\w)\'[^\'\n]+\'(?!\w)')
+QUOTED_TEXT = re.compile(
+    r'“[^”]*(?:”|$)|"[^"]*(?:"|$)|(?<!\w)‘(?:[^’\n]|’(?=\w))+’(?!\w)|'
+    r"(?<!\w)'(?:[^'\n]|'(?=\w))+'(?!\w)"
+)
+REPORTING_PREFIX = re.compile(r"(?!(?:i|we)\b)(?:[\w@.-]+[ \t]+){1,8}(?:said|wrote|posted|quoted)[ \t,:]*", re.I)
+QUOTE_REJECTION = r"(?:i|we)\s+(?:(?:strongly|plainly|explicitly)\s+)?(?:condemn|reject|denounce|oppose|disavow)"
+REJECTION_PREFIX = re.compile(QUOTE_REJECTION + r"(?:\s+(?:the\s+)?(?:words|quote|statement|language|threat))?\s*[:,]?\s*", re.I)
+REJECTION_SUFFIX = re.compile(
+    r"[\s.!?,;:—–-]*" + QUOTE_REJECTION + r"\s+(?:(?:it|that|this|these|those)(?:\s+(?:words|language|rhetoric|threat))?"
+    r"|the\s+(?:threat|statement|language))[\s.!?]*", re.I,
+)
 NEGATION = re.compile(r"\b(?:not|never|didn['’]t|haven['’]t)\b", re.I)
 EXCEPTION = re.compile(r"\b(?:but|unless|except|not|never)\b", re.I)
 BOILERPLATE_THANKS = re.compile(r"^(?:thank you|thanks) for (?:your (?:attention|support|time|interest)|reading)\b", re.I)
@@ -119,17 +131,32 @@ TEXT_RULES = (
     ("clashes", RETALIATE, COMMITMENT + r"(?P<action>(?:show no mercy|take revenge|get revenge|retaliate against)\b[^;]*)"),
 )
 CUES = [(direction, reading, re.compile(pattern, re.I)) for direction, reading, pattern in TEXT_RULES]
-THREATS = {"credible_threat_language", "direct_violence", "incitement"}
 
 
 def _period(text: str) -> str:
     return text.rstrip(".!? ") + "."
 
 
+def _quotation_only(text, span, quote) -> bool:
+    start, end = span
+    if quote.start() <= start and end <= quote.end():
+        return True
+    if not (start <= quote.start() and quote.end() <= end):
+        return False
+    before = text[start:quote.start()].strip()
+    after = text[quote.end():end]
+    punctuation_only = not after.strip(" \r\n\t.!?")
+    if REJECTION_PREFIX.fullmatch(before) and punctuation_only:
+        return True
+    return (not before or bool(REPORTING_PREFIX.fullmatch(before))) and (
+        bool(REJECTION_SUFFIX.fullmatch(after)) or bool(before and punctuation_only)
+    )
+
+
 def _grounded_findings(body, fact):
-    lines = [" ".join(line.split()) for line in body.text.splitlines() if not line.lstrip().startswith(">")]
-    original = " ".join(lines)
+    original = clean_text(body.text)
     quoted = list(QUOTED_TEXT.finditer(original))
+    quoted += list(re.finditer(r"(?m)^[ \t]*>[^\n]*", original))
     for finding in fact.content_harm.findings:
         if finding.status != "identified":
             continue
@@ -137,18 +164,15 @@ def _grounded_findings(body, fact):
             if body.image_urls and fact.content_harm.images_assessed:
                 yield finding
             continue
-        excerpt = " ".join(finding.excerpt.split())
-        offset = original.find(excerpt)
-        while offset >= 0 and excerpt:
-            if not any(q.start() < offset and offset + len(excerpt) < q.end() for q in quoted):
-                yield finding
+        for span in anchored_evidence_ranges(original, finding.excerpt):
+            if not any(_quotation_only(original, span, q) for q in quoted):
+                yield finding.model_copy(update={"excerpt": original[slice(*span)]})
                 break
-            offset = original.find(excerpt, offset + len(excerpt))
 
 
-def _finding_reading(finding: HarmFinding) -> Reading | None:
+def _finding_reading(finding: HarmFinding, severe: bool) -> Reading | None:
     category, excerpt = finding.category, finding.excerpt
-    if category in THREATS:
+    if category in VIOLENCE:
         return THREAT
     if category == "exclusionary_rhetoric" and re.search(
         r"\b(?:immigra\w*|refugees?|migrants?|undocumented|muslims?|strangers?|community|residents)\b",
@@ -162,13 +186,17 @@ def _finding_reading(finding: HarmFinding) -> Reading | None:
         return DEGRADE if GROUP_REFERENCE.search(f"{excerpt} {finding.target or ''}") else ABUSE
     if category == "harassment_campaign" or (category in {"harassment", "extreme_hostility"} and PERSONAL_ATTACK.search(excerpt)):
         return ABUSE
+    if severe and finding.target and category in {"coded_hate", "dog_whistle", "dehumanization"}:
+        return DEGRADE
+    if severe and finding.target and category in {"harassment", "extreme_hostility", "conspiratorial_targeting"}:
+        return ABUSE
     return None
 
 
 def _material_action(assertion: str, claim: SourcedClaim, fact: FactReview, body: ReviewRequest) -> str | None:
     if not assertion or fact.verdict in {"opinion", "satire"}:
         return None
-    if SATIRE.search(claim.claim + " " + claim.explanation) or OPINION.search(claim.explanation):
+    if not body.presidential_post and (SATIRE.search(claim.claim + " " + claim.explanation) or OPINION.search(claim.explanation)):
         return None
     if is_incidental(claim.claim, has_images=bool(body.image_urls)):
         return None
@@ -220,8 +248,9 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
                 direction=direction, excerpt=excerpt[:500], source=source, scripture=reading.scripture,
                 application=application, fact_source_url=fact_source_url)
 
-    safety_context = SAFETY_CONTEXT.search(body.text)
-    for line in body.text.splitlines():
+    text = clean_text(body.text)
+    safety_context = SAFETY_CONTEXT.search(text)
+    for line in text.splitlines():
         if line.lstrip().startswith(">"):
             continue
         for sentence in re.findall(r"[^.!?]+[.!?]*", QUOTED_TEXT.sub(lambda m: " " * len(m[0]), line)):
@@ -248,8 +277,9 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
                 add(PROTECT, "supports", part, "text", f"{reason} {PROTECT.application}")
 
     findings = list(_grounded_findings(body, fact))
+    severe = fact.content_harm.score >= 45
     for finding in findings:
-        if reading := _finding_reading(finding):
+        if reading := _finding_reading(finding, severe):
             rationale = re.split(r"\.\s+(?=This is a form of |The evidence does not establish )",
                                  finding.explanation, maxsplit=1, flags=re.I)[0]
             target = (finding.target or "the people addressed").split(" (", 1)[0].rstrip(". ")
@@ -268,4 +298,9 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
     observations = list(signals.values())[:12]
     directions = {signal.direction for signal in signals.values()}
     verdict = "mixed" if len(directions) == 2 else "aligns" if "supports" in directions else "in_tension" if directions else "unclear"
-    return ChristianAlignment(verdict=verdict, signals=observations, rubric_version=RUBRIC_VERSION)
+    missing = "clashes" not in directions and any(
+        f.status == "identified" and (f.category in VIOLENCE or severe and f.category in TARGETED)
+        for f in fact.content_harm.findings
+    )
+    note = "The saved finding lacks a passage that can be confidently attributed or matched to a specific teaching." if missing else None
+    return ChristianAlignment(verdict=verdict, signals=observations, rubric_version=RUBRIC_VERSION, evidence_note=note)

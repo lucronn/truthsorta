@@ -20,7 +20,8 @@ from .review_models import (
 )
 from .settings import get_settings
 
-POLICY_VERSION = "impact-v3"
+POLICY_VERSION = "impact-v4"
+MAX_COMBINED_HARM = 100
 FACTUALITY_POINTS = {"disputed": 20, "mixed": 10}
 PUBLIC_STAKES_POINTS = 5
 AUDITED_PASSAGE_POINTS = 2
@@ -130,11 +131,11 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     # Influence can amplify identified risk, never manufacture it from zero or
     # from an unavailable source review. It does not assert a measured audience.
     authority = _round((content.score + risk) * speaker.uplift) if fact else 0
-    ceiling = 100 if content.score >= 70 or fact is None else 69
-    total = min(ceiling, content.score + risk + authority)
-    applied = min(risk, max(0, total - content.score))
+    requested_total = content.score + risk + authority
+    total = min(MAX_COMBINED_HARM, requested_total)
+    applied = min(risk, total - content.score)
     authority_applied = total - content.score - applied
-    limited = total < content.score + risk + authority
+    limited = total < requested_total
     if fact is None:
         explanation = "Fact check unavailable. This is the content score only; no regrade has been completed."
     elif contributions:
@@ -144,10 +145,9 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     else:
         explanation = "No cited disputed or mixed claim adds information-risk points. Unverified does not mean false."
     if authority:
-        explanation += f" Presidential authority/potential reach adds {authority_applied} applied points (50% of evidenced risk before caps); actual audience size is unknown."
+        explanation += f" Presidential authority and potential reach add {authority_applied} points. The requested adjustment is 50% of identified risk, and actual audience size is unknown."
     if limited:
-        explanation += (" The saved evidence does not establish critical direct-content severity; the derived score is capped at 69."
-                        if ceiling == 69 else " The 100-point cap limits applied contributions.")
+        explanation += f" The components total {requested_total} before the 100-point limit."
     evidence_status = "unavailable" if fact is None else "gaps" if uncertain or partial or (fact.verdict == "unverifiable" and not fact.claims) else "complete"
     evidence_note = ("Saved evidence is unavailable." if fact is None else
                      f"{len(uncertain)} claim(s) remain unverified. " + ("The saved review reports incomplete coverage. " if partial else "") +
@@ -166,7 +166,7 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
         content_score=content.score, factuality_risk=risk, factuality_adjustment=applied,
         authority_risk=authority, authority_adjustment=authority_applied, speaker=speaker,
         contributions=contributions, uncertain_claim_indices=uncertain, evidence_status=evidence_status,
-        evidence_note=evidence_note, severity_ceiling=ceiling, ceiling_applied=limited,
+        evidence_note=evidence_note, severity_ceiling=MAX_COMBINED_HARM, ceiling_applied=limited,
         combined_score=total, basis=basis, claim_indices=[c.claim_index for c in contributions], explanation=explanation,
         graded_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -182,7 +182,7 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
         "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
-        "critical_requires_content_70": True, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
+        "max_combined_harm": MAX_COMBINED_HARM, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
         "thresholds": [(score, name) for score, _, name in _LEVEL_THRESHOLDS],
     }, {
         "content": content.model_dump(exclude={"cached"}),
