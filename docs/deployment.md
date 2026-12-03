@@ -1,41 +1,48 @@
 # TruthSorta production release
 
-The public reader and API share https://truth-trump-feed.vercel.app. Vercel serves
-the reader's generated `public/` files through the CDN and forwards API routes to
-its Python facade. The facade uses the existing `TRUTH_RELAY_BASE` tunnel to Kali.
-Truth credentials and model keys remain server-side.
+The public reader and API share https://truthsorta.com. Cloudflare provides DNS
+and HTTPS for the apex and `www`. Both hostnames route through the
+`truthsorta-kali` tunnel to FastAPI on `127.0.0.1:8787` on Kali. FastAPI serves
+the built reader and the API. Kali also holds the review database and credentials.
+The domain registration stays at Spaceship.
 
 ## Prepare and deploy
 
 ```zsh
 ./scripts/build-release.zsh
-vercel deploy --prod --yes
 ```
 
 The build pins the reader's API base to `/`, so `/feed`, `/rankings`, `/reviews/*`
-and the other existing API URLs remain valid. `/` serves `index.html`; filesystem
-assets take priority before the API fallback. Generated assets are ignored by
-Git but included in the explicit Vercel upload rules. Build the release before
-every deployment. `.env`, databases, source captures and frontend dependencies
-are excluded from the Vercel upload.
+and the other existing API URLs remain valid. Copy the generated `public/`
+directory to a versioned release directory on Kali. Set `TRUTH_READER_DIR` to
+that absolute path in the existing `truthsorta-api` systemd drop-in. The warmer
+requires the API, so an ordinary systemd restart also restarts the warmer. For
+an API-only release or rollback, run these commands on Kali:
+
+```zsh
+systemctl --user daemon-reload
+systemctl --user --job-mode=ignore-requirements restart truthsorta-api.service
+```
+
+Keep the last working reader directory for rollback.
 
 Deploy relay code with an allowlist or excludes that preserve `.env`, `.venv`,
 `data/`, and SQLite files. Install Python dependencies into its existing venv.
 Preserve Truth/cron credentials and the running tunnel. Configure the selected
 review provider from existing working server keys; never put keys in the reader.
 
-On Kali, after stopping any older process that owns port 8787:
+On Kali, check the managed origin and the tunnel after a release or reboot:
 
 ```zsh
-./scripts/install-relay-services.zsh
-systemctl --user status truthsorta-api truthsorta-warmer
+systemctl --user is-active truthsorta-api truthsorta-warmer truthsorta-cloudflared
 ```
 
-The API and warmer run as user services; lingering keeps them running outside an
-SSH login and after reboot. The existing temporary Cloudflare tunnel is preserved
-during a code release. Its lifecycle is separate; a reboot still requires its
-documented restart/URL-refresh procedure until a named tunnel is configured.
-Do not run the legacy relay helper while the managed API owns port 8787.
+The API, warmer, and named tunnel run as user services. Lingering starts them
+at boot and keeps them running outside an SSH login. The tunnel can continue
+running while the API is restarted.
+
+`truthsorta-resignin.timer` preserves the daily 08:00 UTC session refresh. It
+calls the local API using the server's existing `CRON_SECRET`.
 
 ## Preserve completed work
 
@@ -55,14 +62,12 @@ warmer to avoid redundant background ingestion.
 
 ## Verify and roll back
 
-Verify `/` is HTML, built JS/CSS load, `/health` reports configured reviews,
-`/rankings` and saved-review lookups work, and real passage pills open their own
-details on desktop/mobile. Confirm both relay services remain active and the
-warmer checkpoint advances. Keep the release URL and the previous Vercel
-deployment URL in the release record.
+Verify HTTPS on both hostnames. Check that `/` serves HTML, built JS/CSS load,
+`/health` reports configured reviews, `/rankings` and saved-review lookups work,
+and real passage pills open their details on desktop and mobile. Confirm all
+three services remain active and the warmer checkpoint advances.
 
-If the rollout fails, promote the previous Vercel deployment and restore the
-previous relay code directory or archive, then restart only the API. Preserve the
-live database and `.env`; cache imports are additive and should not be undone by
-overwriting a newer database with a stale snapshot. Stop `truthsorta-warmer` to
-pause new background submissions; accepted API jobs may finish.
+For a rollback, point `TRUTH_READER_DIR` at the prior release, restore the prior
+API code if it changed, reload user services, and restart the API. Keep the live
+database and `.env` on Kali. Stop `truthsorta-warmer` to pause new background
+submissions. Accepted API jobs may finish.

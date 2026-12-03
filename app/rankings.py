@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -12,6 +13,11 @@ from .models import PostItem
 from .review import compose_saved_review
 from .review_models import FactReview, ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item
+
+
+class CommenterPattern(BaseModel):
+    kind: Literal["claim_driven", "lower_harm_replies", "targeted_abuse", "recurring_harm"]
+    count: int = Field(ge=1)
 
 
 class RankingEntry(BaseModel):
@@ -25,6 +31,7 @@ class RankingEntry(BaseModel):
     unverified_claims: int
     harmful_comments: int = 0
     avatar_available: bool
+    commenter_pattern: CommenterPattern | None = None
 
 
 class RankingCoverage(BaseModel):
@@ -48,8 +55,39 @@ class Rankings(BaseModel):
     methodology: dict[str, str] = Field(default_factory=lambda: {
         "untruthful": "Factuality risk runs from 0 to 60. Cited claims earn points for the saved verdict, public stakes, matched passages and linked harm. Minor errors are capped at five per claim. Additional distinct claims count at half the preceding weight. Unverified claims add zero. Ties use combined harm, then the newest item ID.",
         "harmful": "Combined harm (0–100), including content, sourced factuality and the existing authority adjustment. Ties: factuality risk, then newest item ID.",
-        "commenters": "One entry per account, using its highest-harm qualifying saved comment. This ranks the displayed comment, not the person's character. Other qualifying comments are counted, not added to the score.",
+        "commenters": "The highest-scoring qualifying reply determines the rank. The Latin badge describes a pattern in the account's reviewed sample.",
     })
+
+
+_TARGETED_ABUSE = {
+    "harassment", "harassment_campaign", "extreme_hostility", "doxxing",
+    "direct_violence", "credible_threat_language", "incitement", "hate_slur",
+    "coded_hate", "dog_whistle", "dehumanization", "scapegoating",
+    "exclusionary_rhetoric", "conspiratorial_targeting",
+}
+
+
+def _commenter_pattern(entries: list[RankingEntry]) -> CommenterPattern | None:
+    elevated_threads = {e.parent.id for e in entries if e.review.harm.score >= 25}
+    if len(elevated_threads) >= 3:
+        return CommenterPattern(kind="recurring_harm", count=len(elevated_threads))
+
+    claim_driven = sum(
+        e.factuality_points >= 15 and e.review.harm_composition.content_score < min(25, e.factuality_points)
+        for e in entries
+    )
+    if claim_driven * 2 >= len(entries):
+        return CommenterPattern(kind="claim_driven", count=claim_driven)
+
+    lower_harm = sum(e.review.harm.score < 25 and e.factuality_points == 0 for e in entries)
+    if lower_harm >= 3 and lower_harm * 2 > len(entries):
+        return CommenterPattern(kind="lower_harm_replies", count=lower_harm)
+
+    targeted = sum(any(
+        f.target and f.status == "identified" and f.category in _TARGETED_ABUSE
+        for f in e.review.fact_check.content_harm.findings
+    ) for e in entries)
+    return CommenterPattern(kind="targeted_abuse", count=targeted) if targeted else None
 
 
 def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
@@ -63,37 +101,48 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
             FROM observed_items o LEFT JOIN item_reviews b USING(item_id)
             LEFT JOIN item_display d USING(item_id)""").fetchall()
         aliases = dict(db.execute("SELECT input_key,result_key FROM review_aliases"))
-        results = {row["key"]: row for row in db.execute("""SELECT key,payload,schema_version
-            FROM results WHERE kind='sourced-review' AND key IN
-            (SELECT result_key FROM item_reviews UNION SELECT result_key FROM review_aliases)""")}
-    observed = {}
-    for row in rows:
-        try:
-            body = ReviewRequest.model_validate_json(row["input_json"])
-            if body.item_id != row["item_id"]:
-                raise ValueError("Mismatched identity")
-            digest = input_key(body)
-            item = legacy_public_item(body)
-            if row["display_json"] and row["display_input"] == digest:
-                item = PostItem.model_validate_json(row["display_json"])
-            observed[row["item_id"]] = (body, digest, item, row)
-        except (ValidationError, ValueError, TypeError):
-            result.coverage.excluded_reviews += 1
+        observed = {}
+        keys = set()
+        for row in rows:
+            try:
+                body = ReviewRequest.model_validate_json(row["input_json"])
+                if body.item_id != row["item_id"]:
+                    raise ValueError("Mismatched identity")
+                digest = input_key(body)
+                item = legacy_public_item(body)
+                if row["display_json"] and row["display_input"] == digest:
+                    item = PostItem.model_validate_json(row["display_json"])
+                key = row["result_key"] or aliases.get(digest, digest)
+                if row["bound_input"] and row["bound_input"] != digest:
+                    key = None
+                if key:
+                    keys.add(key)
+                observed[row["item_id"]] = (body, item, key)
+            except (ValidationError, ValueError, TypeError):
+                result.coverage.excluded_reviews += 1
+        results = {}
+        # Bound query sizes and fetch only current observed revisions.
+        keys = list(keys)
+        for start in range(0, len(keys), 500):
+            batch = keys[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            results.update((row["key"], row) for row in db.execute(
+                f"SELECT key,payload,schema_version FROM results WHERE kind='sourced-review' AND key IN ({placeholders})", batch))
 
-    trump_posts = {id: item for id, (body, _, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
+    trump_posts = {id: item for id, (body, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
     dates = sorted(p.created_at for p in trump_posts.values() if p.created_at)
     result.coverage.oldest_post = dates[0] if dates else None
     result.coverage.newest_post = dates[-1] if dates else None
     posts, comments = [], []
-    for body, digest, item, row in observed.values():
+    for body, item, key in observed.values():
         is_post = body.item_type == "post"
         parent = None if is_post else trump_posts.get(body.post_id)
         if (is_post and item.id not in trump_posts) or (not is_post and parent is None):
             continue
         field = "posts_observed" if is_post else "comments_observed"
         setattr(result.coverage, field, getattr(result.coverage, field) + 1)
-        cached = results.get(row["result_key"] or aliases.get(digest))
-        if (row["bound_input"] and row["bound_input"] != digest) or not cached or cached["schema_version"] != SCHEMA_VERSION:
+        cached = results.get(key)
+        if not cached or cached["schema_version"] != SCHEMA_VERSION:
             result.coverage.excluded_reviews += 1
             continue
         try:
@@ -102,14 +151,14 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
         except (ValidationError, ValueError, TypeError):
             result.coverage.excluded_reviews += 1
             continue
-        if not review.harm or not review.fact_check or review.error_code:
+        if not review.publishable:
             result.coverage.excluded_reviews += 1
             continue
         field = "posts_reviewed" if is_post else "comments_reviewed"
         setattr(result.coverage, field, getattr(result.coverage, field) + 1)
         if review.disposition != "show":
             continue
-        counts = Counter(c.verdict for c in fact.claims)
+        counts = Counter(c.verdict for c in review.fact_check.claims)
         entry = RankingEntry(item=item, parent=parent, review=review,
                              factuality_points=review.harm_composition.factuality_risk,
                              disputed_claims=counts["disputed"], mixed_claims=counts["mixed"],
@@ -138,13 +187,15 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
         account = entry.item.account
         known = handle_ids.get((account.acct or "").lower(), set())
         return "id:" + account.id if account.id else "id:" + next(iter(known)) if len(known) == 1 else "acct:" + account.acct.lower()
-    counts = Counter(author_key(c) for c in comments)
-    unique = {}
+    grouped = {}
     for entry in sorted(comments, key=harm_order):
-        key = author_key(entry)
-        if key not in unique:
-            entry.harmful_comments = counts[key]
-            unique[key] = entry
-    result.coverage.harmful_commenters = len(unique)
-    result.commenters = ranked(list(unique.values()))
+        grouped.setdefault(author_key(entry), []).append(entry)
+    result.coverage.harmful_commenters = len(grouped)
+    result.commenters = ranked([
+        entries[0].model_copy(update={
+            "harmful_comments": len(entries),
+            "commenter_pattern": _commenter_pattern(entries),
+        })
+        for entries in list(grouped.values())[:20]
+    ])
     return result

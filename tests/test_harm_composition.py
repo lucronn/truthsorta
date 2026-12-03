@@ -38,6 +38,28 @@ def fact(verdict="disputed", claim_verdicts=None, **kwargs):
     )
 
 
+def test_later_audited_conclusions_resolve_source_access_gaps_and_preserve_other_limits():
+    from app.harm_composition import composition_key
+    from app.review_models import ClaimResearch, EvidenceAudit, EvidenceQuote
+
+    saved = fact("supported")
+    saved.content_harm.limitations = ["Some source pages could not be read; snippets were not used."]
+    saved.claim_research = [ClaimResearch(claim_index=0, query="Find the public record", status="concluded", sources_reviewed=1)]
+    saved.evidence_audit = [EvidenceAudit(url=SOURCE, retrieved_at=saved.checked_at, content_sha256="d" * 64, kind="page")]
+    harm = content(0)
+    assert compose_harm(harm, saved).composition.evidence_status == "gaps"
+    saved.evidence_quotes = [EvidenceQuote(claim_index=0, source_url=SOURCE, quote="The archive documents the date.")]
+    resolved_key = composition_key(harm, saved)
+    assert compose_harm(harm, saved).composition.evidence_status == "complete"
+    assert saved.content_harm.limitations == ["Some source pages could not be read; snippets were not used."]
+    saved.content_harm.limitations.append("The attached video was unavailable.")
+    assert compose_harm(harm, saved).composition.evidence_status == "gaps"
+    assert composition_key(harm, saved) != resolved_key
+    saved.content_harm.limitations.pop()
+    saved.claims.append(saved.claims[0].model_copy(update={"claim": "A separate assertion."}))
+    assert compose_harm(harm, saved).composition.evidence_status == "gaps"
+
+
 @pytest.mark.parametrize("verdict,points,level", [
     ("disputed", 20, "medium"), ("mixed", 10, "low"), ("supported", 0, "low"),
     ("unverifiable", 0, "low"), ("opinion", 0, "low"), ("satire", 0, "low"),
@@ -87,7 +109,8 @@ def test_uses_specific_claim_evidence_instead_of_overall_label():
     (95, "critical", "disputed", 100, "critical", 5),
     (100, "critical", "disputed", 100, "critical", 0),
     (50, "high", "supported", 50, "high", 0),
-    (65, "high", "mixed", 69, "high", 4),
+    (60, "high", "mixed", 70, "critical", 10),
+    (65, "high", "mixed", 75, "critical", 10),
     (20, "low", "disputed", 40, "medium", 20),
     (0, "none", "mixed", 10, "low", 10),
     (0, "none", "disputed", 20, "low", 20),

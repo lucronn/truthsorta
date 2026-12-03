@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .models import CommentCoverage, PostItem
+from .text import clean_text
 from pydantic import BaseModel, Field
 
 POLICY = json.loads(Path(__file__).with_name("comment_policy.json").read_text())
@@ -14,7 +15,7 @@ POLICY = json.loads(Path(__file__).with_name("comment_policy.json").read_text())
 def routine_reply(text: str, *, has_media: bool = False) -> bool:
     if has_media:
         return False
-    value = unicodedata.normalize("NFKC", text).lower().strip()
+    value = unicodedata.normalize("NFKC", clean_text(text)).lower().strip()
     for decoration in sorted(POLICY["decoration"], key=len, reverse=True):
         value = value.replace(decoration, " ")
     value = re.sub("[" + re.escape(POLICY["punctuation"]) + r"\s]+", " ", value).strip()

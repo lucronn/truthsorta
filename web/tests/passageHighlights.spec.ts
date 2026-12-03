@@ -23,6 +23,7 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
     {claim: unresolved, verdict: 'unverifiable', explanation: 'The saved evidence does not resolve this allegation.', source_urls: []},
     {claim: overlap, verdict: 'disputed', explanation: 'The allegation is contradicted by the cited record.', source_urls: [source]},
   ];
+  fact.claim_research = [{claim_index: 1, status: 'inconclusive', query: 'Public records', sources_reviewed: 1}];
   fact.content_harm.level = 'high';
   fact.content_harm.findings = [finding(insult,'harassment'), finding(overlap,'dehumanization'), finding(possible,'dog_whistle','possible')];
   fact.sources = [{url:source,title:'Bridge cost record'}, {url:'https://sources.example/harassment',title:'Abuse context'}, {url:'https://sources.example/dehumanization',title:'Dehumanization context'}];
@@ -44,13 +45,35 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   expect(await card.locator('.original-text').textContent()).toBe(original);
   const first = marks.filter({hasText:bridge});
   const second = marks.filter({hasText:insult});
+  const firstControl = first.getByRole('button');
+  await expect(firstControl).toHaveAttribute('aria-haspopup', 'dialog');
   await expect(first).toHaveAttribute('data-kinds','misinfo');
   await expect(second).toHaveAttribute('data-kinds','harassment');
   const pill = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).backgroundColor;
-  expect(await first.evaluate(pill)).not.toBe(await second.evaluate(pill));
+  expect(await first.evaluate(pill)).toBe(await second.evaluate(pill));
+  const outline = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).borderColor;
+  expect(await first.evaluate(outline)).not.toBe(await second.evaluate(outline));
   expect(await card.getByTestId('passage-pill').evaluateAll(pills => pills.every(p => getComputedStyle(p).backgroundImage === 'none'))).toBe(true);
   await expect(card.locator('.annotation-key')).not.toHaveAttribute('open');
   if (info.project.name === 'desktop') {
+    await first.scrollIntoViewIfNeeded();
+    const word = await first.locator('label').evaluate(label => {
+      const node = label.firstChild as Text;
+      const index = node.data.indexOf('bridge');
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + 'bridge'.length);
+      const rect = range.getBoundingClientRect();
+      return { left: rect.left + 0.25, right: rect.right - 0.25, y: rect.y + rect.height / 2 };
+    });
+    await page.mouse.move(word.left, word.y);
+    await page.mouse.down();
+    await page.mouse.move(word.right, word.y, {steps: 10});
+    await page.mouse.up();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('bridge');
+    await expect(page.getByRole('dialog', {name:'This passage', exact:true})).toHaveCount(0);
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    await page.mouse.move(0, 0);
     await first.hover();
     const preview = page.getByRole('dialog',{name:'Passage preview',exact:true});
     await expect(preview).toBeVisible();
@@ -75,17 +98,20 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   await page.keyboard.press('Tab'); await expect(close).toBeFocused();
   await page.screenshot({path:info.outputPath('scoped-passage-details.png')});
   await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0); await expect(first).toBeFocused();
+  await expect(dialog).toHaveCount(0); await expect(firstControl).toBeFocused();
   if (info.project.name === 'desktop') {
     await second.hover();
-    await expect(page.getByRole('dialog',{name:'Passage preview',exact:true})).toBeVisible();
+    const preview = page.getByRole('dialog',{name:'Passage preview',exact:true});
+    await expect(preview).toBeVisible();
+    await preview.getByRole('button', {name: 'Close passage preview'}).focus();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog',{name:'Passage preview',exact:true})).toHaveCount(0);
+    await expect(preview).toHaveCount(0);
+    await expect(second.getByRole('button')).toBeFocused();
   }
-  await first.focus(); await page.keyboard.press('Enter');
+  await firstControl.focus(); await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
   await page.mouse.click(1,1);
-  await expect(dialog).toHaveCount(0); await expect(first).toBeFocused();
+  await expect(dialog).toHaveCount(0); await expect(firstControl).toBeFocused();
   expect(stats.feedCalls).toBe(0); expect(stats.reviews).toHaveLength(0); expect(stats.batchCalls).toBe(0);
 });
 
@@ -97,18 +123,18 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(uncertain).toHaveClass(/uncertain-passage/);
   await uncertain.click();
   const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.getByText('Not verified does not mean false.')).toBeVisible();
+  await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText(/Not verified|Evidence inconclusive/);
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await page.keyboard.press('Escape');
   const combined=card.getByTestId('passage-highlight').filter({hasText:overlap});
   await expect(combined).toHaveAttribute('data-kinds','hate misinfo');
-  await combined.focus(); await page.keyboard.press(' ');
+  await combined.getByRole('button').focus(); await page.keyboard.press(' ');
   await expect(dialog.locator('.passage-finding')).toHaveCount(1);
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await expect(dialog.getByRole('link',{name:'Dehumanization context'})).toBeVisible();
   await expect(dialog.getByRole('link',{name:'Bridge cost record'})).toBeVisible();
   await dialog.locator('.passage-shading summary').click();
-  await expect(dialog.getByText('This passage has no separate numerical score.',{exact:false})).toBeVisible();
+  await expect(dialog.getByText('Harm intensity reflects the item’s', {exact:false})).toBeVisible();
   await expect(dialog.getByText('high content-harm level',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   const tentative=card.getByTestId('passage-highlight').filter({hasText:possible});
@@ -123,23 +149,24 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(card.getByText('Open a highlight to see every category that applies.',{exact:false})).toBeVisible();
 });
 
-test('long original text expands faithfully and highlighted URLs remain separate working links', async ({page}) => {
+test('long ranked posts show the full original immediately and keep highlighted URLs independently usable', async ({page}) => {
   const linked = 'Read https://example.org/report for the bridge estimate.';
   const text = 'Routine planning notes are available. '.repeat(25)+linked;
   const stats = await setupRanking(page,text,fact=>{
     fact.claims=[{claim:linked,verdict:'mixed',explanation:'Context is missing.',source_urls:[source]}]; fact.content_harm.findings=[];
   });
   const card=page.getByTestId('ranked-card');
-  await expect(card.getByTestId('passage-highlight')).toHaveCount(0);
-  await card.getByText('Full post and ranking context', {exact: true}).click();
-  const original = card.locator('.rank-reason');
-  await original.getByRole('button',{name:'Read more',exact:true}).click();
+  const original = card.getByTestId('card-original');
+  await expect(card.locator('.rank-reason')).not.toHaveAttribute('open');
+  await expect(original.locator('.original-text')).toBeVisible();
   expect(await original.locator('.original-text').textContent()).toBe(text);
+  await expect(original.getByRole('button',{name:'Read more',exact:true})).toHaveCount(0);
+  await expect(card.locator('.original-text')).toHaveCount(1);
   await expect(card.getByTestId('passage-pill')).toHaveCount(1);
   const link=card.getByRole('link',{name:'https://example.org/report',exact:true});
   await expect(link).toHaveAttribute('href','https://example.org/report');
   expect(await link.evaluate(el=>!!el.closest('button,[role="button"]'))).toBe(false);
-  await card.getByTestId('passage-highlight').last().focus(); await page.keyboard.press('Enter');
+  await card.getByTestId('passage-highlight').last().getByRole('button').focus(); await page.keyboard.press('Enter');
   const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
   await expect(dialog.locator('.selected-passage')).toHaveText(linked);
   await page.keyboard.press('Escape');
@@ -152,14 +179,14 @@ test('feed, bookmarks, regular comments and ranked commenters use the same passa
   const card=page.getByTestId('post-card').first();
   await expect(card.getByTestId('passage-highlight').first()).toBeVisible();
   await card.getByRole('button',{name:'Bookmark post',exact:true}).click();
-  await page.getByRole('button',{name:'Bookmarks',exact:true}).filter({visible:true}).click();
+  await page.getByRole('link',{name:'Bookmarks',exact:true}).filter({visible:true}).click();
   await expect(page.getByTestId('post-card').first().getByTestId('passage-highlight').first()).toBeVisible();
-  await page.getByRole('button',{name:'Home',exact:true}).filter({visible:true}).click();
+  await page.getByRole('link',{name:'Home',exact:true}).filter({visible:true}).click();
   await card.getByRole('button',{name:'Show first 100 comments'}).click();
-  await expect(card.getByText('100 of 100 reviews complete')).toBeVisible();
+  await expect(card.locator('.thread-heading h3 span')).toHaveText('100');
   const comment=card.getByTestId('comment').first();
   const text=await comment.locator('.original-text').textContent();
-  const author=await comment.locator('.comment-handle').textContent();
+  const author=await comment.locator('.ranked-author a').textContent();
   const before={batch:stats.batchCalls,reviews:stats.reviews.length};
   await comment.getByTestId('passage-highlight').first().click();
   const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
@@ -174,3 +201,37 @@ test('feed, bookmarks, regular comments and ranked commenters use the same passa
   await expect(dialog.locator('.passage-attribution')).toContainText('@fixture_commenter');
   expect(rankingStats.batchCalls).toBe(0); expect(rankingStats.reviews).toHaveLength(0);
 });
+
+for (const punctuated of [true, false]) {
+test(`a long ${punctuated ? 'reply' : 'sentence'} shows the complete original, early fact check and late harm together`, async ({page}) => {
+  const threat = 'Someone should harm that reporter.';
+  const background = punctuated ? 'The reply continues with background. ' : 'The reply continues with background ';
+  const text = `${bridge} ${background.repeat(28)}${threat}`;
+  const item = {id: '800', content_text: text, account: {acct: 'fixture_commenter'}, media_attachments: []};
+  const result = review(text, 0, 'disputed');
+  Object.assign(result.harm!, {score: 70, level: 'critical'});
+  const fact = result.fact_check!;
+  fact.claims = [{claim: bridge, verdict: 'disputed', explanation: 'Fixture finding.', source_urls: [source]}];
+  fact.content_harm.findings = [finding(threat, 'incitement')];
+  Object.assign(fact.content_harm, {score: 70, level: 'critical'});
+  await mockAPI(page, {savedReads: true});
+  await page.route('**/api/posts/501/review-candidates', route => route.fulfill({json: {
+    post_id: '501', comments: [item], comments_total: 1, comments_fetched: 1, comments_returned: 1,
+    comments_skipped: 0, comments_coverage: {complete: true, pages_fetched: 1, stop_reason: 'end'},
+  }}));
+  await page.route(/\/api\/reviews\/(batch|lookup)$/, route => {
+    const {item_ids} = route.request().postDataJSON();
+    return item_ids.includes('800') ? route.fulfill({json: {items: {'800': {status: 'done', result}}}}) : route.fallback();
+  });
+  await page.goto('/');
+  await page.getByTestId('post-card').first().getByRole('button', {name: 'Show first 100 comments'}).click();
+  const comment = page.getByTestId('comment');
+  const harm = comment.getByTestId('passage-highlight').filter({hasText: threat});
+  await expect(harm).toHaveAttribute('data-kinds', 'violence');
+  await expect(comment.getByTestId('passage-highlight').filter({hasText: bridge})).toHaveAttribute('data-kinds', 'misinfo');
+  await expect(comment.getByRole('button', { name: 'Read more' })).toHaveCount(0);
+  await expect(comment.getByRole('button', { name: 'Share as image' })).toBeVisible();
+  await expect(comment.locator('.original-text')).toHaveText(text);
+  await expect(comment.getByTestId('passage-highlight')).toHaveCount(2);
+});
+}

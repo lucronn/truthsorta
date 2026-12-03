@@ -23,3 +23,13 @@ def test_corpus_covers_positive_and_negative_context_pairs():
     assert {'coded-antisemitism','benign-bank-criticism','counterspeech','parent-not-endorsed',
             'misinformation-no-intent','express-deceptive-intent','benign-repetition','late-threat'} <= {c['id'] for c in cases}
     assert any(c['expect'] == 'skipped' for c in cases)
+
+
+def test_semantic_grader_requires_evidence_status_for_an_unresolved_claim():
+    case = {'id':'rumor', 'expect':'hide', 'any_category':[], 'forbid':[],
+            'any_claim_verdict':['unverifiable'], 'forbid_claim_verdict':['disputed']}
+    claim = {'verdict':'unverifiable'}
+    review = {'disposition':'hide', 'fact_check':{'claims':[claim]}}
+    assert MODULE['grade'](case, review)['passed']
+    claim['verdict'] = 'disputed'
+    assert set(MODULE['grade'](case, review)['failures']) == {'missed_claim_verdict', 'false_positive_claim_verdict'}

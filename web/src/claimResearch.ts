@@ -12,5 +12,5 @@ export function researchNote(research: ClaimResearch): string {
     research.status === 'inconclusive' ? 'The available sources did not settle the claim.' :
       'Follow-up sources established the verdict.';
   const count = research.sources_reviewed;
-  return `${result} Search: “${research.query}”. ${count} source${count === 1 ? '' : 's'} assessed in the follow-up.`;
+  return `${result} Search: “${research.query}”.${count ? ` ${count} source${count === 1 ? '' : 's'} assessed in the follow-up.` : ''}`;
 }

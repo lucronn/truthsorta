@@ -5,7 +5,7 @@ The Hall of Claims card can exceed four times its width in a node screenshot whe
 ## What Changes
 
 - Render a compact Hall of Claims card as a screenshot-ready HTML article.
-- Show an attributed excerpt, one harm score, the claim tally, and up to three grouped Scripture comparisons.
+- Show the full original wording, one harm score, the applicable claim tally and a linked Scripture quotation when available.
 - Keep full highlighted text, attachments, and detailed evidence available from the card.
 
 ## Capabilities

@@ -20,3 +20,17 @@ The reader SHALL link to an earlier saved post for a high-confidence repeated as
 #### Scenario: A reader follows a callback
 - **WHEN** a linked earlier post is outside the loaded feed
 - **THEN** its saved post and complete review open without ingesting or scoring it again
+
+### Requirement: Recap reports meaningful recurring words
+
+The weekly recap SHALL show the most frequent repeated names, political terms, and distinctive labels across saved original Trump posts with text in its eight-week window. It SHALL group case and possessive variants, count actual text mentions, and omit links, handles, common filler, and unrelated items. Counts SHALL be available for observed posts regardless of review status.
+
+#### Scenario: Repeated terms in mixed-case posts
+
+- **WHEN** the text repeats “Illegals”, “DUMOCRATS”, “radicals” and “Biden” alongside common words
+- **THEN** the recap counts the meaningful terms case-insensitively and excludes filler such as “the”, “they” and “this”
+
+#### Scenario: A comment repeats a popular term
+
+- **WHEN** a term appears in a reply, citation, or model-generated explanation
+- **THEN** it does not contribute to the word count of the original posts

@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from app import agent, main, review
 from app.errors import ServiceError
-from app.review_models import ReviewRequest
+from app.review_models import FactReview, ReviewRequest
+from app.review_registry import ReviewRegistry, input_key
 from app.settings import get_settings
 from app.truth_client import TruthClient
 from test_agent import item, provider
@@ -51,7 +52,13 @@ def source_provider(monkeypatch):
         payload = json.loads(request.content)
         images = any(p["type"] == "input_image" for p in payload["input"][0]["content"])
         text = json.loads(payload["input"][0]["content"][0]["text"])["text"]
-        return httpx.Response(200, json=response_body(fact_content(content_harm=detailed_harm(text, images))))
+        data = fact_content(content_harm=detailed_harm(text, images))
+        if images:
+            data["screenshot_transcripts"] = [{
+                "image_index": 0, "speaker": "@fixture_author", "text": "Apollo 11 landed in July 1969.",
+                "uncertain": False,
+            }]
+        return httpx.Response(200, json=response_body(data))
     monkeypatch.setattr(review, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
     return calls
 
@@ -71,6 +78,51 @@ def test_feed_filters_authors_reposts_and_preserves_cursor(monkeypatch):
     assert [p["id"] for p in data["posts"]] == ["5"]
     assert data["next_cursor"] == "3" and data["account"] == "realDonaldTrump"
     assert data["posts"][0]["account"]["avatar"] == "https://example.com/a.png"
+
+
+@pytest.mark.parametrize("legacy_status, claims, expected", [
+    ("no_verifiable_claim", [], "no_verifiable_claim"),
+    (None, [], "unverifiable"),
+    (None, [{"claim": "The polls are closed.", "verdict": "satire", "explanation": "A joke.", "source_urls": []}], "unverifiable"),
+])
+def test_saved_presidential_verdict_keeps_harm_and_original_record(monkeypatch, legacy_status, claims, expected):
+    body = ReviewRequest(item_id="123", text="The polls are closed.",
+                         context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
+    value = FactReview(**fact_content(verdict="satire", claims=claims, sources=[], content_harm=detailed_harm(body.text)),
+                       model="fixture", checked_at="2026-11-26T00:00:00Z", verification_method="no_external_evidence",
+                       sources_checked=False, images_included=0, latency_ms=0, fact_check_status=legacy_status)
+    store = ReviewRegistry()
+    store.observe([body])
+    key = input_key(body)
+    claim = store.claim_many([key])[key]
+    assert store.complete(claim, value, "sourced-review")
+    store.remember(body, key)
+    monkeypatch.setattr(review, "_provider_review", lambda _: pytest.fail("Saved review made a provider request"))
+
+    saved = review.saved_review(body.item_id)
+    assert saved.fact_check.verdict == review.review_item(body).fact_check.verdict == expected
+    assert saved.content_harm.score == value.content_harm.score
+    assert saved.harm.score == 18
+    assert saved.harm_composition.factuality_adjustment == 0
+    assert saved.fact_check.content_harm.findings == value.content_harm.findings
+    if claims:
+        assert saved.fact_check.claims[0].verdict == "unverifiable"
+    assert store.lookup(body)[1].value.verdict == "satire"
+    comment = review.compose_saved_review(body.model_copy(update={"item_type": "comment"}), value, persist_grade=False)
+    assert comment.fact_check.verdict == "satire"
+
+
+def test_direct_provider_receives_presidential_rule_and_factual_schema(source_provider):
+    body = ReviewRequest(item_id="123", text="The polls are closed.",
+                         context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
+    ReviewRegistry().observe([body])
+    assert review.fact_review(body).verdict == "supported"
+    payload = json.loads(source_provider[0].content)
+    assert "PRESIDENTIAL POSTS" in payload["instructions"]
+    assert json.loads(payload["input"][0]["content"][0]["text"])["presidential_post"] is True
+    schema = payload["text"]["format"]["schema"]
+    assert "satire" not in schema["properties"]["verdict"]["enum"]
+    assert "opinion" not in schema["$defs"]["SourcedClaim"]["properties"]["verdict"]["enum"]
 
 
 def test_hundred_comment_limit_before_scoring(monkeypatch, provider):
@@ -121,6 +173,8 @@ def test_responses_request_images_and_controls(source_provider):
     assert body["include"] == ["web_search_call.action.sources"]
     assert body["input"][0]["content"][1]["type"] == "input_image"
     assert data.fact_check.images_included == 1
+    assert data.fact_check.screenshot_transcripts[0].speaker == "@fixture_author"
+    assert "screenshot_transcripts" in body["text"]["format"]["schema"]["required"]
 
 
 @pytest.mark.parametrize("case", ["invented", "missing_claim_source", "missing_overall_source", "unsafe_url", "image_not_assessed", "incomplete", "refusal"])

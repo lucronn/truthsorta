@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Harm, Post, Review, Verdict } from '../src/types';
+import type { Harm, Level, Post, Review, Verdict } from '../src/types';
 
 const author = { id: '107780257626128497', acct: 'realDonaldTrump', display_name: 'Donald J. Trump', verified: true };
 export const posts = [
@@ -14,7 +14,7 @@ export function review(text: string, images = 0, override?: Verdict): Review {
   const points = verdict === 'disputed' ? 30 : verdict === 'mixed' ? 20 : 0;
   return { harm: { ...harm, score: 12 + points, level: points ? 'medium' : 'low', ordinal: points ? 2 : 1 }, content_harm: { ...harm },
     disposition: 'show', disposition_reason: 'Fixture identified harm.', rubric_version: 'contextual-harm-v2',
-    harm_composition: { policy_version: 'impact-v2', status: 'complete', content_score: 12, factuality_risk: points, factuality_adjustment: points, combined_score: 12 + points,
+    harm_composition: { policy_version: 'impact-v4', status: 'complete', content_score: 12, factuality_risk: points, factuality_adjustment: points, combined_score: 12 + points,
       basis: verdict === 'disputed' || verdict === 'mixed' ? verdict : 'no_adjustment', claim_indices: points ? [0] : [], cached: true,
       explanation: points ? `Cited ${verdict} claims add ${points} points under this scoring policy. Additional distinct claims receive diminishing weights.` : 'No cited disputed or mixed claim adds factuality risk.' },
     harm_scope: images ? 'text_and_images' : 'text', error_code: null,
@@ -23,10 +23,11 @@ export function review(text: string, images = 0, override?: Verdict): Review {
       summary: opinion ? 'An expression of personal opinion, not a claim of fact.' : 'A historical statement with supporting source material.', verdict, explanation: opinion ? 'Personal preferences cannot be established as true or false.' : 'The cited NASA source documents the Apollo 11 mission in July 1969.',
       claims: opinion ? [] : [{ claim: points ? '[TEST CLAIM] Apollo 11 landed in 1970.' : 'Apollo 11 landed humans on the Moon in July 1969.', verdict, explanation: 'NASA records the lunar landing on July 20, 1969.', source_urls: ['https://www.nasa.gov/mission/apollo-11/'] }],
       sources: opinion ? [] : [{ url: 'https://www.nasa.gov/mission/apollo-11/', title: 'Apollo 11 — NASA' }],
-      checked_at: '2026-11-26T07:00:00Z', cached: true, model: 'gpt-6.1-terra', sources_checked: !opinion, verification_method: opinion ? 'no_external_evidence' : 'web_sources', images_included: images } };
+      checked_at: '2026-11-26T07:00:00Z', cached: true, model: 'gpt-6.1-terra', sources_checked: !opinion, verification_method: opinion ? 'no_external_evidence' : 'web_sources', images_included: images,
+      claim_research: verdict === 'unverifiable' ? [{claim_index: 0, status: 'inconclusive', query: 'Public records', sources_reviewed: 1}] : [] } };
 }
 export async function mockAPI(page: Page, options: { partial?: boolean; imageReply?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean; savedReviews?: Record<string, Review> } = {}) {
-  const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, ids: [] as string[] };
+  const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, guessReads: 0, guessSubmissions: [] as {postID: string; browser_id: string; level: Level}[], ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
       if (options.quota) return ({harm: null, content_harm: null, harm_composition: null, fact_check: null, error_code: 'review_quota_exhausted', retry_after_seconds: 3600, harm_scope: 'text', disposition: 'unavailable'});
@@ -42,6 +43,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
         result.harm!.score = result.content_harm!.score = 0; result.harm!.level = result.content_harm!.level = 'none';
         result.fact_check!.verdict = 'unverifiable';
         result.fact_check!.claims = [{claim: 'An unresolved fixture claim.', verdict: 'unverifiable', explanation: 'The saved evidence did not settle this claim.', source_urls: []}];
+        result.fact_check!.claim_research = [{claim_index: 0, status: 'inconclusive', query: 'Public records', sources_reviewed: 1}];
         result.fact_check!.sources = []; result.fact_check!.sources_checked = false;
         Object.assign(result.fact_check!.content_harm, {score: 0, level: 'none', categories: [], findings: []});
         Object.assign(result.harm_composition!, {content_score: 0, factuality_risk: 0, factuality_adjustment: 0, combined_score: 0, evidence_status: 'gaps', uncertain_claim_indices: [0], evidence_note: 'One claim remains unverified. Uncertainty is not a falsehood finding.'});
@@ -49,10 +51,11 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
       if (body.item_type === 'post' && body.context.startsWith('Author: @realDonaldTrump.')) {
         const c=result.harm_composition!;
         const authority=Math.floor((c.content_score+c.factuality_risk)*.5+.5);
-        const total=Math.min(69,c.content_score+c.factuality_risk+authority);
-        Object.assign(c, {authority_risk: authority, authority_adjustment: total-c.content_score-c.factuality_risk, combined_score: total,
+        const total=Math.min(100,c.content_score+c.factuality_risk+authority);
+        const factuality = Math.min(c.factuality_risk, total - c.content_score);
+        Object.assign(c, {factuality_adjustment: factuality, authority_risk: authority, authority_adjustment: total-c.content_score-factuality, combined_score: total,
           graded_at: '2026-11-26T15:00:00Z', speaker: {role: 'us_president', uplift: .5, basis: 'Fixture author/date attribution.', role_source: 'https://www.whitehouse.gov/administration/donald-j-trump/', potential_reach: 'Presidential authority and potential reach; actual exposure is unknown.'}});
-        result.harm!.score=total; result.harm!.level=total>=45?'high':total>=25?'medium':total>=10?'low':'none';
+        result.harm!.score=total; result.harm!.level=total>=70?'critical':total>=45?'high':total>=25?'medium':total>=10?'low':'none';
       }
       if (body.text.includes('Benign') || body.text.includes('Uncertain')) {
         result.disposition = 'hide'; result.harm!.score = 0;
@@ -75,6 +78,7 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
     context: `Author: @${item.account.acct}. Posted: ${item.created_at}. ${parent ? `Parent post: ${parent.content_text}` : ''}`});
   posts.forEach(p => remember(p));
   await page.route('https://fixtures.invalid/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420"><rect width="800" height="420" fill="#ddd9ef"/><circle cx="630" cy="100" r="46" fill="#f2e8d6"/><path d="M0 400 210 125 430 400M280 420 560 175 850 420" fill="#ada5cb"/><path d="m143 215 67-90 75 97-70-30z" fill="#f7f5fb"/><text x="36" y="45" font-family="sans-serif" font-size="17" fill="#736a91">LAYOUT FIXTURE · NOT A REAL POST</text></svg>' }));
+  const guesses = new Map<string, Map<string, Level>>();
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/reviews/batch' || url.pathname === '/api/reviews/lookup') {
@@ -126,6 +130,23 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
         return route.fulfill({json: result});
       }
       return route.fulfill({status: 409, json: {detail: {code: 'cached_review_missing'}}});
+    }
+    const postID = url.pathname.match(/^\/api\/editorial\/posts\/(\d+)\/guesses$/)?.[1];
+    if (postID) {
+      const pending = guesses.get(postID) || new Map<string, Level>();
+      let your_guess: Level | undefined;
+      if (route.request().method() === 'POST') {
+        const submission = route.request().postDataJSON() as {browser_id: string; level: Level};
+        stats.guessSubmissions.push({postID, ...submission});
+        your_guess = pending.get(submission.browser_id) || submission.level;
+        pending.set(submission.browser_id, your_guess);
+        guesses.set(postID, pending);
+      } else {
+        stats.guessReads++;
+      }
+      const counts = {none: 0, low: 0, medium: 0, high: 0, critical: 0};
+      pending.forEach(level => counts[level]++);
+      return route.fulfill({json: {counts, total: pending.size, your_guess}});
     }
     if (url.pathname === '/api/editorial/feed') return route.fulfill({json: {items: [], next_cursor: null}});
     if (url.pathname === '/api/feed') {

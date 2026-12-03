@@ -13,6 +13,23 @@ from app.truth_client import Descendants, TruthClientError
 from test_agent import brief_data, item, provider
 
 
+def test_direct_reader_serves_only_the_built_frontend_and_keeps_api_routes(tmp_path, monkeypatch):
+    reader = tmp_path / "reader"
+    (reader / "assets").mkdir(parents=True)
+    (reader / "brand").mkdir()
+    (reader / "index.html").write_text("<title>TruthSorta</title>")
+    (reader / "assets" / "index-build.js").write_text("window.readerReady = true;")
+    (reader / "unpublished.txt").write_text("outside the asset mounts")
+    monkeypatch.setenv("TRUTH_READER_DIR", str(reader))
+    client = TestClient(main.create_app())
+    root = client.get("/")
+    assert root.headers["content-type"].startswith("text/html")
+    assert root.text == "<title>TruthSorta</title>"
+    assert client.get("/assets/index-build.js").text == "window.readerReady = true;"
+    assert client.get("/unpublished.txt").status_code == 404
+    assert client.get("/health").json()["ok"]
+
+
 class FakeTruth:
     def __init__(self):
         self.post = {"id": "1", "content": "<p>Post</p>", "replies_count": 0, "account": {"acct": "fixture"}}

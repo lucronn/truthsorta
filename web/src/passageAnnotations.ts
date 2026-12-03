@@ -1,5 +1,8 @@
-import { claimQuote } from './claimQuote';
-import type { ClaimContribution, FactReview, HarmFinding, Level } from './types';
+import { claimQuote, containsClaimNumbers, screenshotClaimQuote } from './claimQuote';
+import { cleanText } from './text';
+import { findingPassage, rejectsImage } from './reviewStatus';
+import { factualityStrength, severityLevel, severityPalette, severityStrength } from './severity';
+import type { ClaimContribution, FactReview, HarmFinding, Level, ScreenshotTranscript } from './types';
 
 export const highlightKinds = {
   violence: { label: 'Threats / violence', rgb: '198, 48, 76' },
@@ -14,7 +17,7 @@ export type HighlightKind = keyof typeof highlightKinds;
 export interface PassageSignal { kind: HighlightKind; intensity: number; uncertain: boolean }
 export interface Passage {
   start: number; end: number; text: string;
-  claims: { index: number; claim: FactReview['claims'][number]; context?: string }[];
+  claims: { index: number; claim: FactReview['claims'][number]; context?: string; points?: number }[];
   findings: { index: number; finding: HarmFinding }[];
   signals: PassageSignal[];
 }
@@ -24,9 +27,23 @@ const categoryKinds: Record<string, HighlightKind> = {
   harassment: 'harassment', extreme_hostility: 'harassment', harassment_campaign: 'harassment', conspiratorial_targeting: 'harassment',
   doxxing: 'privacy', misinformation: 'misinfo', disinformation: 'misinfo',
 };
-const intensity: Record<Level, number> = { none: .12, low: .22, medium: .45, high: .7, critical: .95 };
 export const categoryName = (category: string) => category.replaceAll('_', ' ');
 export const categoryKind = (category: string): HighlightKind => categoryKinds[category] || 'other';
+
+function findingSignal(finding: HarmFinding, level: Level): PassageSignal {
+  return {kind: categoryKind(finding.category), intensity: severityStrength[level], uncertain: finding.status === 'possible'};
+}
+
+export function imageEvidencePassages(fact?: FactReview | null, caption = ''): Passage[] {
+  if (!fact?.content_harm.images_assessed || !fact.images_included || rejectsImage(caption)) return [];
+  return fact.content_harm.findings.flatMap((finding, index) => {
+    const text = cleanText(finding.excerpt).trim();
+    return finding.evidence_from === 'image' && text ? [{
+      start: 0, end: text.length, text, claims: [], findings: [{index, finding}],
+      signals: [findingSignal(finding, fact.content_harm.level)],
+    }] : [];
+  });
+}
 
 function uniqueRange(text: string, excerpt: string): [number, number] | null {
   const value = excerpt.trim();
@@ -40,16 +57,20 @@ function uniqueRange(text: string, excerpt: string): [number, number] | null {
 
 /** Local presentation only. No new detection, score, or source lookup. */
 export function annotatePassages(
-  text: string, fact?: FactReview | null, contributions?: ClaimContribution[],
+  text: string, fact?: FactReview | null, contributions?: ClaimContribution[], screenshot?: ScreenshotTranscript,
 ): Passage[] {
+  text = cleanText(text);
   const plain = (start: number, end: number): Passage => ({ start, end, text: text.slice(start, end), claims: [], findings: [], signals: [] });
   if (!fact) return [plain(0, text.length)];
   const pointsByClaim = new Map(contributions?.map(claim => [claim.claim_index, claim.base_points]));
   const passages: Passage[] = [];
+  const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
   let cursor = 0;
   // Paragraph breaks stay outside the controls, even without sentence punctuation.
   for (const line of text.matchAll(/[^\r\n]+/g)) {
-    for (const segment of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(line[0])) {
+    // Protect URLs from sentence breaks without changing offsets in the original.
+    const segmentable = line[0].replace(/https?:\/\/[^\s]+/g, url => url.replace(/[.!?](?=.)/g, '_'));
+    for (const segment of sentences.segment(segmentable)) {
       const leading = segment.segment.length - segment.segment.trimStart().length;
       const start = line.index! + segment.index + leading;
       const end = line.index! + segment.index + segment.segment.trimEnd().length;
@@ -61,21 +82,32 @@ export function annotatePassages(
   if (cursor < text.length) passages.push(plain(cursor, text.length));
   const intersects = (p: Passage, range: [number, number]) => p.text.trim() && p.start < range[1] && p.end > range[0];
   fact.claims.forEach((claim, index) => {
-    const quote = claimQuote(claim.claim, text);
-    const range = quote.scope === 'passage' ? uniqueRange(text, quote.text) : null;
-    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push({ index, claim, context: quote.context }));
+    const match = screenshot ? screenshotClaimQuote(claim.claim, fact.screenshot_transcripts || []) : undefined;
+    const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : claimQuote(claim.claim, text);
+    if (!screenshot) {
+      const exact = findingPassage(text, claim.claim) ?? findingPassage(text, claim.claim.replace(/[.!?]$/, ''));
+      if (exact) {
+        const selected = passages.filter(p => exact.ranges.some(range => intersects(p, range)));
+        if (!exact.contextual && containsClaimNumbers(claim.claim, selected.map(p => p.text).join(' '))) {
+          selected.forEach(p => p.claims.push({index, claim, context: quote?.context, points: pointsByClaim.get(index)}));
+        }
+        return;
+      }
+      if (quote?.scope === 'passage' && findingPassage(text, quote.text)?.contextual) return;
+    }
+    const range = quote?.scope === 'passage' ? uniqueRange(text, quote.text) : null;
+    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push({ index, claim, context: quote?.context, points: pointsByClaim.get(index) }));
   });
   fact.content_harm.findings.forEach((finding, index) => {
-    const range = finding.evidence_from === 'text' ? uniqueRange(text, finding.excerpt) : null;
-    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.findings.push({ index, finding }));
+    const attribution = !screenshot && finding.evidence_from === 'text' ? findingPassage(text, finding.excerpt) : undefined;
+    const ranges = attribution && !attribution.contextual ? attribution.ranges : [];
+    passages.filter(p => ranges.some(range => intersects(p, range))).forEach(p => p.findings.push({ index, finding }));
   });
   for (const passage of passages) {
-    const signals: PassageSignal[] = passage.findings.map(({finding}) => ({ kind: categoryKind(finding.category), intensity: intensity[fact.content_harm.level] ?? .12, uncertain: finding.status === 'possible' }));
-    for (const {claim, index} of passage.claims) {
+    const signals: PassageSignal[] = passage.findings.map(({finding}) => findingSignal(finding, fact.content_harm.level));
+    for (const {claim, points} of passage.claims) {
       if (claim.verdict === 'disputed' || claim.verdict === 'mixed') {
-        const points = pointsByClaim.get(index);
-        const strength = points === undefined ? (claim.verdict === 'disputed' ? .7 : .4) : .95 * points / 30;
-        signals.push({kind: 'misinfo', intensity: strength, uncertain: false});
+        signals.push({kind: 'misinfo', intensity: factualityStrength(claim.verdict, points)!, uncertain: false});
       }
       if (claim.verdict === 'unverifiable') signals.push({ kind: 'uncertain', intensity: .12, uncertain: true });
     }
@@ -96,7 +128,8 @@ export function primaryPassageSignal(signals: PassageSignal[]): PassageSignal | 
 }
 
 export function passageColor(signal: PassageSignal): string {
-  return `rgba(${highlightKinds[signal.kind].rgb}, ${.08 + signal.intensity * .26})`;
+  const rgb = signal.kind === 'uncertain' ? highlightKinds.uncertain.rgb : severityPalette[severityLevel(signal.intensity)].rgb;
+  return `rgba(${rgb}, ${.08 + signal.intensity * .30})`;
 }
 
 export function passageLabel(passage: Passage): string {

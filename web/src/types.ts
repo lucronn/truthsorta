@@ -1,5 +1,6 @@
 export type Level = 'none' | 'low' | 'medium' | 'high' | 'critical';
 export type Verdict = 'supported' | 'disputed' | 'mixed' | 'unverifiable' | 'opinion' | 'satire';
+export type ReviewVerdict = Verdict | 'no_verifiable_claim';
 export interface Account { id?: string; acct?: string; username?: string; display_name?: string; verified?: boolean; avatar?: string; header?: string }
 export interface Media { id?: string; type?: string; url?: string; preview_url?: string; description?: string }
 export interface Harm { level: Level; score: number; ordinal: number; categories: string[]; rationale: string; engine: 'agent' | 'heuristic'; model?: string; cached: boolean; fallback_reason?: string }
@@ -12,7 +13,8 @@ export interface Source { url: string; title: string }
 export interface HarmFinding { category: string; status: 'identified' | 'possible'; evidence_from: 'text' | 'image'; excerpt: string; target: string | null; explanation: string; confidence: 'low' | 'medium' | 'high'; source_urls: string[]; claim_indices: number[]; intent_evidence: string | null; campaign_scope: 'mobilization_call' | 'observed_repetition' | 'documented_campaign' | null }
 export interface DetailedHarm { score: number; level: Level; categories: string[]; rationale: string; findings: HarmFinding[]; limitations: string[]; images_assessed: boolean }
 export interface ClaimResearch { claim_index: number; query: string; status: 'concluded' | 'inconclusive' | 'incomplete'; sources_reviewed: number }
-export interface FactReview { claim_research?: ClaimResearch[]; summary: string; verdict: Verdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
+export interface ScreenshotTranscript { image_index: number; speaker: string | null; text: string; uncertain: boolean }
+export interface FactReview { screenshot_transcripts?: ScreenshotTranscript[]; claim_research?: ClaimResearch[]; summary: string; verdict: ReviewVerdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
 export interface SpeakerContext { role: 'us_president' | 'ordinary_or_unknown'; basis: string; role_source: string | null; potential_reach: string; uplift: number }
 export interface FactualityFactors { verdict_points: number; materiality: 'incidental' | 'ordinary' | 'public'; stakes_points: number; evidence_points: number; linked_harm_points: number }
 export interface ClaimContribution { claim_index: number; verdict: 'disputed' | 'mixed'; base_points: number; weight: number; weighted_points: number; factors?: FactualityFactors | null }
@@ -31,18 +33,24 @@ export interface ChristianAlignmentAssessment {
   verdict: 'aligns' | 'in_tension' | 'mixed' | 'unclear';
   signals: ChristianObservation[];
   rubric_version: string;
+  evidence_note?: string | null;
 }
-export interface Review { christlike?: ChristianAlignmentAssessment | null; harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
+export interface Review { has_scored_evidence?: boolean; has_post_claim?: boolean | null; highlight_recheck_required?: boolean; christlike?: ChristianAlignmentAssessment | null; harm: Harm | null; content_harm: Harm | null; harm_composition: HarmComposition | null; fact_check: FactReview | null; error_code: string | null; retry_after_seconds?: number | null; harm_scope: 'text' | 'text_and_images'; disposition: 'show' | 'hide' | 'skipped' | 'unavailable'; disposition_reason: string; rubric_version: string }
 export interface ReviewInput { item_id?: string; post_id?: string; text: string; context: string; image_urls: string[]; item_type: 'post' | 'comment'; media_present: boolean; related_comments: RelatedComment[]; use_cache?: boolean; regrade_only?: boolean }
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
-export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean }
+export interface CommenterPattern { kind: 'claim_driven' | 'lower_harm_replies' | 'targeted_abuse' | 'recurring_harm'; count: number }
+export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean; commenter_pattern?: CommenterPattern | null }
 export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: RankingEntry[]; commenters: RankingEntry[]; coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null }; generated_at: string; scope: string; methodology: { untruthful: string; harmful: string; commenters: string } }
 
 export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim' }
 export interface PatternCount { label: string; count: number }
-export interface RecapWeek { starts_on: string; observed: number; reviewed: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
-export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback> }
+export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
+export interface WordUsage { text_posts: number; terms: PatternCount[] }
+export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null }
 export interface ArchivedPost { item: Post; review: Review }
 
 export type ArchiveFilter = 'claims' | 'high_harm';
 export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }
+
+export interface GuessConsensus { counts: Record<Level, number>; total: number }
+export interface RecordedGuess extends GuessConsensus { your_guess: Level }

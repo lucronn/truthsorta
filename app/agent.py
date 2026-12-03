@@ -20,6 +20,7 @@ from .models import (
     HarmScore, InputCoverage, ThreadBrief,
 )
 from .settings import get_settings
+from .text import clean_text
 
 _http_client = httpx.Client
 
@@ -57,8 +58,12 @@ def _resolve_credentials() -> tuple[str | None, str, str]:
     return cfg.api_key or None, cfg.agent_base, cfg.model
 
 
+def _flat_text(text: str) -> str:
+    return re.sub(r"\s+", " ", clean_text(text)).strip()
+
+
 def _clip(text: str, length: int) -> str:
-    cleaned = re.sub(r"\s+", " ", text).strip()
+    cleaned = _flat_text(text)
     return cleaned if len(cleaned) <= length else cleaned[:length - 1] + "…"
 
 
@@ -161,9 +166,9 @@ def _coverage(post_text: str, comments: list[str], post_meta: str, images: list[
     selected = comments[:cfg.max_comments]
     return InputCoverage(
         comments_available=len(comments), comments_included=len(selected),
-        comments_truncated=sum(_clip(text, cfg.max_comment_chars) != re.sub(r"\s+", " ", text).strip() for text in selected),
-        post_truncated=len(re.sub(r"\s+", " ", post_text).strip()) > cfg.max_post_chars,
-        metadata_truncated=len(re.sub(r"\s+", " ", post_meta).strip()) > 200,
+        comments_truncated=sum(len(_flat_text(text)) > cfg.max_comment_chars for text in selected),
+        post_truncated=len(_flat_text(post_text)) > cfg.max_post_chars,
+        metadata_truncated=len(_flat_text(post_meta)) > 200,
         images_available=len(images), images_included=len(images),
     )
 

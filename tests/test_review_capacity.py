@@ -46,6 +46,8 @@ def vision_pool(monkeypatch):
         if "queries" in schema["properties"]:
             value = dict(claims=["Apollo 11 landed in 1969."], queries=["NASA Apollo date"],
                          no_verifiable_claim=False, needs_context=False, coverage_note="")
+            if "screenshot_transcripts" in schema["properties"]:
+                value["screenshot_transcripts"] = []
         else:
             value = dict(summary="A historical statement.", verdict="supported", explanation="NASA records the date.",
                 claims=[dict(claim_index=0, verdict="supported", evidence_basis="direct_support",

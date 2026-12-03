@@ -1,0 +1,132 @@
+import {readFile} from 'node:fs/promises';
+import {crc32} from 'node:zlib';
+import {expect, test} from '@playwright/test';
+import {mockAPI, posts, review} from './fixtures';
+import {captureReceiptPaints, type RecordedWindow} from './receiptPaints';
+
+const paragraphs = Array.from({length: 24}, (_, index) =>
+  `Paragraph ${index + 1}  retains its spacing. The archived wording continues with a second sentence and a final detail.`);
+const original = [...paragraphs, 'A long token ' + 'e\u0301'.repeat(130) + ' 👩‍🚀', 'This is the end of the complete original.'].join('\n\n');
+const item = {...posts[0], content_text: original};
+
+test('a long original downloads as complete numbered portrait PNGs with sources beside their evidence', async ({page}, info) => {
+  const saved = review(original, 0, 'disputed');
+  saved.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', behavior: 'An assertion contradicted by evidence', direction: 'clashes', source: 'reviewed_claim',
+    excerpt: 'Apollo 11 landed in 1970.', application: 'Correct the recorded date.',
+    scripture: {reference: 'Ephesians 4:25', teaching: 'Speak truthfully.', url: 'https://example.org/scripture'},
+  }]};
+  await mockAPI(page);
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: saved}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto('/#post-501');
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Share as image'}).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('truthsorta-501.zip');
+  await download.saveAs(info.outputPath('long-images.zip'));
+  const zip = await readFile(info.outputPath('long-images.zip'));
+  const end = zip.length - 22;
+  expect(zip.readUInt32LE(end)).toBe(0x06054b50);
+  const count = zip.readUInt16LE(end + 10);
+  expect(count).toBeGreaterThan(1);
+  let directory = zip.readUInt32LE(end + 16);
+  for (let index = 0; index < count; index++) {
+    expect(zip.readUInt32LE(directory)).toBe(0x02014b50);
+    const nameLength = zip.readUInt16LE(directory + 28);
+    const name = zip.subarray(directory + 46, directory + 46 + nameLength).toString();
+    expect(name).toBe(`truthsorta-501-${String(index + 1).padStart(String(count).length, '0')}.png`);
+    const header = zip.readUInt32LE(directory + 42);
+    expect(zip.readUInt32LE(header)).toBe(0x04034b50);
+    const data = header + 30 + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28);
+    const png = zip.subarray(data, data + zip.readUInt32LE(directory + 20));
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect(crc32(png)).toBe(zip.readUInt32LE(directory + 16));
+    expect(png.readUInt32BE(16)).toBe(880);
+    expect(png.readUInt32BE(20)).toBeLessThanOrEqual(1500);
+    directory += 46 + nameLength + zip.readUInt16LE(directory + 30) + zip.readUInt16LE(directory + 32);
+  }
+  expect(directory).toBe(end);
+  const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+  const originalRows = paints.filter(row => row.size === 34);
+  expect(originalRows.map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
+  expect(originalRows.filter(row => row.text === '')).toHaveLength(paragraphs.length + 1);
+  expect(paints.every(row => row.x >= 0 && row.x + row.width <= row.canvasWidth && row.y >= 0 && row.y + row.size <= row.canvasHeight)).toBe(true);
+  const pages: string[][] = [[]];
+  for (const row of paints) {
+    pages.at(-1)!.push(row.text);
+    if (/^\d+ \/ \d+$/.test(row.text)) pages.push([]);
+  }
+  expect(pages.pop()).toEqual([]);
+  expect(pages).toHaveLength(count);
+  const sourcePage = pages.find(rows => rows.some(line => line.includes('truthsocial.com/')));
+  expect(sourcePage?.join('')).toContain('This is the end of the complete original.');
+  const reviewPage = pages.find(rows => rows.includes('The Actual Truth'));
+  for (const label of ['Apollo 11 — NASA', 'White Jesus says', 'An assertion contradicted by evidence', 'Ephesians 4:25 (WEB)', 'Correct the recorded date.', 'truthsorta.com/#post-501']) {
+    expect(reviewPage).toContain(label);
+  }
+});
+
+test('native sharing receives every PNG page and a concealed review stays off the images', async ({page}) => {
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': review(original, 0, 'disputed')}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [item], next_cursor: null}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Guess the Score'}).click();
+  type SharingWindow = Window & {sharedNames?: string[]};
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', {value: (data: ShareData) => data.files?.every(file => file.type === 'image/png')});
+    Object.defineProperty(navigator, 'share', {value: async (data: ShareData) => {
+      (window as SharingWindow).sharedNames = data.files?.map(file => file.name);
+    }});
+  });
+  await page.getByRole('button', {name: 'Share as image'}).click();
+  await expect.poll(() => page.evaluate(() => (window as SharingWindow).sharedNames?.length ?? 0)).toBeGreaterThan(1);
+  const {names, paints} = await page.evaluate(() => ({names: (window as SharingWindow).sharedNames!, paints: (window as RecordedWindow).receiptPaints}));
+  expect(names).toEqual(names.map((_, index) => `truthsorta-501-${String(index + 1).padStart(String(names.length).length, '0')}.png`));
+  expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
+  expect(paints.some(row => ['Harm score', 'Content harm', 'The Actual Truth', 'In brief', 'White Jesus says'].includes(row.text))).toBe(false);
+});
+
+test('image-only shares distinguish saved screenshot wording from the posting account and withhold it with the review', async ({page}) => {
+  const image = {...posts[1], content_text: ''};
+  const saved = review('', 1, 'disputed');
+  saved.has_post_claim = true;
+  const caption = 'The last word on this line is [unclear].';
+  saved.fact_check!.screenshot_transcripts = [
+    {image_index: 0, speaker: '@archivist', text: original, uncertain: true},
+    {image_index: 0, speaker: null, text: caption, uncertain: true},
+  ];
+  await mockAPI(page, {savedReads: true, savedReviews: {[image.id]: saved}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [image], next_cursor: null}}));
+  await page.addInitScript(captureReceiptPaints);
+  await page.goto('/');
+  async function exportImage() {
+    await page.evaluate(() => { (window as RecordedWindow).receiptPaints.length = 0; });
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Share as image'}).click();
+    const download = await downloading;
+    const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+    return {name: download.suggestedFilename(), paints, text: paints.map(row => row.text).join(' ').replace(/\s+/g, ' ')};
+  }
+  const reviewed = await exportImage();
+  expect(reviewed.name).toBe('truthsorta-500.zip');
+  expect(reviewed.paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
+  expect(reviewed.paints.filter(row => row.text === 'Screenshot transcript · @archivist').length).toBeGreaterThan(1);
+  expect(reviewed.text).toContain('Screenshot transcript · Speaker not visible');
+  expect(reviewed.text).toContain('Some text is uncertain');
+  expect(reviewed.text).toContain(caption);
+  expect(reviewed.text).toContain('@realDonaldTrump');
+  await page.getByRole('button', {name: 'Guess the Score'}).click();
+  const concealed = await exportImage();
+  expect(concealed.name).toBe('truthsorta-500.png');
+  expect(concealed.text).toContain('Media attachment. See the original post.');
+  expect(concealed.text).not.toMatch(/Screenshot transcript|archivist|Harm score|The Actual Truth|\[unclear\]/);
+  saved.fact_check!.screenshot_transcripts = [];
+  await page.reload();
+  const withoutTranscript = await exportImage();
+  expect(withoutTranscript.name).toBe('truthsorta-500.png');
+  expect(withoutTranscript.text).toContain('Media attachment. See the original post.');
+  expect(withoutTranscript.text).toContain('Limited assessment');
+  expect(withoutTranscript.text).not.toContain('Screenshot transcript');
+});

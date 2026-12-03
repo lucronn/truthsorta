@@ -20,7 +20,8 @@ from .review_models import (
 )
 from .settings import get_settings
 
-POLICY_VERSION = "impact-v3"
+POLICY_VERSION = "impact-v4"
+MAX_COMBINED_HARM = 100
 FACTUALITY_POINTS = {"disputed": 20, "mixed": 10}
 PUBLIC_STAKES_POINTS = 5
 AUDITED_PASSAGE_POINTS = 2
@@ -33,6 +34,28 @@ AUTHORITY_UPLIFT = 0.5
 ROLE_VERIFIED_THROUGH = "2026-11-26"
 ROLE_SOURCE = "https://www.whitehouse.gov/administration/donald-j-trump/"
 PARTIAL_COVERAGE = re.compile(r"\b(partial|unexamined|not checked|not verified|could not|unable to|insufficient|unavailable|not analyzed|not analysed|cannot verify|limited source coverage|missing context)\b", re.I)
+SOURCE_ACCESS = re.compile(
+    r"\b(?:sources?|source pages?|web pages?|articles?|documents?) (?:could not be|were not|were unable to be) "
+    r"(?:read|accessed|opened|retrieved)|\b(?:original|initial|retrieved|limited) source coverage\b", re.I,
+)
+SEPARATE_LIMIT = re.compile(r"\b(?:images?|videos?|audio|attachment|footage|speaker|author identity|intent|missing context|additional claims?)\b", re.I)
+
+
+def _source_access_resolved(fact: FactReview) -> bool:
+    """A later source audit may settle every claim affected by an original retrieval failure."""
+    gaps = [note for note in fact.content_harm.limitations if PARTIAL_COVERAGE.search(note)]
+    if not gaps or not all(SOURCE_ACCESS.search(note) and not SEPARATE_LIMIT.search(note) for note in gaps):
+        return False
+    settled = {note.claim_index for note in fact.claim_research if note.status == "concluded"}
+    if fact.review_fallback:
+        settled.update(fact.review_fallback.resolved_claim_indices)
+    claims = [(i, c) for i, c in enumerate(fact.claims) if c.verdict not in {"opinion", "satire"}]
+    if not claims or not fact.sources_checked or fact.verification_method != "web_sources":
+        return False
+    audited = {a.url for a in fact.evidence_audit} & {source.url for source in fact.sources}
+    return all(i in settled and c.verdict in {"supported", "disputed", "mixed"} and any(
+        q.claim_index == i and q.source_url in audited and q.source_url in c.source_urls for q in fact.evidence_quotes
+    ) for i, c in claims)
 
 
 def _round(value: float) -> int:
@@ -120,7 +143,7 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     uncertain, partial = [], False
     if fact:
         uncertain = [i for i, claim in enumerate(fact.claims) if claim.verdict == "unverifiable"]
-        partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations)
+        partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations) and not _source_access_resolved(fact)
         if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
         contributions = _factuality_contributions(fact)
@@ -130,11 +153,11 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     # Influence can amplify identified risk, never manufacture it from zero or
     # from an unavailable source review. It does not assert a measured audience.
     authority = _round((content.score + risk) * speaker.uplift) if fact else 0
-    ceiling = 100 if content.score >= 70 or fact is None else 69
-    total = min(ceiling, content.score + risk + authority)
-    applied = min(risk, max(0, total - content.score))
+    requested_total = content.score + risk + authority
+    total = min(MAX_COMBINED_HARM, requested_total)
+    applied = min(risk, total - content.score)
     authority_applied = total - content.score - applied
-    limited = total < content.score + risk + authority
+    limited = total < requested_total
     if fact is None:
         explanation = "Fact check unavailable. This is the content score only; no regrade has been completed."
     elif contributions:
@@ -144,10 +167,9 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     else:
         explanation = "No cited disputed or mixed claim adds information-risk points. Unverified does not mean false."
     if authority:
-        explanation += f" Presidential authority/potential reach adds {authority_applied} applied points (50% of evidenced risk before caps); actual audience size is unknown."
+        explanation += f" Presidential authority and potential reach add {authority_applied} points. The requested adjustment is 50% of identified risk, and actual audience size is unknown."
     if limited:
-        explanation += (" The saved evidence does not establish critical direct-content severity; the derived score is capped at 69."
-                        if ceiling == 69 else " The 100-point cap limits applied contributions.")
+        explanation += f" The components total {requested_total} before the 100-point limit."
     evidence_status = "unavailable" if fact is None else "gaps" if uncertain or partial or (fact.verdict == "unverifiable" and not fact.claims) else "complete"
     evidence_note = ("Saved evidence is unavailable." if fact is None else
                      f"{len(uncertain)} claim(s) remain unverified. " + ("The saved review reports incomplete coverage. " if partial else "") +
@@ -166,7 +188,7 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
         content_score=content.score, factuality_risk=risk, factuality_adjustment=applied,
         authority_risk=authority, authority_adjustment=authority_applied, speaker=speaker,
         contributions=contributions, uncertain_claim_indices=uncertain, evidence_status=evidence_status,
-        evidence_note=evidence_note, severity_ceiling=ceiling, ceiling_applied=limited,
+        evidence_note=evidence_note, severity_ceiling=MAX_COMBINED_HARM, ceiling_applied=limited,
         combined_score=total, basis=basis, claim_indices=[c.claim_index for c in contributions], explanation=explanation,
         graded_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -182,7 +204,8 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
         "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
-        "critical_requires_content_70": True, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
+        "max_combined_harm": MAX_COMBINED_HARM, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,
+        **({"source_access_settled": True} if _source_access_resolved(fact) else {}),
         "thresholds": [(score, name) for score, _, name in _LEVEL_THRESHOLDS],
     }, {
         "content": content.model_dump(exclude={"cached"}),
@@ -191,17 +214,23 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
     })
 
 
-def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None) -> ComposedHarm:
+def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None, *,
+                  store: ResultCache | None = None, read_only: bool = False) -> ComposedHarm:
     if fact is None or content.fallback_reason:
         return compose_harm(content, fact, speaker)
     cfg = get_settings()
-    store = ResultCache(cfg.cache_path, lease_seconds=cfg.lease_seconds)
+    store = store or ResultCache(cfg.cache_path, lease_seconds=cfg.lease_seconds)
     key = composition_key(content, fact, speaker)
     while True:
         previous = store.read_many([key], ComposedHarm, "composed-harm").get(key)
         if previous:
             result = previous.value.model_copy(deep=True)
             result.harm.cached = result.composition.cached = True
+            return result
+        if read_only:
+            result = compose_harm(content, fact, speaker)
+            result.harm.cached = result.composition.cached = True
+            result.composition.graded_at = None
             return result
         claim = store.claim_many([key])[key]
         if claim.state == "ready":

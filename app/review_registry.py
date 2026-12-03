@@ -9,8 +9,10 @@ from .cache import ResultCache, SCHEMA_VERSION, StoredResult, cache_key
 from .errors import CacheError, ServiceError
 from .images import image_identities, validate_images
 from .models import FeedPage, PostItem
+from .review_evidence import clean_review_input
 from .review_models import FactReview, ReviewRequest
 from .settings import get_settings
+from .text import clean_text
 
 
 def inputs(body: ReviewRequest) -> dict:
@@ -88,6 +90,8 @@ class ReviewRegistry(ResultCache):
             for body in bodies:
                 if not body.item_id:
                     raise ValueError("Observed items require IDs")
+                body = clean_review_input(body)
+                self._move_clean_binding(db, body)
                 db.execute("""INSERT INTO observed_items VALUES(?,?,?) ON CONFLICT(item_id)
                     DO UPDATE SET input_json=excluded.input_json,observed_at=excluded.observed_at""",
                            (body.item_id, body.model_dump_json(), time.time()))
@@ -95,11 +99,26 @@ class ReviewRegistry(ResultCache):
                     self._display(db, body, displays[body.item_id])
 
     @staticmethod
+    def _move_clean_binding(db, body: ReviewRequest) -> None:
+        digest = input_key(body)
+        binding = db.execute("SELECT * FROM item_reviews WHERE item_id=? AND input_key<>?", (body.item_id, digest)).fetchone()
+        if not binding:
+            return
+        raw = ReviewRequest.model_validate_json(binding["input_json"])
+        cleaned = clean_review_input(raw)
+        if binding["input_key"] == input_key(raw) and input_key(cleaned) == digest:
+            db.execute("UPDATE item_reviews SET input_key=?,input_json=? WHERE item_id=?",
+                       (digest, cleaned.model_dump_json(), body.item_id))
+            db.execute("INSERT OR IGNORE INTO review_aliases VALUES(?,?)", (digest, binding["result_key"]))
+
+    @staticmethod
     def _display(db, body: ReviewRequest, item: PostItem) -> None:
-        if item.id != body.item_id or item.content_text != body.text:
+        if item.id != body.item_id or clean_text(item.content_text) != clean_text(body.text):
             raise ValueError("Display metadata must match observed input")
         # Never retain upstream raw payloads or HTML in this public view.
-        value = PostItem.model_validate(item.model_dump()).model_copy(update={"raw": None, "content_html": ""})
+        value = PostItem.model_validate(item.model_dump()).model_copy(update={
+            "raw": None, "content_html": "", "content_text": clean_text(item.content_text),
+        })
         previous = db.execute("SELECT input_key,payload FROM item_display WHERE item_id=?", (item.id,)).fetchone()
         if previous and previous["input_key"] == input_key(body):
             old = PostItem.model_validate_json(previous["payload"])
@@ -158,11 +177,11 @@ class ReviewRegistry(ResultCache):
         if not body.item_id:
             if body.post_id:
                 raise ServiceError("review_item_mismatch")
-            return body
+            return clean_review_input(body)
         observed = self.observed(body.item_id)
-        if (body.post_id and observed.post_id != body.post_id) or any(
+        if (body.post_id and observed.post_id != body.post_id) or clean_text(observed.text) != clean_text(body.text) or any(
             getattr(observed, name) != getattr(body, name)
-            for name in ("text", "image_urls", "item_type", "media_present")
+            for name in ("image_urls", "item_type", "media_present")
         ):
             raise ServiceError("review_item_mismatch")
         # Attribution and peer context come from ingestion, not a public caller.
@@ -234,12 +253,23 @@ class ReviewRegistry(ResultCache):
             db.execute("UPDATE item_reviews SET result_key=? WHERE item_id=?", (key, body.item_id))
         return True
 
-    def saved_input(self, item_id: str) -> ReviewRequest:
+    def saved_input(self, item_id: str, *, current=False) -> ReviewRequest:
         with self._connection() as db:
-            row = db.execute("SELECT input_json FROM item_reviews WHERE item_id=?", (item_id,)).fetchone()
+            if current:
+                row = db.execute("""SELECT b.input_json AS saved, o.input_json AS observed FROM observed_items o
+                    LEFT JOIN item_reviews b USING(item_id) WHERE o.item_id=?""", (item_id,)).fetchone()
+            else:
+                row = db.execute("SELECT input_json AS saved, NULL AS observed FROM item_reviews WHERE item_id=?",
+                                 (item_id,)).fetchone()
         if not row:
             raise ServiceError("cached_review_missing")
         try:
-            return ReviewRequest.model_validate_json(row[0]).model_copy(update={"use_cache": True, "regrade_only": True})
+            observed = ReviewRequest.model_validate_json(row["observed"]) if row["observed"] is not None else None
+            saved = ReviewRequest.model_validate_json(row["saved"]) if row["saved"] is not None else None
+            if observed and saved and input_key(observed) != input_key(saved):
+                raise ServiceError("review_content_changed")
+            # Keep the actual peer sample from the completed review whenever
+            # its binding exists. Peers may have grown since observation.
+            return (saved or observed).model_copy(update={"use_cache": True, "regrade_only": True})
         except ValueError:
             raise CacheError("cache_invalid") from None
