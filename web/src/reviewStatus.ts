@@ -1,5 +1,6 @@
-import { anchoredEvidenceRanges, cleanText, safeUrl } from './text';
+import { anchoredEvidenceRanges, cleanText } from './text';
 import { claimQuote } from './claimQuote';
+import { citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export function completedReview(review?: Review): review is Review & {harm: Harm; fact_check: FactReview} {
@@ -22,6 +23,7 @@ export interface ReviewNote {
 export interface ReviewReading {
   note?: ReviewNote;
   scoreState: 'assessed' | 'limited' | 'unavailable';
+  scoreLimit?: string;
   hasScoredEvidence?: boolean;
   imageInterpretation?: boolean;
 }
@@ -33,39 +35,39 @@ export function displayHarm(review: Review | null | undefined, reading: ReviewRe
   return reading.hasScoredEvidence ? harm : undefined;
 }
 
-function citedSources(fact: FactReview, urls: string[]): Source[] {
-  if (!fact.sources_checked || fact.verification_method !== 'web_sources') return [];
-  const sources: Source[] = [];
-  for (const url of urls) {
-    const href = safeUrl(url);
-    const saved = href && fact.sources.find(source => safeUrl(source.url) === href);
-    if (saved && !sources.some(source => source.url === href)) {
-      sources.push({url: href, title: saved.title.trim() || new URL(href).hostname});
-    }
-  }
-  return sources;
-}
-
 export function factBrief(fact: FactReview, review?: Review | null) {
   const points = new Map(review?.harm_composition?.contributions?.map(claim => [claim.claim_index, claim.base_points]));
   const checked = fact.claims.flatMap((claim, index) => {
     if (claim.verdict !== 'supported' && claim.verdict !== 'disputed' && claim.verdict !== 'mixed') return [];
     const sources = citedSources(fact, claim.source_urls);
-    const report = cleanText(claim.explanation).trim();
+    const report = publicExplanation(cleanText(claim.explanation));
     if (!sources.length || !report) return [];
     const links = sources.slice(0, 2).map(source => [source.url, source.title] as [string, string]);
     const score = points.get(index);
     return [{index, report, sources, links, score, verdict: claim.verdict,
       priority: score ?? (claim.verdict === 'disputed' ? 20 : claim.verdict === 'mixed' ? 10 : 0)}];
   }).sort((a, b) => b.priority - a.priority || a.index - b.index);
-  const unresolved = fact.claims.filter(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire').length - checked.length;
+  const checkedIndices = new Set(checked.map(claim => claim.index));
+  const gaps = fact.claims.flatMap((claim, index) => {
+    if (checkedIndices.has(index) || claim.verdict === 'opinion' || claim.verdict === 'satire') return [];
+    return [{index, searched: fact.claim_research?.some(check => check.claim_index === index && check.status === 'inconclusive') === true}];
+  });
   const seen = new Set<string>();
   const shown = checked.filter(({report}) => {
     if (seen.has(report)) return false;
     seen.add(report);
     return true;
   }).slice(0, 2);
-  return {checked, shown, unresolved};
+  return {checked, shown, unresolved: gaps.length, gaps};
+}
+
+export function claimCoverage(gaps: {searched: boolean}[]): string {
+  const searched = gaps.filter(gap => gap.searched).length;
+  const awaiting = gaps.length - searched;
+  return [
+    awaiting ? `${awaiting} ${awaiting === 1 ? 'claim awaits' : 'claims await'} source verification.` : '',
+    searched ? `The public records reviewed did not settle ${searched} ${searched === 1 ? 'claim' : 'claims'}.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 const segmenter = new Intl.Segmenter('en', {granularity: 'sentence'});
@@ -144,7 +146,7 @@ function framingNotes(text: string, fact: FactReview, imagesAssessed: boolean) {
         quote: passage.quote, sources: []}});
       continue;
     }
-    const textOfFinding = cleanText(finding.explanation).trim();
+    const textOfFinding = publicExplanation(cleanText(finding.explanation));
     if (!textOfFinding) continue;
     const possible = finding.status === 'possible';
     const sources = citedSources(fact, finding.source_urls);
@@ -171,12 +173,12 @@ export function groundedFindings(item: Post, review?: Review | null): HarmFindin
 }
 
 function savedDescription(fact: FactReview, imagesAssessed: boolean): string {
-  const summary = cleanText(fact.summary).trim();
+  const summary = publicExplanation(cleanText(fact.summary));
   const describesImage = /\b(?:shows?|showing|depicts?|depicting|displays?|features?)\b/i;
   const generic = /\b(?:benign|no (?:harmful|harm|checkable|verifiable|factual) |nothing to assess)\b/i;
   if (imagesAssessed && generic.test(summary) && !describesImage.test(summary)) {
     for (const field of [fact.content_harm.rationale, fact.explanation, ...fact.content_harm.limitations]) {
-      const sentence = [...segmenter.segment(cleanText(field))].find(({segment}) => {
+      const sentence = [...segmenter.segment(publicExplanation(cleanText(field)))].find(({segment}) => {
         const cue = describesImage.exec(segment);
         return cue && !/\b(?:not|never|no)\s*$/i.test(segment.slice(0, cue.index)) &&
           !/^\s*(?:no(?:ne)?|nothing|only (?:an? )?(?:image|photo|picture)\b)/i.test(segment.slice(cue.index + cue[0].length))
@@ -185,21 +187,26 @@ function savedDescription(fact: FactReview, imagesAssessed: boolean): string {
       if (sentence) return sentence.segment.trim();
     }
   }
-  return summary || cleanText(fact.content_harm.rationale).trim();
+  return summary || publicExplanation(cleanText(fact.content_harm.rationale));
+}
+
+export function reviewedMaterial(item: Post, fact: FactReview) {
+  const text = cleanText(item.content_text).trim();
+  const words = text.replace(/https?:\/\/\S+/gi, '').replace(/^\s*(?:RT|repost)\s*:\s*/i, '').trim();
+  const imagesAssessed = fact.content_harm.images_assessed && fact.images_included > 0;
+  return {text, words, imagesAssessed, available: !!words || imagesAssessed};
 }
 
 export function reviewReading(item: Post, review?: Review | null): ReviewReading {
   const fact = review?.fact_check;
   if (!fact || !review.harm || review.error_code || ['skipped', 'unavailable'].includes(review.disposition)) return {scoreState: 'unavailable'};
-  const text = cleanText(item.content_text).trim();
-  const words = text.replace(/https?:\/\/\S+/gi, '').replace(/^\s*(?:RT|repost)\s*:\s*/i, '').trim();
-  const imagesAssessed = fact.content_harm.images_assessed && fact.images_included > 0;
+  const {text, words, imagesAssessed, available} = reviewedMaterial(item, fact);
   const evidence = factBrief(fact, review);
-  if (!words && !imagesAssessed) {
+  if (!available) {
     const description = item.media_attachments.length ? 'The attachment was unavailable to the reviewer.'
       : text ? 'Only a link was available as post text. The saved record contains no wording or assessed image from the linked item.'
         : 'The saved review contains no text or assessed image.';
-    return {scoreState: 'unavailable', note: {kind: 'limitation', label: 'Review coverage', text: description, sources: []}};
+    return {scoreState: 'unavailable', scoreLimit: description, note: {kind: 'limitation', label: 'Review coverage', text: description, sources: []}};
   }
 
   const notes = framingNotes(text, fact, imagesAssessed);
@@ -221,24 +228,46 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
     claim.verdict === 'opinion' || claim.verdict === 'satire' ||
     claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length > 0);
   const hasScoredEvidence = review.has_scored_evidence ?? (review.harm.score === 0 ? zeroSupported : groundedContent || groundedCorrection);
+  const assessedAttachments = imagesAssessed ? fact.images_included : 0;
+  const missingMedia = item.media_attachments.length > assessedAttachments;
   const partial = !!review.highlight_recheck_required || review.harm_composition?.status !== 'complete' ||
     review.harm_composition.evidence_status === 'gaps' || review.harm_composition.evidence_status === 'unavailable' ||
     fact.fact_check_status === 'insufficient_evidence' ||
     fact.verdict === 'unverifiable' && !fact.claims.length && fact.fact_check_status !== 'no_verifiable_claim' ||
-    item.media_attachments.length > (imagesAssessed ? fact.images_included : 0) || evidence.unresolved > 0 ||
+    missingMedia || evidence.unresolved > 0 ||
     fact.content_harm.findings.length > 0 && (!framing || framing.kind !== 'framing') ||
     !hasScoredEvidence;
   const imageInterpretation = !words && imagesAssessed && review.has_post_claim === true && !fact.screenshot_transcripts?.length;
-  const coverage: ReviewReading = {scoreState: partial ? 'limited' : 'assessed', hasScoredEvidence, imageInterpretation};
+  let scoreLimit: string | undefined;
+  if (partial) {
+    if (missingMedia) {
+      scoreLimit = assessedAttachments ? `The review covers ${assessedAttachments} of ${item.media_attachments.length} attachments.`
+        : 'The review covers the text only. The attached media could not be assessed.';
+    } else if (evidence.gaps.length === 1 && fact.claims[evidence.gaps[0].index].verdict === 'unverifiable') {
+      const {index} = evidence.gaps[0];
+      const research = fact.claim_research?.find(check => check.claim_index === index);
+      scoreLimit = research?.rebuttal?.framing || claimExplanation(fact.claims[index], research);
+    } else if (evidence.gaps.length) scoreLimit = claimCoverage(evidence.gaps);
+    else if (framing?.kind === 'context' || framing?.kind === 'possible') scoreLimit = framing.text;
+    else if (review.highlight_recheck_required || !hasScoredEvidence) scoreLimit = 'The review could not tie every finding to the author’s words or an assessed image.';
+    else if (review.harm_composition?.status !== 'complete') scoreLimit = 'The score covers content harm only. The factual assessment is unavailable.';
+    else scoreLimit = publicExplanation(fact.content_harm.limitations[0] || '') || 'The review covers only the available passages and sources.';
+  }
+  const coverage: ReviewReading = {scoreState: partial ? 'limited' : 'assessed', hasScoredEvidence, imageInterpretation, scoreLimit};
   if (framing) return {...coverage, note: framing};
   const checked = evidence.shown[0];
   if (checked) return {...coverage, note: {kind: 'context', label: imageInterpretation ? 'Image claim · reviewer interpretation' : 'Source check',
     text: checked.report, sources: checked.sources, claimIndices: [checked.index]}};
-  const unresolved = fact.claims.find(c => c.verdict === 'unverifiable');
-  if (unresolved) return {...coverage, note: {kind: 'limitation', label: 'Unresolved assertion',
-    text: 'The saved sources did not settle the reviewed assertion “' + cleanText(unresolved.claim).trim() + '”', sources: []}};
+  const index = fact.claims.findIndex(claim => claim.verdict === 'unverifiable');
+  if (index >= 0) {
+    const claim = fact.claims[index];
+    const research = fact.claim_research?.find(check => check.claim_index === index);
+    return {...coverage, note: {kind: 'limitation', label: researchedVerdict(claim.verdict, research),
+      text: `Reviewed assertion: “${cleanText(claim.claim).trim()}” ${claimExplanation(claim, research)}`,
+      sources: citedSources(fact, claim.source_urls), claimIndices: [index]}};
+  }
   if (fact.content_harm.findings.length) return {...coverage, scoreState: 'limited', note: {kind: 'limitation', label: 'Review coverage',
     text: 'The saved finding could not be tied to a passage or an assessed image in this item.', sources: []}};
-  return {...coverage, note: {kind: 'context', label: imagesAssessed && !words ? 'Saved image description' : 'What was reviewed',
+  return {...coverage, note: {kind: 'context', label: imagesAssessed && !words ? 'Saved image description' : factVerdict(fact) === 'Unverifiable opinion' ? 'Unverifiable opinion' : 'What was reviewed',
     text: savedDescription(fact, imagesAssessed), sources: []}};
 }

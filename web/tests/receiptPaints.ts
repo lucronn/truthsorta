@@ -1,5 +1,5 @@
 type ReceiptPaint = {text: string; x: number; y: number; width: number; size: number; canvasWidth: number; canvasHeight: number};
-export type RecordedWindow = Window & {receiptPaints: ReceiptPaint[]};
+export type RecordedWindow = typeof window & {receiptPaints: ReceiptPaint[]};
 
 export function captureReceiptPaints() {
   Object.defineProperty(navigator, 'canShare', {configurable: true, value: () => false});

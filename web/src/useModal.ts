@@ -16,11 +16,13 @@ export function dismissOnBackdrop(close: () => void): MouseEventHandler<HTMLDial
   };
 }
 
+let openModals = 0;
+let originalOverflow = '';
+
 export function useModal(ref: RefObject<HTMLDialogElement | null>) {
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = document.activeElement;
-    const overflow = document.body.style.overflow;
     function trap(event: KeyboardEvent) {
       if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
       // WebKit can skip buttons and jump to browser chrome before reaching the last control.
@@ -36,11 +38,17 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>) {
     }
     dialog.addEventListener('keydown', trap);
     dialog.showModal();
-    document.body.style.overflow = 'hidden';
+    // A passage can be opened above a review. The two can close in either order on navigation.
+    if (openModals === 0) {
+      originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    openModals++;
     return () => {
       dialog.removeEventListener('keydown', trap);
       dialog.close();
-      document.body.style.overflow = overflow;
+      openModals--;
+      if (openModals === 0) document.body.style.overflow = originalOverflow;
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, [ref]);

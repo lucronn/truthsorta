@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchGuessConsensus, submitHarmGuess } from './api';
-import { severityPalette } from './severity';
+import { severityLabel as labels, severityPalette } from './severity';
 import type { GuessConsensus, Level } from './types';
 
 const levels = ['none', 'low', 'medium', 'high', 'critical'] as const;
-const labels: Record<Level, string> = {none: 'Minimal', low: 'Low', medium: 'Moderate', high: 'High', critical: 'Critical'};
 const browserKey = 'truthsorta-guess-browser';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 let browserID: string | undefined;

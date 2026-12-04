@@ -12,7 +12,10 @@ export interface Thread { post_id: string; comments: Post[]; comments_total: num
 export interface Source { url: string; title: string }
 export interface HarmFinding { category: string; status: 'identified' | 'possible'; evidence_from: 'text' | 'image'; excerpt: string; target: string | null; explanation: string; confidence: 'low' | 'medium' | 'high'; source_urls: string[]; claim_indices: number[]; intent_evidence: string | null; campaign_scope: 'mobilization_call' | 'observed_repetition' | 'documented_campaign' | null }
 export interface DetailedHarm { score: number; level: Level; categories: string[]; rationale: string; findings: HarmFinding[]; limitations: string[]; images_assessed: boolean }
-export interface ClaimResearch { claim_index: number; query: string; status: 'concluded' | 'inconclusive' | 'incomplete'; sources_reviewed: number }
+export interface ContextFinding { publisher: string; verb: 'reported' | 'ruled' | 'documented'; fact: string; topic: string; source_url: string; title: string }
+export interface ContextRebuttal { status: 'disputed_context' | 'baseline_documented' | 'unverifiable_baseline'; framing: string; baseline: ContextFinding | null; counter_context: ContextFinding[] }
+export interface ClaimScope { claim_index: number; metric: string | null; group: string | null; timeframe: string | null; premise: string; baseline_query: string | null; counter_query: string | null }
+export interface ClaimResearch { claim_index: number; query: string; status: 'concluded' | 'inconclusive' | 'incomplete'; sources_reviewed: number; scope?: ClaimScope | null; rebuttal?: ContextRebuttal | null }
 export interface ScreenshotTranscript { image_index: number; speaker: string | null; text: string; uncertain: boolean }
 export interface FactReview { screenshot_transcripts?: ScreenshotTranscript[]; claim_research?: ClaimResearch[]; summary: string; verdict: ReviewVerdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
 export interface SpeakerContext { role: 'us_president' | 'ordinary_or_unknown'; basis: string; role_source: string | null; potential_reach: string; uplift: number }
@@ -28,6 +31,8 @@ export interface ChristianObservation {
   scripture: { reference: string; url: string; teaching: string };
   application: string;
   fact_source_url?: string | null;
+  conduct?: string | null;
+  primary?: boolean;
 }
 export interface ChristianAlignmentAssessment {
   verdict: 'aligns' | 'in_tension' | 'mixed' | 'unclear';
@@ -41,6 +46,14 @@ export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; sta
 export interface CommenterPattern { kind: 'claim_driven' | 'lower_harm_replies' | 'targeted_abuse' | 'recurring_harm'; count: number }
 export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean; commenter_pattern?: CommenterPattern | null }
 export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: RankingEntry[]; commenters: RankingEntry[]; coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null }; generated_at: string; scope: string; methodology: { untruthful: string; harmful: string; commenters: string } }
+export interface RankingContext {
+  entry: RankingEntry;
+  category: keyof Rankings['methodology'];
+  tags?: string[];
+}
+export const rankingCategoryNames: Record<RankingContext['category'], string> = {
+  untruthful: 'Pravda', harmful: 'Harmful posts', commenters: 'Commenters',
+};
 
 export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim' }
 export interface PatternCount { label: string; count: number }

@@ -3,17 +3,17 @@ import { createPortal } from 'react-dom';
 import { ExternalLink, Highlighter, X } from 'lucide-react';
 import { safeUrl } from './api';
 import { dismissOnBackdrop, useModal } from './useModal';
-import { researchedVerdict, researchNote } from './claimResearch';
+import { claimExplanation, researchedVerdict } from './claimResearch';
+import { ContextualRebuttal } from './ContextualRebuttal';
+import { SearchDetails } from './SearchDetails';
 import { categoryKind, categoryName, highlightKinds, type Passage } from './passageAnnotations';
-import { factualityColor } from './severity';
+import { factualityColor, severityLabel } from './severity';
 import type { FactReview } from './types';
 
 export interface PassageSelection { passage: Passage; fact: FactReview; author?: string; attribution?: string; anchor: HTMLElement }
 interface ActivePassage extends PassageSelection { mode: 'hover' | 'dialog'; rect: DOMRect }
 interface PassageActions { preview: (selection: PassageSelection) => void; open: (selection: PassageSelection) => void; leave: () => void }
 const PassageContext = createContext<PassageActions | null>(null);
-const verdictLabel = { supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence', unverifiable: 'Not verified', opinion: 'Opinion', satire: 'Satire' };
-const levelLabel = { none: 'Minimal', low: 'Low', medium: 'Moderate', high: 'High', critical: 'Critical' };
 
 export function usePassageReview() {
   const actions = useContext(PassageContext);
@@ -74,20 +74,22 @@ function PassageBody({ selection }: { selection: PassageSelection }) {
       {finding.campaign_scope && <p className="passage-caveat">{({mobilization_call: 'A call to mobilize harassment; participation is not established.', observed_repetition: 'Repeated text observed; coordination is not established.', documented_campaign: 'Campaign context is supported by the cited evidence.'})[finding.campaign_scope]}</p>}
       <PassageSources urls={finding.source_urls} fact={fact} />
     </section>)}
-    {passage.claims.map(({claim, index, points}) => {
-      const research = fact.claim_research?.find(check => check.claim_index === index && check.status !== 'incomplete');
+    {passage.claims.map(({claim, index, points, research}) => {
+      const explanation = claimExplanation(claim, research);
       return <section className="passage-claim" key={`claim-${index}`}>
-      <h3><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{researchedVerdict(claim.verdict, research) || verdictLabel[claim.verdict]}</span></h3>
+      <h3><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{researchedVerdict(claim.verdict, research)}</span></h3>
       {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
-      <p>{claim.explanation}</p>
-      {research && <p className="passage-caveat">{researchNote(research)}</p>}
-      <PassageSources urls={claim.source_urls} fact={fact} />
+      {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : <>
+        {explanation && <p>{explanation}</p>}
+        <PassageSources urls={claim.source_urls} fact={fact} />
+      </>}
+      <SearchDetails research={research} />
       {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><PassageSources urls={[q.source_url]} fact={fact} /></figure>)}</details>}
     </section>; })}
     <details className="passage-shading"><summary>How to read the color intensity</summary>
-      {!!passage.findings.length && <p>Harm intensity reflects the item’s <strong>{levelLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
+      {!!passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
       {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks unresolved evidence.</p>}
+      {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks a claim the sources could not settle.</p>}
     </details>
     <p className="passage-date">Saved review · {new Date(fact.checked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
   </div>;

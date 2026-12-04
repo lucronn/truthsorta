@@ -31,6 +31,7 @@ export const scriptureChapters: Record<string, {file: string; verses: Record<num
   }},
   "Matthew 5": {file: "MAT05", verses: {
     9: "Blessed are the peacemakers, for they shall be called children of God.",
+    22: "But I tell you that everyone who is angry with his brother without a cause will be in danger of the judgment. Whoever says to his brother, ‘Raca!’ will be in danger of the council. Whoever says, ‘You fool!’ will be in danger of the fire of Gehenna.",
   }},
   "Matthew 25": {file: "MAT25", verses: {
     35: "for I was hungry and you gave me food to eat. I was thirsty and you gave me drink. I was a stranger and you took me in.",
@@ -71,5 +72,36 @@ export const scriptureChapters: Record<string, {file: string; verses: Record<num
   }},
   "Philippians 2": {file: "PHP02", verses: {
     4: "each of you not just looking to his own things, but each of you also to the things of others.",
+  }},
+  "Ezekiel 18": {file: "EZK18", verses: {
+    20: "The soul who sins, he shall die. The son shall not bear the iniquity of the father, neither shall the father bear the iniquity of the son. The righteousness of the righteous shall be on him, and the wickedness of the wicked shall be on him.",
+  }},
+  "Deuteronomy 24": {file: "DEU24", verses: {
+    17: "You shall not deprive the foreigner or the fatherless of justice, nor take a widow’s clothing in pledge;",
+  }},
+  "Exodus 23": {file: "EXO23", verses: {
+    1: "“You shall not spread a false report. Don’t join your hand with the wicked to be a malicious witness.",
+  }},
+  "Proverbs 11": {file: "PRO11", verses: {
+    14: "Where there is no wise guidance, the nation falls, but in the multitude of counselors there is victory.",
+  }},
+  "Proverbs 14": {file: "PRO14", verses: {
+    31: "He who oppresses the poor shows contempt for his Maker, but he who is kind to the needy honors him.",
+  }},
+  "Proverbs 15": {file: "PRO15", verses: {
+    1: "A gentle answer turns away wrath, but a harsh word stirs up anger.",
+    22: "Where there is no counsel, plans fail; but in a multitude of counselors they are established.",
+  }},
+  "Proverbs 16": {file: "PRO16", verses: {
+    18: "Pride goes before destruction, and an arrogant spirit before a fall.",
+  }},
+  "Proverbs 18": {file: "PRO18", verses: {
+    13: "He who answers before he hears, that is folly and shame to him.",
+  }},
+  "Proverbs 27": {file: "PRO27", verses: {
+    2: "Let another man praise you, and not your own mouth; a stranger, and not your own lips.",
+  }},
+  "Luke 3": {file: "LUK03", verses: {
+    11: "He answered them, “He who has two coats, let him give to him who has none. He who has food, let him do likewise.”",
   }},
 };

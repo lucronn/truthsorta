@@ -7,6 +7,15 @@ export const posts = [
   { id: '500', account: author, created_at: '2026-11-25T23:00:00Z', content_text: '[PREVIEW FIXTURE] A visual post in the reader. The attached illustration is a layout test, not an actual Truth Social post.', media_attachments: [{ id: 'm1', type: 'image', url: 'https://fixtures.invalid/image.svg', description: 'A clearly labeled layout-test illustration of mountains' }], replies_count: 38, reblogs_count: 1210, favourites_count: 19200 },
   { id: '499', account: author, created_at: '2026-11-25T22:00:00Z', content_text: '[PREVIEW FIXTURE] I think exploring space is inspiring. An opinion should be distinguished from a claim that can be checked against sources.', media_attachments: [], replies_count: 12, reblogs_count: 782, favourites_count: 8500 },
 ];
+export function fixtureComment(index: number): Post {
+  return {
+    id: String(800 + index),
+    content_text: `[PREVIEW FIXTURE] Comment ${index + 1}: You are a worthless fool and should be ashamed.`,
+    created_at: `2026-11-26T07:${String(index % 60).padStart(2, '0')}:00Z`,
+    account: {acct: `reader${index + 1}`, display_name: `Reader ${index + 1}`},
+    media_attachments: [],
+  };
+}
 const harm: Harm = { level: 'low', score: 12, ordinal: 1, categories: [], rationale: 'No threat or targeted abuse appears in this fixture.', engine: 'agent', model: 'gpt-6.1-terra', cached: true };
 export function review(text: string, images = 0, override?: Verdict): Review {
   const verdict = override || (text.includes('opinion') || text.includes('Comment') ? 'opinion' : 'supported');
@@ -30,14 +39,15 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
   const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, guessReads: 0, guessSubmissions: [] as {postID: string; browser_id: string; level: Level}[], ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
-      if (options.quota) return ({harm: null, content_harm: null, harm_composition: null, fact_check: null, error_code: 'review_quota_exhausted', retry_after_seconds: 3600, harm_scope: 'text', disposition: 'unavailable'});
+      const unavailable = {rubric_version: 'contextual-harm-v2', disposition: 'unavailable' as const, disposition_reason: 'A complete fixture review is unavailable.'};
+      if (options.quota) return ({...unavailable, harm: null, content_harm: null, harm_composition: null, fact_check: null, error_code: 'review_quota_exhausted', retry_after_seconds: 3600, harm_scope: 'text'});
       if (body.regrade_only) stats.regradeCalls++;
       if (body.use_cache === false) stats.freshCalls++;
-      if (body.regrade_only && options.failRegrade) return ({harm: null, content_harm: null, harm_composition: null, fact_check: null, error_code: 'cached_review_missing', harm_scope: 'text', disposition: 'unavailable'});
+      if (body.regrade_only && options.failRegrade) return ({...unavailable, harm: null, content_harm: null, harm_composition: null, fact_check: null, error_code: 'cached_review_missing', harm_scope: 'text'});
       stats.reviews.push(body.text); stats.active++; stats.maxActive = Math.max(stats.active, stats.maxActive);
       await new Promise(resolve => setTimeout(resolve, options.delay || 10));
       stats.active--;
-      if (options.failReviews || body.text.includes('Review failed.')) return ({ harm: body.image_urls.length ? null : harm, content_harm: body.image_urls.length ? null : harm, harm_composition: null, fact_check: null, error_code: 'agent_failed', harm_scope: body.image_urls.length ? 'text_and_images' : 'text', disposition: 'unavailable' });
+      if (options.failReviews || body.text.includes('Review failed.')) return ({...unavailable, harm: body.image_urls.length ? null : harm, content_harm: body.image_urls.length ? null : harm, harm_composition: null, fact_check: null, error_code: 'agent_failed', harm_scope: body.image_urls.length ? 'text_and_images' : 'text'});
       const result = review(body.text, body.image_urls.length, options.verdict);
       if (options.unverified) {
         result.harm!.score = result.content_harm!.score = 0; result.harm!.level = result.content_harm!.level = 'none';
@@ -158,7 +168,11 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
       stats.commentCalls++;
       const n = options.mixedComments ? 6 : options.partial || options.imageReply ? 2 : 100;
       const mixed = ['Thank you, sir!', '#MAGA 🇺🇸', '[PREVIEW FIXTURE] Benign policy disagreement.', '[PREVIEW FIXTURE] Harmful targeted campaign.', '[PREVIEW FIXTURE] Uncertain interpretation.', '[PREVIEW FIXTURE] Review failed.'];
-      const comments: Post[] = Array.from({ length: n }, (_, i) => ({ id: String(800+i), content_text: options.mixedComments ? mixed[i] : `[PREVIEW FIXTURE] Comment ${i+1}: You are a worthless fool and should be ashamed.`, created_at: `2026-11-26T07:${String(i%60).padStart(2,'0')}:00Z`, account: { acct: `reader${i+1}`, display_name: `Reader ${i+1}` }, media_attachments: [] }));
+      const comments = Array.from({length: n}, (_, i) => {
+        const comment = fixtureComment(i);
+        if (options.mixedComments) comment.content_text = mixed[i];
+        return comment;
+      });
       if (options.imageReply) {
         comments[1] = {...comments[1], content_text: '', media_attachments: posts[1].media_attachments};
       }

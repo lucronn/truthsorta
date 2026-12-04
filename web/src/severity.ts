@@ -1,5 +1,18 @@
 import type { Level, ReviewVerdict } from './types';
 
+export const severityLabel: Record<Level, string> = {
+  none: 'Minimal', low: 'Low', medium: 'Moderate', high: 'High', critical: 'Critical',
+};
+
+/** Numeric averages and legacy breakdowns can lack the saved harm level. */
+export function harmLevelForScore(score: number): Level {
+  if (score >= 70) return 'critical';
+  if (score >= 45) return 'high';
+  if (score >= 25) return 'medium';
+  if (score >= 10) return 'low';
+  return 'none';
+}
+
 export const severityPalette: Record<Level, {rgb: string; lightInk: string; darkInk: string}> = {
   none: {rgb: '222, 191, 42', lightInk: '#735900', darkInk: '#f3d96b'},
   low: {rgb: '211, 160, 36', lightInk: '#765200', darkInk: '#edc14a'},

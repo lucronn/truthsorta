@@ -1,4 +1,28 @@
-## Full post and comment cards
+## Simplified cards, December 4
+
+Replayed the same saved items in the previous and updated production builds. At a
+390 px viewport, Hall comment `117656426938553387` went from 790 to 560 CSS
+pixels tall. Its 65-word original, interactive passages, 100/100 harm score
+and Luke 6:27 quotation remained available. Archived post `117683194517889136`
+went from 1,192 to 755 CSS pixels tall. Its source report opens from Review.
+At 1,440 px, the same cards measured 373 and 474 CSS pixels tall respectively.
+
+Eleven iPhone WebKit cases exercised bookmarked and archived posts, ranked
+comments, distinct ranking reasons for the same item, missing and assessed
+media, verified scripture, share receipts and hidden scores while guessing.
+Closing a passage opened inside Review returned focus to its original wording.
+The Chromium suite covered 174 desktop and mobile cases. Two desktop cases
+timed out on the first pass and each passed twice against the same build with
+the original timeouts. All 38 reader, ranking and editorial API checks passed.
+
+Both production hostnames served the verified reader assets for
+`reader-simple-cards-20261204T204952Z`. A public desktop browser opened the
+ranking reason on comment `117656426938553387`. The mobile archive showed
+“Judgement: Hell” on post `117683512952489451` and opened both its highlighted
+passage and its full review. The background runner's heartbeat advanced after
+the release.
+
+## Earlier full post and comment cards
 
 The feed, bookmarks, archived posts, inline replies and all three rankings use the same attributed original and sharing controls. Browser tests compare the entire body with the saved item and check that highlighted passages still open the corresponding finding. The image-only reply regression checks that the named target and saved finding appear in the separate review footer.
 
@@ -36,6 +60,6 @@ The replay used saved data and made no upstream requests.
 - The example showed undocumented immigrants and Muslims as the identified targets, one 69/100 harm score, and five disputed benefits assertions grouped under one Ephesians 4:25 row. The detailed review contained all five evidence entries and the expanded text included the original wording.
 - The three teaching paraphrases were checked against [Matthew 25](https://bible.usccb.org/bible/matthew/25), [James 3](https://bible.usccb.org/bible/james/3), and [Ephesians 4](https://bible.usccb.org/bible/ephesians/4). The live capture made no new requests to analyze content.
 
-## Release
+## Earlier Vercel release
 
-Production uses facade `dpl_8XdrnEhLt1Y9uNV9Mproc5NFYutN`. The previous facade is `dpl_HDb8y7u2zKDs53kMSX4Yjki7QcDi`. The release is included in the [TruthSorta review PR](https://github.com/lucronn/pentest/pull/2).
+That release used facade `dpl_8XdrnEhLt1Y9uNV9Mproc5NFYutN`, following `dpl_HDb8y7u2zKDs53kMSX4Yjki7QcDi`. The release is included in the [TruthSorta review PR](https://github.com/lucronn/pentest/pull/2).
