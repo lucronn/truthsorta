@@ -381,7 +381,8 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   await expect(card.getByTestId('harm-meter').locator('.rank-score-value')).toHaveText('100/100 · Critical');
   await expect(card.getByTestId('harm-meter')).toContainText('Harm · partial review');
   await expect(card.getByTestId('harm-meter')).toHaveClass(/\brank-level-critical\b/);
-  await expect(card.getByTestId('harm-meter')).toHaveCSS('color', 'rgb(255, 161, 101)');
+  const dark = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  await expect(card.getByTestId('harm-meter')).toHaveCSS('color', dark ? 'rgb(255, 161, 101)' : 'rgb(162, 61, 0)');
   await expect(card).not.toContainText(/5 disputed|insufficient public data|Speculation only|Muslims/);
   await expectCardTeaching(card, 'I was a stranger and you took me in.', 'Matthew 25:35',
     'https://ebible.org/eng-web/MAT25.htm#V35', 'Hell');

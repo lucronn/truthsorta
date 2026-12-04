@@ -2,13 +2,13 @@
   min-width: 0;
   width: 100%;
   margin: 5px 0 2px;
-  color: #514661;
-  background: #f7f4fb;
-  border: 1px solid #e7deef;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 10px;
 }
 .christian-alignment > summary {
-  min-height: 40px;
+  min-height: 44px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 14px;
   align-items: center;
@@ -16,43 +16,46 @@
   padding: 7px 10px;
   cursor: pointer;
   list-style: none;
+  border-radius: 9px;
 }
 .christian-alignment > summary::-webkit-details-marker { display: none; }
-.christian-alignment > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 9px; }
+.christian-alignment > summary:hover { background: var(--hover); }
+.christian-alignment > summary:active { background: var(--selected); }
+.christian-alignment > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .christian-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; }
-.christian-label svg { color: #7557a1; flex: none; }
-.christian-status { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 5px 0; color: #645675; }
+.christian-label svg { color: var(--primary); flex: none; }
+.christian-status { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; padding: 5px 0; color: var(--muted); }
 .christian-status > p { flex-basis: 100%; font-size: 12px; }
 .christian-state { display: flex; justify-content: end; flex-wrap: wrap; gap: 2px 5px; font-size: 11px; line-height: 1.25; text-align: right; }
 .christian-latin { font-weight: 750; font-variant: small-caps; }
-.christian-verse-preview { grid-column: 1 / -1; color: #574868; line-height: 1.35; font-size: 12px; overflow-wrap: anywhere; }
+.christian-verse-preview { grid-column: 1 / -1; color: var(--ink); line-height: 1.35; font-size: 12px; overflow-wrap: anywhere; }
 .christian-verse-preview strong { display: block; margin-block-end: 2px; }
-.christian-verse-preview small { color: #695480; white-space: nowrap; }
+.christian-verse-preview small { color: var(--muted); white-space: nowrap; }
 .christian-alignment[open] .christian-verse-preview { display: none; }
-.christian-aligns, .christian-supports { color: #365d52; }
-.christian-in_tension, .christian-clashes { color: #865133; }
-.christian-mixed { color: #695184; }
+.christian-aligns, .christian-supports { color: var(--green); }
+.christian-in_tension, .christian-clashes { color: var(--amber); }
+.christian-mixed { color: var(--primary); }
 .christian-chevron { flex: none; }
 .christian-alignment[open] .christian-chevron { transform: rotate(180deg); }
 .christian-observations { display: grid; gap: 12px; margin: 0; padding: 0 11px 12px; list-style: none; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-.christian-observations > li { padding-top: 8px; border-top: 1px solid #e2d9e9; }
+.christian-observations > li { padding-top: 8px; border-top: 1px solid var(--line); }
 .christian-observations h4 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
 .christian-observations h4 small { flex-shrink: 0; font-weight: 500; }
 .christian-observations blockquote, .christian-assertion {
   margin: 7px 0;
   padding-inline-start: 8px;
-  border-inline-start: 2px solid #cfc0dd;
+  border-inline-start: 2px solid var(--line-strong);
 }
 .christian-scope { font-size: 11px; font-weight: 650; }
 .christian-examples { margin: 0; padding: 0; list-style: none; }
 .christian-examples > li + li { margin-top: 9px; }
 .christian-evidence + .christian-evidence { margin-top: 10px; }
 .christian-scripture { margin: 3px 0 8px; }
-.christian-scripture a, .christian-fact-source { display: inline-flex; align-items: center; gap: 4px; color: #674396; font-weight: 650; }
+.christian-scripture a, .christian-fact-source { display: inline-flex; align-items: center; gap: 4px; color: var(--link); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
 .christian-scripture p, .christian-application, .christian-fact-source { margin-top: 5px; }
-.christian-translation { margin-inline-start: 6px; color: #695480; }
-.christian-scripture .christian-verse-text { border: 0; padding: 0; margin: 4px 0 0; color: #42314e; }
-.christian-verse-text sup { margin-inline-end: 3px; color: #674396; font-size: 10px; }
+.christian-translation { margin-inline-start: 6px; color: var(--muted); }
+.christian-scripture .christian-verse-text { border: 0; padding: 0; margin: 4px 0 0; color: var(--ink); }
+.christian-verse-text sup { margin-inline-end: 3px; color: var(--link); font-size: 10px; }
 .dialog-body > .christian-alignment { margin: 0 0 18px; }
 .assessment-stack { min-width: 0; }
 @media (max-width: 420px) {

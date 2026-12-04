@@ -1,3 +1,11 @@
+## Shared timeline theme, December 4
+
+All 184 desktop and mobile Chromium reader tests passed. The theme regressions also passed in iPhone-profile WebKit. At 320, 390 and 1440 CSS pixels, the feed, replies and Hall entries shared the page background and had a single one-pixel divider between adjacent rows. Review and passage dialogs stayed open through a theme change and fit each viewport.
+
+Body text measured 20.04:1 contrast in light mode and 19.25:1 in dark mode. The previous reader and the new reader produced identical share images for the same saved review. Both production hostnames served the verified assets for `reader-theme-20261204T224501Z`.
+
+A public Chrome session switched themes on archived post `117683194517889136` at desktop width and Hall comment `117656426938553387` at phone width. The page, card, header and navigation all measured `#ffffff` in light mode and `#08051b` in dark mode. Opening the review and switching back to light kept the dialog open.
+
 ## Simplified cards, December 4
 
 Replayed the same saved items in the previous and updated production builds. At a

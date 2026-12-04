@@ -32,3 +32,11 @@ Feed, archive, bookmark, thread and Hall of Claims cards SHALL show the attribut
 #### Scenario: Evidence is limited
 - **WHEN** a saved review has no checkable claim, an unsupported score or no quotable scripture
 - **THEN** the card uses the applicable factuality or scoring status and omits any teaching for which it cannot quote a verse
+
+### Requirement: Shared page and timeline theme
+The reader SHALL follow the system color scheme. The page and the bodies of posts, comments, and Hall entries SHALL share Truth Social's white light-mode background or deep purple dark-mode background. Adjacent entries SHALL be separated by a thin rule. Text, ratings, and interactive evidence SHALL remain legible in both schemes.
+
+#### Scenario: The reader changes system appearance
+- **WHEN** the system switches between light and dark while a feed, thread, archive or Hall entry is open
+- **THEN** the visible page, navigation, card and any open review follow the new scheme in place
+- **AND** the same ratings, evidence and interactions remain available

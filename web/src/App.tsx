@@ -9,7 +9,7 @@ import { HarmGuess } from './HarmGuess';
 import { CardAuthor, CardOriginal, CardReview, CardScore, itemSourceUrl } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview, displayHarm, reviewReading } from './reviewStatus';
-import { severityPalette } from './severity';
+import { severityInk } from './severity';
 import type { ArchivedFeed, ArchivedPost, ArchiveFilter, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
 
 function count(n?: number) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
@@ -430,7 +430,7 @@ function About({ onClose }: { onClose: () => void }) {
     <p>TruthSorta uses AI to review Donald Trump’s public posts and replies. Each review shows the wording, its sources and what they establish.</p>
     <h3>Harm scale</h3>
     <ul className="about-scale">{scale.map(([level, label, range]) => <li key={level}>
-      <i aria-hidden="true" style={{backgroundColor: `rgb(${severityPalette[level].rgb})`}} /><strong>{label}</strong><span>{range}</span>
+      <i aria-hidden="true" style={{backgroundColor: severityInk(level)}} /><strong>{label}</strong><span>{range}</span>
     </li>)}</ul>
     <details className="about-section"><summary>How the score is calculated</summary>
       <p>The score combines harm in the wording or images with the risk of misleading claims. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matching passages and related harm can raise those points. Minor errors are capped at five. Each additional distinct claim carries half the previous weight.</p>

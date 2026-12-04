@@ -1,5 +1,5 @@
 import { ChevronRight, History, Info, LoaderCircle } from 'lucide-react';
-import { harmLevelForScore, severityLabel, severityPalette } from './severity';
+import { harmLevelForScore, severityInk, severityLabel } from './severity';
 import type { ArchiveCallback, EditorialSnapshot, PatternCount, Post, WordUsage } from './types';
 
 export const editorialTags = ['Repeat Claim', 'ALL CAPS Alert', 'Act of God'] as const;
@@ -63,7 +63,7 @@ function AverageHarm({ score }: { score: number }) {
   return <div className="recap-score">
     <span><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]} Harm</span>
     <div className="recap-meter" aria-hidden="true">
-      <i style={{width: `${score}%`, backgroundColor: `rgb(${severityPalette[level].rgb})`}} />
+      <i style={{width: `${score}%`, backgroundColor: severityInk(level)}} />
     </div>
   </div>;
 }

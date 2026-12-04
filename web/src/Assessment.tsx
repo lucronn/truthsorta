@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ActualTruth } from './ActualTruth';
 import { ArrowUpRight, BookOpen, Clock3, ExternalLink, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
@@ -15,7 +15,7 @@ import { SearchDetails } from './SearchDetails';
 import { cleanText } from './text';
 import { displayHarm, findingPassage, groundedFindings, reviewedMaterial, reviewReading } from './reviewStatus';
 import './review-detail.css';
-import { factualityColor, harmLevelForScore, severityLabel, severityPalette } from './severity';
+import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import type { ArchiveCallback, FactReview, FactualityFactors, Harm, Post, RankingContext, Review, ReviewEntry, ReviewVerdict } from './types';
 const fullDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unresolved = (entry?: ReviewEntry) => entry?.result?.harm_composition?.evidence_status === 'gaps' && entry.result.harm?.score === 0;
@@ -52,14 +52,14 @@ function ClaimTally({ entry }: { entry?: ReviewEntry }) {
 }
 
 export function Meter({ harm, large = false }: { harm?: Harm | null; large?: boolean }) {
-  const style = harm ? {'--meter-color': `rgb(${severityPalette[harm.level].rgb})`} as CSSProperties : undefined;
+  const style = harm ? {color: severityInk(harm.level)} : undefined;
   return <div className={`meter ${large ? 'meter-large' : ''} level-${harm?.level || 'pending'}`} style={style} aria-hidden="true">
     {Array.from({ length: 20 }, (_, i) => <i key={i} className={harm && i < Math.ceil(harm.score / 5) ? 'lit' : ''} />)}
   </div>;
 }
 
-export function FactBadge({ entry, label, verdict, tone = 'lightInk', showIcon = true }: {
-  entry?: ReviewEntry; label?: string; verdict?: ReviewVerdict; tone?: 'lightInk' | 'darkInk'; showIcon?: boolean;
+export function FactBadge({ entry, label, verdict, showIcon = true }: {
+  entry?: ReviewEntry; label?: string; verdict?: ReviewVerdict; showIcon?: boolean;
 }) {
   const fact = entry?.result?.fact_check;
   const composition = entry?.result?.harm_composition;
@@ -67,7 +67,7 @@ export function FactBadge({ entry, label, verdict, tone = 'lightInk', showIcon =
   const singleClaim = fact.verdict !== 'no_verifiable_claim' && fact.claims.length === 1 ? fact.claims[0] : undefined;
   const colorVerdict = verdict ?? singleClaim?.verdict ?? fact.verdict;
   return <span className={`fact-badge verdict-${colorVerdict}`}
-    style={{color: factualityColor(colorVerdict, composition?.status === 'complete' ? composition.factuality_risk : undefined, 60, tone)}}>{showIcon && <BookOpen aria-hidden="true" size={12} />}{label ?? factVerdict(fact)}</span>;
+    style={{color: factualityColor(colorVerdict, composition?.status === 'complete' ? composition.factuality_risk : undefined, 60)}}>{showIcon && <BookOpen aria-hidden="true" size={12} />}{label ?? factVerdict(fact)}</span>;
 }
 
 function claimFactors(factors: FactualityFactors): string {
@@ -94,10 +94,10 @@ function HarmBreakdown({ harm, entry, scored }: { harm: Harm; entry?: ReviewEntr
     .filter(sentence => !/^(?:(?:\d+|one) claim(?:s|\(s\))? remains? unverified\.|The saved review reports incomplete coverage\.|Uncertainty is not a falsehood finding\b)/i.test(sentence)).join(' ');
   return <div className="harm-breakdown" data-testid="harm-breakdown">
     {scored && <><div className={`score-formula ${influence ? 'with-authority' : ''}`} aria-label={`Content ${composition.content_score} (${severityLabel[contentLevel]}), plus factuality ${composition.factuality_adjustment}${influence ? `, plus authority ${authority}` : ''}, equals combined harm ${composition.combined_score} (${severityLabel[combinedLevel]})`}>
-      <span><b style={{color: severityPalette[contentLevel].lightInk}}>{composition.content_score}<small className="formula-tier"> · {severityLabel[contentLevel]}</small></b><small>Content</small></span><em>+</em>
+      <span><b style={{color: severityInk(contentLevel)}}>{composition.content_score}<small className="formula-tier"> · {severityLabel[contentLevel]}</small></b><small>Content</small></span><em>+</em>
       <span><b>{composition.factuality_adjustment}</b><small>Factuality</small></span><em>{influence ? '+' : '='}</em>
       {influence && <><span><b>{authority}</b><small>Authority</small></span><em>=</em></>}
-      <span className="formula-total"><b style={{color: severityPalette[combinedLevel].lightInk}}>{composition.combined_score}<small className="formula-tier"> · {severityLabel[combinedLevel]}</small></b><small>Combined</small></span>
+      <span className="formula-total"><b style={{color: severityInk(combinedLevel)}}>{composition.combined_score}<small className="formula-tier"> · {severityLabel[combinedLevel]}</small></b><small>Combined</small></span>
     </div>
     <p>{publicExplanation(composition.explanation)}</p></>}
     {composition.evidence_status === 'gaps' && <p className="evidence-gap"><Info aria-hidden="true" size={14} /><span><strong>Evidence gap{unresolved(entry) ? ' · Risk unresolved' : ''}.</strong> {evidenceNote || 'This calculation includes only risks supported by the available evidence.'}</span></p>}
@@ -127,7 +127,7 @@ function HoverPreview({ id, rect, harm, limited, entry, limitMessage, onEnter, o
   return createPortal(<div ref={ref} id={id} className="hover-preview" role="tooltip" style={position}
     onPointerEnter={onEnter} onPointerLeave={onLeave}>
     <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
-      {harm && <b style={{color: severityPalette[harm.level].lightInk}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
+      {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
     </div>
     {!limited && fact?.claims.length ? <FactBadge entry={entry} {...cardVerdict(fact)} /> : null}
     {limitMessage && <p className="preview-limit">{limitMessage}</p>}
@@ -194,7 +194,7 @@ export function CardScore({ item, review, onOpen }: {
   return <>
     <div ref={group} className="rank-score-group" onPointerLeave={leave} onBlur={leave}>
     <button type="button" className={`rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
-      style={{color: harm ? severityPalette[harm.level].darkInk : undefined}}
+      style={{color: harm ? severityInk(harm.level) : undefined}}
       onPointerEnter={event => { if (event.pointerType === 'mouse') preview(false); }}
       onFocus={event => { if (event.target.matches(':focus-visible')) preview(false); }}
       aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
@@ -226,7 +226,7 @@ export function CardFacts({ item, entry, pravda, onOpen }: { item?: Post; entry?
   if (!fact) return null;
   const unassessed = !fact.claims.length && item && !reviewedMaterial(item, fact).available;
   const rating = unassessed ? {label: 'Unassessed', verdict: 'unverifiable' as const} : cardVerdict(fact, pravda);
-  const badge = <><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} tone="darkInk" showIcon={false} /></>;
+  const badge = <><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} showIcon={false} /></>;
   if (!onOpen) return <span className="card-fact-trigger">{badge}</span>;
   return <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}
     aria-label={`Factuality: ${rating.label}. View fact check and sources`}>
@@ -282,7 +282,7 @@ export function ReviewDialog({ item, parent, entry, rankingContext, callback, on
         section?.scrollIntoView({ block: 'start' });
       }}>Claims and sources <span>{claimCount}</span></button>{harm && <button onClick={showScoreExplanation}>{scored ? 'Score breakdown' : 'Assessment limits'}</button>}</nav>}
       {harm && <section id="review-harm" className={`harm-detail level-${scored ? harm.level : 'pending'}`} aria-label="Detailed harm score">
-        <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} /> {scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>{scored && <span className="detail-score" style={{color: severityPalette[harm.level].lightInk}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
+        <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} /> {scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>{scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
         {scored && <Meter harm={harm} large />}
         {reading.scoreLimit && <p className="score-uncertainty">{reading.scoreLimit}</p>}
         {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>

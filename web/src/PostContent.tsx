@@ -5,8 +5,8 @@ import { safeUrl } from './api';
 import { annotatePassages, highlightKinds, imageEvidencePassages, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
 import { cleanText } from './text';
-import { severityPalette } from './severity';
-import type { Account, FactReview, Post, ReviewEntry, ScreenshotTranscript } from './types';
+import { severityInk, severityPalette } from './severity';
+import type { Account, FactReview, Level, Post, ReviewEntry, ScreenshotTranscript } from './types';
 
 export function Avatar({ account, size = '' }: { account: Account; size?: string }) {
   const [failed, setFailed] = useState(false);
@@ -37,8 +37,8 @@ export function TextContent({ text: original, entry, author, hideAnnotationNotes
 
 export function AnnotationKey({ passages }: { passages: Passage[] }) {
   if (!passages.length) return null;
-  return <details className="annotation-key"><summary><Highlighter aria-hidden="true" size={12} />{passages.length} highlighted {passages.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => passages.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i style={{ background: `rgb(${highlightKinds[kind].rgb})` }} />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lowest</span>{Object.entries(severityPalette).map(([level, color]) =>
-    <i key={level} aria-hidden="true" style={{backgroundColor: `rgb(${color.rgb})`}} />
+  return <details className="annotation-key"><summary><Highlighter aria-hidden="true" size={12} />{passages.length} highlighted {passages.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => passages.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i aria-hidden="true" />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lowest</span>{(Object.keys(severityPalette) as Level[]).map(level =>
+    <i key={level} aria-hidden="true" style={{backgroundColor: severityInk(level)}} />
   )}<span>Extreme</span></div><p>The short bar marks the kind of finding. Underlines grow stronger with severity, from yellow at the lowest level to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
 }
 

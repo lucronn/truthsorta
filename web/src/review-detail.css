@@ -28,7 +28,7 @@
 
 .review-dialog .review-context p,
 .review-dialog .review-context li {
-  color: #51465d;
+  color: var(--ink);
   font-size: .875rem;
   line-height: 1.55;
 }
@@ -36,8 +36,8 @@
 .review-dialog .rank-reason {
   margin-block-start: 0;
   padding: .85rem 1rem;
-  background: #f6f4fc;
-  border-inline-start: 3px solid #8d78c3;
+  background: var(--soft);
+  border-inline-start: 3px solid var(--primary);
 }
 
 .review-dialog .rank-reason p {
@@ -46,7 +46,7 @@
 }
 
 .review-dialog .rank-reason .ranking-position {
-  color: #4f396d;
+  color: var(--ink);
   font-weight: 650;
 }
 
@@ -65,15 +65,15 @@
 .review-dialog .review-editorial-tags li {
   list-style: none;
   padding: .15rem .5rem;
-  background: #ece6f4;
+  background: var(--soft);
   border-radius: .35rem;
   font-size: .8125rem;
 }
 
 #review-targets ul { margin: 0; padding-inline-start: 1.25rem; }
 .review-attachments .media-grid { margin-block-start: .5rem; }
-.review-dialog .rank-attachment-note { margin-block: .6rem; color: #4b405a; }
-.review-dialog .rank-attachment-note .rank-label { color: #635174; }
+.review-dialog .rank-attachment-note { margin-block: .6rem; color: var(--ink); }
+.review-dialog .rank-attachment-note .rank-label { color: var(--muted); }
 .review-dialog .annotation-key > summary { min-height: 44px; padding-block: 10px; }
 .review-dialog .original-text { overflow-wrap: anywhere; }
 .review-dialog .archive-callback { min-height: 44px; margin-block: 1rem; }
@@ -86,7 +86,7 @@
   font-size: .8125rem;
   line-height: 1.5;
 }
-.review-engagement dt { color: #62516f; }
+.review-engagement dt { color: var(--muted); }
 .review-engagement dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
 
 .rank-score-group {
@@ -101,7 +101,7 @@
 }
 
 .card-fact-label {
-  color: var(--capture-muted);
+  color: var(--muted);
   font-size: .875rem;
 }
 
@@ -111,17 +111,17 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  color: var(--capture-muted);
+  color: var(--muted);
 }
 
 .score-limit-help:hover, .score-limit-help[aria-expanded="true"] {
-  background: var(--capture-panel);
-  color: var(--capture-ink);
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .hover-preview .preview-limit {
   margin: .55rem 0 0;
-  color: #51465d;
+  color: var(--ink);
   font-size: .875rem;
   line-height: 1.5;
 }
@@ -132,7 +132,7 @@
 
 .passage-search-details { margin-block-start: .75rem; }
 .passage-search-details > summary { cursor: pointer; }
-.passage-search-details summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.passage-search-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .passage-search-details dl { display: grid; gap: .6rem; margin: .45rem 0 0; }
 .passage-search-details dt { font-size: .8125rem; font-weight: 600; }
 .passage-search-details dd { margin: .1rem 0 0; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.45; }

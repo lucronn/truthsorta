@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchGuessConsensus, submitHarmGuess } from './api';
-import { severityLabel as labels, severityPalette } from './severity';
+import { severityInk, severityLabel as labels } from './severity';
 import type { GuessConsensus, Level } from './types';
 
 const levels = ['none', 'low', 'medium', 'high', 'critical'] as const;
@@ -35,7 +35,7 @@ function ConsensusDistribution({ report }: { report: GuessConsensus }) {
         const percent = Math.round(votes * 100 / report.total);
         return <li key={level} className={`consensus-${level}`}>
           <span>{labels[level]}</span>
-          <span className="consensus-track" aria-hidden="true"><i style={{width: `${percent}%`, backgroundColor: `rgb(${severityPalette[level].rgb})`}} /></span>
+          <span className="consensus-track" aria-hidden="true"><i style={{width: `${percent}%`, backgroundColor: severityInk(level)}} /></span>
           <span>{votes.toLocaleString()} · {percent}%</span>
         </li>;
       })}
@@ -103,9 +103,9 @@ export function HarmGuess({ postID, savedLevel, revealed, onReveal }: {
     <label htmlFor={`guess-${postID}`}>Guess the harm level</label>
     <output htmlFor={`guess-${postID}`}>{labels[choice]}</output>
     <input id={`guess-${postID}`} type="range" min="1" max="5" step="1" value={position} aria-valuetext={labels[choice]} disabled={busy}
-      style={{accentColor: `rgb(${severityPalette[choice].rgb})`}}
+      style={{accentColor: severityInk(choice)}}
       onChange={event => setPosition(event.currentTarget.valueAsNumber)} />
-    <div className="guess-ticks" aria-hidden="true">{levels.map(level => <span key={level} style={{color: severityPalette[level].lightInk}}>{labels[level]}</span>)}</div>
+    <div className="guess-ticks" aria-hidden="true">{levels.map(level => <span key={level} style={{color: severityInk(level)}}>{labels[level]}</span>)}</div>
     <div className="guess-actions">
       <button className="secondary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Submit guess'}</button>
       <button className="text-button" type="button" onClick={reveal} disabled={busy}>Reveal review</button>

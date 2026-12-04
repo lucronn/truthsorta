@@ -32,6 +32,8 @@ export function ActualTruth({post, entry}: {post: Post; entry?: ReviewEntry}) {
   const contextual = fact?.claim_research?.filter(note => note.rebuttal && fact.claims[note.claim_index]) ?? [];
   const contextualIndices = new Set(contextual.map(note => note.claim_index));
   const selected = contextual.find(check => note?.claimIndices?.includes(check.claim_index)) ?? contextual[0];
+  const selectedClaim = selected && fact?.claims[selected.claim_index];
+  const selectedPoints = selected && review?.harm_composition?.contributions?.find(claim => claim.claim_index === selected.claim_index)?.base_points;
   const remaining = selected ? 1 : 2;
   const conclusions = ordered?.filter(claim => !contextualIndices.has(claim.index)).slice(0, remaining) ?? [];
   const cited = new Set(conclusions.flatMap(item => item.links.map(([url]) => url)));
@@ -57,9 +59,9 @@ export function ActualTruth({post, entry}: {post: Post; entry?: ReviewEntry}) {
   return <section className="actual-truth" aria-labelledby={title} data-testid="actual-truth">
     <header className="actual-truth-header"><h3 id={title}>The Actual Truth</h3></header>
     <div className={'actual-truth-body' + (showNote ? ' has-rhetoric' : '')}>
-      {selected?.rebuttal && fact && <section className="actual-truth-section">
-        <span className={'claim-verdict verdict-' + fact.claims[selected.claim_index].verdict}>{researchedVerdict(fact.claims[selected.claim_index].verdict, selected)}</span>
-        <p className="passage-assertion">{fact.claims[selected.claim_index].claim}</p>
+      {selected?.rebuttal && selectedClaim && <section className="actual-truth-section">
+        <span className={'claim-verdict verdict-' + selectedClaim.verdict} style={{color: factualityColor(selectedClaim.verdict, selectedPoints)}}>{researchedVerdict(selectedClaim.verdict, selected)}</span>
+        <p className="passage-assertion">{selectedClaim.claim}</p>
         <ContextualRebuttal report={selected.rebuttal} />
       </section>}
       {showNote && <div className="actual-truth-section actual-truth-rhetoric">
@@ -71,7 +73,7 @@ export function ActualTruth({post, entry}: {post: Post; entry?: ReviewEntry}) {
       {!!conclusions.length && <div className="actual-truth-section">
         {imageInterpretation && <h4>Image claim · reviewer interpretation</h4>}
         <ul className="actual-truth-facts" aria-label="Sourced findings">{conclusions.map(({index, verdict, report, links, score}) => <li key={index}>
-          <p><strong style={{color: factualityColor(verdict, score, 30, 'darkInk')}}>{linked?.index === index
+          <p><strong style={{color: factualityColor(verdict, score)}}>{linked?.index === index
             ? verdict === 'disputed' ? 'Correction to this passage' : 'Evidence on this passage'
             : claimLabels[verdict]}</strong> {report}</p>
           <Citations links={links} />

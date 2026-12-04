@@ -21,6 +21,12 @@ export const severityPalette: Record<Level, {rgb: string; lightInk: string; dark
   critical: {rgb: '249, 111, 33', lightInk: '#a23d00', darkInk: '#ffa165'},
 };
 
+/** Reader ink follows the page color scheme. Image receipts use their fixed palette directly. */
+export function severityInk(level: Level): string {
+  const {lightInk, darkInk} = severityPalette[level];
+  return `light-dark(${lightInk}, ${darkInk})`;
+}
+
 export const severityStrength: Record<Level, number> = { none: .12, low: .22, medium: .45, high: .7, critical: .95 };
 
 export function severityLevel(strength: number): Level {
@@ -38,7 +44,7 @@ export function factualityStrength(verdict: ReviewVerdict, points?: number, maxi
     : .95 * Math.max(0, Math.min(points / maximum, 1));
 }
 
-export function factualityColor(verdict: ReviewVerdict, points?: number, maximum = 30, tone: 'lightInk' | 'darkInk' = 'lightInk') {
+export function factualityColor(verdict: ReviewVerdict, points?: number, maximum = 30) {
   const strength = factualityStrength(verdict, points, maximum);
-  return strength === undefined ? undefined : severityPalette[severityLevel(strength)][tone];
+  return strength === undefined ? undefined : severityInk(severityLevel(strength));
 }

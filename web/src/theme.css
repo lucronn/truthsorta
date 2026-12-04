@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light;
+  --surface: #fff;
+  --ink: #08051b;
+  --muted: #656175;
+  --soft: #f6f6f7;
+  --hover: #f0eff3;
+  --selected: #eeedfd;
+  --line: #ededef;
+  --line-strong: #898595;
+  --primary: #5448ee;
+  --link: #4338ca;
+  --focus: var(--primary);
+  --brand-fill: var(--primary);
+  --on-brand: #fff;
+  --green: #146847;
+  --amber: #805100;
+  --red: #a42b36;
+  --overlay: rgb(8 5 27 / 54%);
+  --shadow: rgb(8 5 27 / 15%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface: #08051b;
+    --ink: #fbfafb;
+    --muted: #9692a5;
+    --soft: #14112c;
+    --hover: #201c3c;
+    --selected: #28244b;
+    --line: #201c3c;
+    --line-strong: #756f88;
+    --primary: #818cf8;
+    --link: #a5adff;
+    --on-brand: #08051b;
+    --green: #80d6aa;
+    --amber: #edc14a;
+    --red: #ff8b90;
+    --overlay: rgb(3 2 12 / 74%);
+    --shadow: rgb(0 0 0 / 40%);
+  }
+}

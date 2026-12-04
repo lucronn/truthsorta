@@ -7,6 +7,7 @@ The Hall of Claims card can exceed four times its width in a node screenshot whe
 - Render a compact Hall of Claims card as a screenshot-ready HTML article.
 - Show the attributed original, a harm score and tier, one factuality verdict, and a linked Bible quotation with its judgement wherever the saved teaching supports one.
 - Use the same summary on feed, archive, bookmark, reply and Hall cards. Put targets, the factual report, claim tallies, scripture commentary and the reason an entry ranked in its Review.
+- Match the page and card backgrounds to the reader's light or dark system theme, with a thin rule between entries.
 
 ## Capabilities
 
