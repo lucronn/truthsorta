@@ -150,7 +150,7 @@ class ReviewQueue(ReviewRegistry):
                     FROM review_queue q LEFT JOIN jobs j USING(key)
                     WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
                     AND coalesce(j.retry_at,0)<=? {scope}
-                    ORDER BY staged DESC, unstarted DESC, CASE
+                    ORDER BY unstarted DESC, staged DESC, CASE
                         WHEN ? AND json_extract(q.input_json,'$.item_type')='comment'
                             AND json_array_length(q.input_json,'$.image_urls')>0 THEN 0
                         WHEN json_extract(q.input_json,'$.item_type')='post' THEN 1
@@ -158,6 +158,7 @@ class ReviewQueue(ReviewRegistry):
                     q.created_at LIMIT ?""", (time.time(), time.time(), *((json.dumps(only_posts),) if only_posts is not None else ()),
                                                 prioritize_images, MAX_BATCH)).fetchall()
             bodies, size = {}, 0
+            first_pass = {row["key"] for row in rows if row["unstarted"]}
             for row in rows:
                 body = ReviewRequest.model_validate_json(row["input_json"])
                 chars = len(body.model_dump_json())
@@ -224,7 +225,18 @@ class ReviewQueue(ReviewRegistry):
                     fail_item(key, value)
                 else:
                     self.stage_draft(claims[key], value)
-                    drafts[key] = value
+                    if key not in first_pass:
+                        drafts[key] = value
+                        return
+                    # A history worker dedicated to untouched posts hands its
+                    # durable draft to the final editors immediately. The
+                    # generation fence protects it if other source work is slow.
+                    with self._connection(write=True) as db:
+                        db.execute("""UPDATE review_queue SET state='pending',phase='final_review',error_code=NULL
+                            WHERE key=? AND EXISTS (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=?)""",
+                            (key, key, claims[key].owner, claims[key].generation))
+                    self.release(claims[key])
+                    finished.add(key)
 
             try:
                 for key in owned:

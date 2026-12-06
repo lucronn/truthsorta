@@ -74,10 +74,10 @@ def test_collected_posts_share_the_normal_final_publication_gate(batch_provider,
 
 def test_fresh_worker_can_process_a_new_post_while_an_older_retry_remains_eligible(batch_provider, monkeypatch):
     store = ReviewQueue()
-    old, fresh = [ReviewRequest(item_id=i, text="Apollo 11 landed in 1969.", context="Author: @realDonaldTrump. ")
-                  for i in ("850", "851")]
-    ids = (old.item_id, fresh.item_id)
-    store.observe([old, fresh])
+    old, first, second = [ReviewRequest(item_id=i, text="Apollo 11 landed in 1969.", context="Author: @realDonaldTrump. ")
+                          for i in ("850", "851", "852")]
+    ids = (old.item_id, first.item_id, second.item_id)
+    store.observe([old, first, second])
     submit_posts(store, ids)
     key = store.job_key(old)
     lease = store.claim_many([key])[key]
@@ -86,6 +86,13 @@ def test_fresh_worker_can_process_a_new_post_while_an_older_retry_remains_eligib
         db.execute("UPDATE review_queue SET attempts=1, phase='retrying' WHERE key=?", (key,))
     monkeypatch.setattr("app.review_queue.MAX_BATCH", 1)
     assert store.run_once(only_posts=ids, prefer_unstarted=True)
-    assert [store.snapshot([i]).items[i].status for i in ids] == ["pending", "done"]
+    assert store.snapshot([first.item_id]).items[first.item_id].phase == "final_review"
+    assert store.run_once(only_posts=ids, prefer_unstarted=True)
+    snapshot = store.snapshot(ids)
+    assert [snapshot.items[i].phase for i in ids] == ["retrying", "final_review", "final_review"]
+    assert all(snapshot.items[i].result is None for i in ids)
     assert store.run_once(only_posts=ids)
-    assert [store.snapshot([i]).items[i].status for i in ids] == ["done", "done"]
+    assert store.run_once(only_posts=ids)
+    assert [store.snapshot([i]).items[i].status for i in ids] == ["pending", "done", "done"]
+    assert store.run_once(only_posts=ids)
+    assert [store.snapshot([i]).items[i].status for i in ids] == ["done", "done", "done"]
