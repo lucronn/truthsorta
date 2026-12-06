@@ -141,7 +141,7 @@ test('Hall of Claims rows use the same surface and keep the factuality ratings d
   const ratings = cards.locator('.fact-badge');
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({colorScheme: scheme});
-    await expect(ratings).toHaveText(['Doesn’t check out', 'Sorta true']);
+    await expect(ratings).toHaveText(['no', 'Sorta true']);
     await expectDividedRows(cards);
     for (const card of await cards.all()) {
       await expectFlatCard(card);

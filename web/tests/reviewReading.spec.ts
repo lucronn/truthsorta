@@ -17,7 +17,7 @@ test('a disputed claim vetoes Sorta true regardless of order, other findings, or
     for (const claims of [['disputed', 'supported'], ['mixed', 'disputed'], ['supported', 'mixed', 'disputed']] as Verdict[][]) {
       const fact = savedFact(claims, overall);
       expect(cardVerdict(fact)).toEqual({verdict: 'disputed', label: 'Disputed'});
-      expect(cardVerdict(fact, true)).toEqual({verdict: 'disputed', label: 'Doesn’t check out'});
+      expect(cardVerdict(fact, true)).toEqual({verdict: 'disputed', label: 'no'});
     }
   }
   const contextual = savedFact(['unverifiable', 'mixed']);
