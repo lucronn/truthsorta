@@ -51,12 +51,13 @@ def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
     store = ReviewRegistry()
     first = trump(
         600, "The they this. They say ILLEGALS, dumocrats, radicals and Biden’s. "
-        "He met with Starmer at the Golf Course and spoke about tariffs. biden https://example.org/illegals www.example.org/biden @radicals",
+        "He met with Starmer at the Golf Course and spoke about tariffs. biden https://example.org/illegals www.example.org/biden @radicals "
+        "She has my Complete and Total Endorsement.",
         "2026-11-23T10:00:00Z",
     )
     second = trump(
         601, "THE the they this. Illegals and DUMOCRATS; radicals and Biden. "
-        "We met Starmer by the Course, and starmer discussed TARIFFS.",
+        "We met Starmer by the Course, and starmer discussed TARIFFS. He has my Total and Complete Endorsement.",
         "2026-11-25T10:00:00Z",
     )
     outside_window = trump(602, "biden Biden ilLegals", "2026-08-01T10:00:00Z")
@@ -70,7 +71,7 @@ def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
     usage = TestClient(create_app()).get("/editorial").json()["word_usage"]
     assert usage["text_posts"] == 2
     assert [(t["label"], t["count"]) for t in usage["terms"]] == [
-        ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("illegals", 2),
+        ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("endorsement", 2), ("illegals", 2),
         ("radicals", 2), ("tariffs", 2),
     ]
 

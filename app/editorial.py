@@ -112,6 +112,7 @@ _WORD_POLICY = json.loads(Path(__file__).with_name("editorial_word_policy.json")
 AUTHOR_SIGNATURE = re.compile(_WORD_POLICY["signature"], re.IGNORECASE)
 EXCLUDED_CAPS = frozenset(_WORD_POLICY["excluded_caps"])
 POST_WORDS = re.compile(r"(?<!\w)[^\W\d_]+(?:'[^\W\d_]+)*(?!\w)")
+ENDORSEMENT_MODIFIERS = re.compile(r"\b(?:complete\s+and\s+total|total\s+and\s+complete)\s+(?=endorsement\b)", re.I)
 WORD_FILLER = COMMON | frozenset("""
     about above across actually again all almost also always am among any anyone around back been before being
     below best better both bring but can come coming could create day days did do does done down during each
@@ -253,7 +254,7 @@ def _word_usage(texts: Iterable[str]) -> WordUsage:
     counts, name_posts = Counter(), Counter()
     text_posts = 0
     for text in texts:
-        text = _word_text(text)
+        text = ENDORSEMENT_MODIFIERS.sub("", _word_text(text))
         words = list(POST_WORDS.finditer(text))
         text_posts += bool(words)
         names, previous_end = set(), 0
