@@ -45,10 +45,12 @@ def openai_requests(monkeypatch):
         if options.get("rate_limit"):
             return httpx.Response(429, headers={"Retry-After": "120"})
         name = payload["text"]["format"]["name"]
-        if name == "ReviewPlan":
+        if name in {"ReviewPlan", "VisualReviewPlan"}:
             data = {"claims": ["White House construction started in 1792."],
                     "queries": ["White House dates NPS"], "no_verifiable_claim": False,
                     "needs_context": False, "coverage_note": ""}
+            if name == "VisualReviewPlan":
+                data["screenshot_transcripts"] = []
         elif name == "SavedScopes":
             assert "tools" not in payload
             claims = json.loads(payload["input"][0]["content"][0]["text"])["claims"]
@@ -75,6 +77,21 @@ def openai_requests(monkeypatch):
     monkeypatch.setattr(fallback, "fetch_document", lambda *a: doc)
     monkeypatch.setattr(free_review, "retrieve", lambda *a: EvidenceBundle(documents=[doc]))
     return calls, options
+
+
+@pytest.mark.parametrize("model", [free_review.ReviewPlan, free_review.VisualReviewPlan])
+def test_openai_single_post_plans_constrain_context_searches(openai_requests, model):
+    calls, _ = openai_requests
+    images = [{"image_url": "https://example.org/post.jpg"}] if model is free_review.VisualReviewPlan else []
+    result = free_review._generate(free_review._PLAN, {"text": "Construction began in 1792."}, images, model,
+                                   cfg=get_openai_review_fallback(), cap=25, tokens=4400)
+    assert isinstance(result, model)
+    branches = calls[0]["text"]["format"]["schema"]["$defs"]["ScopeTest"]["anyOf"]
+    assert {next(iter(b["properties"])) for b in branches} == {"claim_index", "metric", "group", "timeframe"}
+    for branch in branches:
+        fields = branch["properties"]
+        expected = "null" if next(iter(fields)) == "claim_index" else "string"
+        assert fields["baseline_query"]["type"] == fields["counter_query"]["type"] == expected
 
 
 def observe(store):

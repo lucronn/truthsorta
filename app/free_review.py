@@ -311,8 +311,44 @@ def _gemini_schema(schema: dict) -> dict:
     return result
 
 
+def _scope_routes(definition):
+    """Constrain search fields to the first missing dimension, or the direct route."""
+    properties = definition["properties"]
+    dimensions = ("metric", "group", "timeframe")
+
+    def typed(field, kind):
+        return next(branch for branch in properties[field]["anyOf"] if branch["type"] == kind)
+
+    choices = []
+    for missing in (None, *dimensions):
+        fields = properties.copy()
+        for field in dimensions:
+            fields[field] = typed(field, "null" if field == missing else "string")
+            if field == missing:
+                break  # Later dimensions can still be either specified or missing.
+        for field in ("baseline_query", "counter_query"):
+            fields[field] = typed(field, "string" if missing else "null")
+        # Distinct leading keys also let OpenAI decode nested alternatives.
+        first = missing or "claim_index"
+        fields = {first: fields[first], **fields}
+        choices.append({**definition, "properties": fields})
+    return {"anyOf": choices}
+
+
+def _response_schema(instruction, model, cfg):
+    schema = model.model_json_schema()
+    if model in (ReviewPlan, VisualReviewPlan) and cfg and cfg.provider in {"mercury", "agent", "openai_fallback"}:
+        schema["$defs"]["ScopeTest"] = _scope_routes(schema["$defs"]["ScopeTest"])
+        instruction += ("\nFor each claim choose the scope first. When metric, group and timeframe are all specified, "
+                        "set both contextual queries to JSON null. When any dimension is absent, leave it null and "
+                        "supply both distinct searches. Keep a pledge distinct from a claim about a completed act.")
+    return instruction, schema
+
+
 def _generate(instruction: str, payload: dict, images: list[dict], model: type[BaseModel], *, cap: float, tokens: int, schema: dict | None = None, cfg=None):
     cfg = cfg or get_review_settings(vision=bool(images))
+    if schema is None:
+        instruction, schema = _response_schema(instruction, model, cfg)
     if cfg.provider in {"openai_fallback", "agent"}:
         from .openai_review_fallback import request_openai
         options = {}
@@ -324,7 +360,6 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
         raise ServiceError("agent_unconfigured")
     quota = ReviewQuota(cfg)
     token_reservation = 0
-    schema = schema or model.model_json_schema()
     body = {"systemInstruction": {"parts": [{"text": instruction}]},
             "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}] + images}],
             "generationConfig": {"temperature": 0, "maxOutputTokens": tokens, "responseMimeType": "application/json",
