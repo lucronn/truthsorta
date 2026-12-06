@@ -23,7 +23,7 @@ from .review_quota import QUOTA_CODES, QuotaError
 from .review_registry import input_key
 
 
-POLICY = "terra-claim-research-v5"
+POLICY = "terra-claim-research-v6"
 FACTUAL = {"supported", "mixed", "disputed"}
 LIMITS = {"future_outcome", "private_intent", "missing_scope", "insufficient_record"}
 
@@ -125,7 +125,7 @@ def _evaluate(store, session, body, fact, evidence, diagnostics, epoch):
             else:
                 outcomes[i] = "retry"
             if outcomes[i] in FACTUAL | LIMITS:
-                materials[i] = [doc.url for doc in evidence[i].documents[:4]]
+                materials[i] = metrics.get("documents_examined", {}).get(i, [])
         errors = list(metrics.get("errors", {}).values())
         error = max(errors, key=lambda e: (e.get("code") in QUOTA_CODES, e.get("retry_after") or 0), default={})
         return Assessed(draft=draft, outcomes=outcomes, materials=materials,

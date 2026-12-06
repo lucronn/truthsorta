@@ -271,21 +271,34 @@ def resolve_claims(body, fact: FactReview, evidence_by_index, *, cfg=None, queri
     errors = {}
     eligible = []
     catalogs = {}
+    existing_audits = {audit.url: audit.content_sha256 for audit in fact.evidence_audit}
+    contextual_notes = {note.claim_index: note for note in fact.claim_research if note.rebuttal}
     for i, bundle in sorted(evidence_by_index.items()):
         if not isinstance(i, int) or isinstance(i, bool) or i < 0 or i >= len(fact.claims) or fact.claims[i].verdict != "unverifiable":
             continue
+        protected = {url for j, claim in enumerate(fact.claims) if j != i for url in claim.source_urls}
+        protected.update(q.source_url for q in fact.evidence_quotes if q.claim_index != i or i in contextual_notes)
+        protected.update(url for finding in fact.content_harm.findings for url in finding.source_urls)
+        protected.update(point.source_url for note in contextual_notes.values() for point in note.rebuttal.points)
+        if i in contextual_notes:
+            protected.update(fact.claims[i].source_urls)
         docs = []
-        for n, doc in enumerate(bundle.documents[:4]):
+        for n, doc in enumerate(bundle.documents):
             try:
                 source = Source(url=doc.url, title=doc.title)
                 if doc.kind != "page" or not doc.text.strip():
                     continue
             except (ValueError, TypeError):
                 continue
+            digest = hashlib.sha256(doc.text.encode()).hexdigest()
+            if source.url in protected and source.url in existing_audits and existing_audits[source.url] != digest:
+                continue
             source_id = f"c{i}s{n}"
             parts = _raw_passages(doc.text, fact.claims[i].claim, source.title, (queries_by_index or {}).get(i, []))
             passages = {f"{source_id}p{k}": part for k, part in enumerate(parts)}
             docs.append((source_id, doc, source, passages))
+            if len(docs) == 4:
+                break
         catalogs[i] = {sid: (doc, source, passages) for sid, doc, source, passages in docs}
         if not docs:
             statuses[i] = "no_documents"
@@ -513,7 +526,8 @@ def resolve_claims(body, fact: FactReview, evidence_by_index, *, cfg=None, queri
                                      scope=old_note.scope if old_note else None)
             statuses[i] = "resolved"
             resolved.append(i)
-    metrics = {"statuses": statuses, "reasons": reasons, "errors": errors, "resolved_claim_indices": resolved}
+    metrics = {"statuses": statuses, "reasons": reasons, "errors": errors, "resolved_claim_indices": resolved,
+               "documents_examined": {i: [doc.url for doc, _, _ in entries.values()] for i, entries in catalogs.items()}}
     if not resolved and not recorded:
         return fact, metrics
     unresolved = sum(c.verdict == "unverifiable" for c in claims)

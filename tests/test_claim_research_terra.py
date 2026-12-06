@@ -227,7 +227,7 @@ def test_conflicting_cached_source_hash_never_reuses_existing_audit(monkeypatch)
                                    'sources': [*fact.sources, Source(url=doc.url, title=doc.title)]})
     monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[row(1, 'c1s0')]), set()))
     result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
-    assert result is fact and metrics['statuses'][1] == 'invalid_response'
+    assert result is fact and metrics['statuses'][1] == 'no_documents'
 
 
 def contextual_fact(fact, *, baseline):
@@ -482,7 +482,7 @@ def test_contextual_baseline_protects_prior_same_url_hash(monkeypatch):
     doc = doc.model_copy(update={'url': url})
     monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[row(1, 'c1s0')]), set()))
     result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
-    assert result is fact and metrics['statuses'][1] == 'invalid_response'
+    assert result is fact and metrics['statuses'][1] == 'no_documents'
 
 
 def test_harm_finding_protects_prior_same_url_hash(monkeypatch):
@@ -498,7 +498,7 @@ def test_harm_finding_protects_prior_same_url_hash(monkeypatch):
     fact = FactReview.model_validate(data)
     monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[row(1, 'c1s0')]), set()))
     result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
-    assert result is fact and metrics['statuses'][1] == 'invalid_response'
+    assert result is fact and metrics['statuses'][1] == 'no_documents'
 
 
 def test_absolute_no_problems_is_not_supported_by_limited_initial_checks(monkeypatch):
@@ -618,3 +618,31 @@ def test_citation_gap_gets_one_bounded_retry_with_available_passage(monkeypatch)
     result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
     assert len(calls) == 2 and calls[1]['citation_feedback'][1]
     assert metrics['statuses'][1] == 'resolved' and result.evidence_quotes[-1].quote == right
+
+
+@pytest.mark.parametrize('conflicts', [1, 4])
+def test_protected_snapshot_is_hidden_and_alternate_document_remains_eligible(monkeypatch, conflicts):
+    from app.review_models import EvidenceAudit, Source
+    body, fact, cfg, doc = setup()
+    fec = doc.model_copy(update={'url': 'https://fec.gov/official-results.pdf', 'title': 'FEC snapshot'})
+    alternate = doc.model_copy(update={'url': 'https://archives.gov/certified-canvass', 'title': 'Certified canvass'})
+    claims = list(fact.claims)
+    claims[0] = claims[0].model_copy(update={'source_urls': [fec.url]})
+    data = fact.model_dump()
+    data.update(claims=claims, sources=[*fact.sources, Source(url=fec.url, title=fec.title)],
+        evidence_audit=[EvidenceAudit(url=fec.url, kind='page', retrieved_at='2026-11-01', content_sha256='a' * 64)])
+    fact = FactReview.model_validate(data)
+    seen = []
+    def request(instructions, payload, images, model, **kwargs):
+        documents = payload['claims'][0]['documents']
+        seen.extend(d['url'] for d in documents)
+        assert [d['url'] for d in documents] == [alternate.url]
+        source_id = documents[0]['source_id']
+        return terra.Answers(claims=[row(1, source_id)]), set()
+    monkeypatch.setattr(terra, 'request_openai', request)
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[fec] * conflicts + [alternate])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'resolved' and result.claims[1].source_urls == [alternate.url]
+    assert result.claims[0] == fact.claims[0]
+    assert next(a for a in result.evidence_audit if a.url == fec.url).content_sha256 == 'a' * 64
+    assert fec.url not in seen
+    assert metrics['documents_examined'][1] == [alternate.url]
