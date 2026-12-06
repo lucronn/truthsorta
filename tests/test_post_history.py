@@ -70,3 +70,22 @@ def test_collected_posts_share_the_normal_final_publication_gate(batch_provider,
     state = History(before="900", cursor=None, target=2, ids=list(ids))
     assert inventory(store, state) == ({"reviewed": 2}, [])
     assert len(groups) == 1 and set(groups[0]) == set(ids)
+
+
+def test_fresh_worker_can_process_a_new_post_while_an_older_retry_remains_eligible(batch_provider, monkeypatch):
+    store = ReviewQueue()
+    old, fresh = [ReviewRequest(item_id=i, text="Apollo 11 landed in 1969.", context="Author: @realDonaldTrump. ")
+                  for i in ("850", "851")]
+    ids = (old.item_id, fresh.item_id)
+    store.observe([old, fresh])
+    submit_posts(store, ids)
+    key = store.job_key(old)
+    lease = store.claim_many([key])[key]
+    store.release(lease)
+    with store._connection(write=True) as db:
+        db.execute("UPDATE review_queue SET attempts=1, phase='retrying' WHERE key=?", (key,))
+    monkeypatch.setattr("app.review_queue.MAX_BATCH", 1)
+    assert store.run_once(only_posts=ids, prefer_unstarted=True)
+    assert [store.snapshot([i]).items[i].status for i in ids] == ["pending", "done"]
+    assert store.run_once(only_posts=ids)
+    assert [store.snapshot([i]).items[i].status for i in ids] == ["done", "done"]

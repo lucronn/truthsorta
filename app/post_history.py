@@ -124,10 +124,10 @@ def report(state, counts):
             "oldest": min(state.ids, key=int, default=None), "can_fetch_more": state.more, **counts}
 
 
-def review_posts(store, selection, stop, editor):
+def review_posts(store, selection, stop, editor, prefer_unstarted):
     while not stop.is_set():
         try:
-            worked = store.run_once(only_posts=tuple(selection()), editor=editor)
+            worked = store.run_once(only_posts=tuple(selection()), editor=editor, prefer_unstarted=prefer_unstarted)
         except ServiceError as exc:
             logging.warning("Post review worker deferred (%s)", exc.code)
             worked = False
@@ -138,7 +138,10 @@ def run(cfg, store, state, client, stop, workers, editor):
     next_report = next_page_at = 0
     backoff = 30
     with ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="history-post") as pool:
-        futures = [pool.submit(review_posts, store, lambda: state.ids, stop, editor) for _ in range(workers)]
+        # A burst of rate-limited image reviews should not hold every untouched
+        # text batch behind it. The other workers continue the oldest retries.
+        futures = [pool.submit(review_posts, store, lambda: state.ids, stop, editor, workers > 1 and i % 3 == 0)
+                   for i in range(workers)]
         try:
             while not stop.is_set():
                 now = time.monotonic()

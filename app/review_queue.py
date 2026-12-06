@@ -132,7 +132,8 @@ class ReviewQueue(ReviewRegistry):
             db.execute("INSERT OR REPLACE INTO review_worker_config VALUES('vision_pool',?)", (pool,))
         self._recovered = True
 
-    def run_once(self, *, prioritize_images: bool = False, only_posts: tuple[str, ...] | None = None, editor=None):
+    def run_once(self, *, prioritize_images: bool = False, only_posts: tuple[str, ...] | None = None,
+                 editor=None, prefer_unstarted: bool = False):
         if only_posts is None:
             self.recover_quota_failures()
         elif not only_posts:
@@ -142,12 +143,14 @@ class ReviewQueue(ReviewRegistry):
         # Old drafts ready for final review can share a Sol call without
         # waiting for unrelated source gathering in the same queue batch.
         staged = "EXISTS(SELECT 1 FROM card_review_drafts d WHERE d.key=q.key)" if only_posts is not None else "0"
+        unstarted = "j.key IS NULL" if only_posts is not None and prefer_unstarted else "0"
         with work_budget(self.work_seconds):
             with self._connection() as db:
-                rows = db.execute(f"""SELECT q.*, {staged} AS staged FROM review_queue q LEFT JOIN jobs j USING(key)
+                rows = db.execute(f"""SELECT q.*, {staged} AS staged, {unstarted} AS unstarted
+                    FROM review_queue q LEFT JOIN jobs j USING(key)
                     WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
                     AND coalesce(j.retry_at,0)<=? {scope}
-                    ORDER BY staged DESC, CASE
+                    ORDER BY staged DESC, unstarted DESC, CASE
                         WHEN ? AND json_extract(q.input_json,'$.item_type')='comment'
                             AND json_array_length(q.input_json,'$.image_urls')>0 THEN 0
                         WHEN json_extract(q.input_json,'$.item_type')='post' THEN 1
