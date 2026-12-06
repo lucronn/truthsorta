@@ -22,6 +22,9 @@ export function christianJudgment(verdict: ChristianAlignmentAssessment['verdict
 const violentConduct = new Set(['Promoting violence or intimidation', 'Calling for summary punishment', 'Urging force to settle a dispute']);
 
 export function leadingChristianObservation(signals: ChristianAlignmentAssessment['signals']) {
+  const primary = signals.find(signal => signal.primary);
+  if (primary) return primary;
+  // Cached assessments from older readers did not identify a primary observation.
   const clashes = signals.filter(signal => signal.direction === 'clashes');
   return clashes.find(signal => violentConduct.has(signal.behavior))
     || clashes.find(signal => signal.behavior !== 'An assertion contradicted by evidence') || clashes[0] || signals[0];

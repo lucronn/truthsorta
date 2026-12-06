@@ -1,10 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ImageDown } from 'lucide-react';
+import { CardFacts } from './Assessment';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
-import { Avatar, TextContent, Verified } from './PostContent';
+import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { shareReceipt } from './receipt';
-import { factBrief, groundedFindings, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { modalTrigger } from './useModal';
@@ -16,55 +16,6 @@ export { CardScore } from './Assessment';
 export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
   month: 'short', day: 'numeric', year: 'numeric',
 });
-
-function shortenSummary(text: string, limit: number) {
-  if (text.length <= limit) return text;
-  const prefix = text.slice(0, limit);
-  const boundary = prefix.lastIndexOf(' ');
-  return `${prefix.slice(0, boundary > limit / 2 ? boundary : prefix.length).trimEnd()}…`;
-}
-
-const targetCategories = new Set([
-  'coded_hate', 'conspiratorial_targeting', 'credible_threat_language', 'dehumanization',
-  'direct_violence', 'dog_whistle', 'exclusionary_rhetoric', 'extreme_hostility', 'harassment',
-  'harassment_campaign', 'hate_slur', 'incitement', 'scapegoating',
-]);
-
-export function identifiedTargets(item: Post, review?: Review | null): string[] {
-  const targets = new Map<string, string>();
-  for (const finding of groundedFindings(item, review)) {
-    const target = finding.target?.trim();
-    if (target && targetCategories.has(finding.category)) {
-      targets.set(target.toLowerCase(), target);
-    }
-  }
-  const embedded = new Set([...targets.keys()].flatMap(target =>
-    target.includes(',') ? target.split(',').map(name => name.trim()) : []));
-  return [...targets].filter(([key]) => !embedded.has(key)).map(([, target]) => target);
-}
-
-export function CardTargets({ targets }: { targets: string[] }) {
-  if (!targets.length) return null;
-  const summary = targets.slice(0, 2).map(target => shortenSummary(target, 95)).join(' · ');
-  return <p className="rank-targets"><strong>Targets</strong>{' '}{summary}
-    {targets.length > 2 && ` · +${targets.length - 2} in full review`}
-  </p>;
-}
-
-export function CardReading({ item, review, preferClaims = false }: { item: Post; review: Review; preferClaims?: boolean }) {
-  const note = reviewReading(item, review).note;
-  const fact = review.fact_check;
-  const claim = fact && (preferClaims || !note) ? factBrief(fact, review).shown[0] : undefined;
-  const label = claim ? {supported: 'Supported', mixed: 'Mixed evidence', disputed: 'Correction'}[claim.verdict] : note?.label;
-  const text = claim?.report || note?.text;
-  if (!text) return null;
-  const links = claim?.links || note?.sources.slice(0, 2).map(source => [source.url, source.title]);
-  return <div className="card-reading">
-    <p>{label && <strong>{label} </strong>}{text}</p>
-    {!!links?.length && <ul aria-label="Sources for this finding">{links.map(([url, title]) =>
-      <li key={url}><a href={url} target="_blank" rel="noreferrer">{title}<ArrowUpRight size={12} aria-hidden="true" /></a></li>)}</ul>}
-  </div>;
-}
 
 export function itemSourceUrl(item: Post) {
   const acct = item.account.acct || item.account.username || 'unknown';
@@ -91,43 +42,40 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink }: {
   </div>;
 }
 
-export function CardOriginal({ item, entry, kind, hideColorKey = false }: {
-  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment'; hideColorKey?: boolean;
+export function CardOriginal({ item, entry, kind, hideHighlights = false }: {
+  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment'; hideHighlights?: boolean;
 }) {
-  if (!cleanText(item.content_text).trim()) return null;
-  const body = <TextContent text={item.content_text} entry={entry}
-    author={item.account.acct || item.account.username} hideColorKey={hideColorKey} />;
-  return <div className="rank-comment-copy" role="group" aria-label={`Original ${kind}`} data-testid="card-original">{body}</div>;
+  const hasText = !!cleanText(item.content_text).trim();
+  if (!hasText && !item.media_attachments?.some(attachment => safeUrl(attachment.url) || safeUrl(attachment.preview_url))
+      && !entry?.result?.fact_check?.screenshot_transcripts?.length) {
+    return <p className="rank-attachment-note">Original unavailable.</p>;
+  }
+  return <>
+    {hasText && <div className="rank-comment-copy" role="group" aria-label={`Original ${kind}`} data-testid="card-original">
+      <TextContent text={item.content_text} entry={hideHighlights ? undefined : entry}
+        author={item.account.acct || item.account.username} hideAnnotationNotes />
+    </div>}
+    <Media post={item} entry={entry} hideHighlights={hideHighlights} hideAnnotationNotes />
+  </>;
 }
 
-export function CardTeaching({ review }: { review: Review }) {
+function CardTeaching({ review }: { review: Review }) {
   const assessment = review.christlike;
-  const verdict = assessment?.verdict;
-  if (!verdict || verdict === 'unclear' && assessment.evidence_note) return null;
-  const observation = leadingChristianObservation(assessment.signals);
-  const scripture = observation?.scripture;
-  const verse = scripture && scriptureExcerpt(scripture.reference);
-  const url = verse?.url || safeUrl(scripture?.url);
-  const reference = verse?.label || scripture?.reference;
-  const judgment = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
-  const status = judgment?.label || 'No clear comparison';
-  const reading = observation && (observation.application.length <= 150 || observation.behavior === scripture?.reference
-    ? observation.application : observation.behavior);
-  return <section className={`rank-teaching${scripture ? '' : ' rank-teaching-empty'}`} aria-label="Christian teaching" data-testid="ranked-teaching">
-    <div className="rank-teaching-heading">
-      <h4>White Jesus says</h4>
-      <span className={`rank-teaching-status christian-${verdict}${judgment?.label === 'HELL' ? ' judgment-hell' : ''}`}>
-        {judgment && <span lang="la" className="rank-teaching-latin">{judgment.latin}</span>}
-        <span>{status}</span>
-      </span>
-    </div>
-    {reading && <p className="rank-teaching-reading">{observation?.source === 'image' && 'Shared image · '}{reading}</p>}
-    {scripture && <dl className="rank-scripture-row">
-      <dt>{url ? <a href={url} target="_blank" rel="noreferrer">{reference}</a> : reference}
-        {verse && <small title="World English Bible Classic">WEB</small>}
-      </dt>
-      <dd>{verse ? <q cite={url}>{verse.quote}</q> : <span>Teaching summary · {scripture.teaching}</span>}</dd>
-    </dl>}
+  if (!assessment || assessment.verdict === 'unclear') return null;
+  const {verdict} = assessment;
+  const matching = assessment.signals.filter(signal =>
+    verdict === 'mixed' || signal.direction === (verdict === 'aligns' ? 'supports' : 'clashes'));
+  const quotable = matching.filter(signal => scriptureExcerpt(signal.scripture.reference));
+  const observation = leadingChristianObservation(quotable);
+  const verse = observation && scriptureExcerpt(observation.scripture.reference);
+  const judgement = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
+  if (!verse || !judgement) return null;
+  return <section className="rank-teaching" aria-label="Christian teaching" data-testid="ranked-teaching">
+    <h4>White Jesus says</h4>
+    <p className="rank-scripture-row"><q cite={verse.url}>{verse.quote}</q>{' '}
+      <a href={verse.url} title="World English Bible Classic" target="_blank" rel="noreferrer">{verse.label}</a>
+    </p>
+    <p>Judgement: {judgement.label[0] + judgement.label.slice(1).toLowerCase()}</p>
   </section>;
 }
 
@@ -135,13 +83,22 @@ type CardActionProps = {
   item: Post; review?: Review | null; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
 };
 
-export function CardActions({ onOpen, children, ...card }: CardActionProps & { onOpen: () => void; children?: ReactNode }) {
-  return <div className="rank-card-footer">
-    {children}
-    {card.review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}>Review &amp; sources</button>}
-    <CardShareImage {...card} />
-    <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={`View original ${card.kind}`}>Original<ArrowUpRight size={14} aria-hidden="true" /></a>
-  </div>;
+export function CardReview({ entry, onOpen, children, ...card }: Omit<CardActionProps, 'review'> & {
+  entry?: ReviewEntry; onOpen: () => void; children?: ReactNode;
+}) {
+  const review = entry?.result;
+  return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
+    {review && <>
+      <CardFacts item={card.item} entry={entry} pravda={card.ranking === 'untruthful'} onOpen={onOpen} />
+      <CardTeaching review={review} />
+    </>}
+    <div className="rank-card-footer">
+      {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}>Review &amp; sources</button>}
+      <CardShareImage {...card} review={review} />
+      <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={`View original ${card.kind}`}>Original<ArrowUpRight size={14} aria-hidden="true" /></a>
+      {children}
+    </div>
+  </footer>;
 }
 
 function CardShareImage({ item, review, kind, parent, rank, ranking }: CardActionProps) {

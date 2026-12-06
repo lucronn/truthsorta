@@ -9,5 +9,6 @@ import { PassageProvider } from './PassageReview';
 import './styles.css';
 import './passages.css';
 import './editorial.css';
+import './theme.css';
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><PassageProvider><App /></PassageProvider></React.StrictMode>);

@@ -3,8 +3,8 @@ import { screenshotAttribution } from './claimQuote';
 import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
-import { severityPalette } from './severity';
-import type { Post, Review } from './types';
+import { severityLabel, severityPalette } from './severity';
+import { rankingCategoryNames, type Post, type Review } from './types';
 
 const width = 880;
 const padding = 40;
@@ -27,7 +27,6 @@ export interface ReceiptOptions {
   rank?: number;
   ranking?: 'untruthful' | 'harmful' | 'commenters';
 }
-const rankingNames = {untruthful: 'Pravda', harmful: 'Harmful posts', commenters: 'Commenters'};
 type Row = {line: string; font: string; color: string; x: number; y: number};
 type Fill = {x: number; y: number; w: number; h: number; color: string};
 type TranscriptCredit = {from: number; to: number; label: string; uncertain: boolean};
@@ -280,7 +279,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const evidenceGap = saved?.harm_composition?.evidence_status === 'gaps';
   if (harm) {
     const harmLabel = reading?.scoreState === 'limited' ? 'Recorded harm' : 'Harm score';
-    const score = `${harm.score}/100`;
+    const score = `${harm.score}/100 · ${severityLabel[harm.level]}`;
     const scoreFont = `700 35px ${sans}`;
     const scoreX = right - measure(score, scoreFont);
     const meterX = scoreX - 12 - measure(harmLabel, labelFont);
@@ -303,7 +302,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   y += 14;
 
   if (options.rank !== undefined) {
-    const category = options.ranking ? ` · ${rankingNames[options.ranking]}` : '';
+    const category = options.ranking ? ` · ${rankingCategoryNames[options.ranking]}` : '';
     y = block(`Hall of Claims${category} · #${options.rank}`, labelFont, linkColor, padding, y, contentWidth, 1, 34) + 4;
   }
   const handle = post.account.acct || post.account.username;

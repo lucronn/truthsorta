@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Info, LoaderCircle, RefreshCw } from 'lucide-react';
 import { editorialTags, postTags, type EditorialTag } from './Editorial';
-import { RankedCard, stamp } from './RankedCard';
+import { RankedCard } from './RankedCard';
+import { stamp } from './ReviewCard';
 import { fetchRankings, reviewKey, reviews } from './api';
 import { commenterBadges } from './commenterBadges';
 import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
-import type { ArchiveCallback, Post, Rankings, ReviewEntry } from './types';
+import { rankingCategoryNames, type ArchiveCallback, type Post, type RankingContext, type Rankings, type ReviewEntry } from './types';
 
 const tabs = ['untruthful', 'harmful', 'commenters'] as const;
 type Tab = typeof tabs[number];
-const tabLabels = { untruthful: 'Pravda', harmful: 'Harmful posts', commenters: 'Commenters' };
 const countFormat = new Intl.NumberFormat();
 
 export function RankingsView({ entries, callbacks, onDetails }: {
   entries: Map<string, ReviewEntry>; callbacks?: Record<string, ArchiveCallback>;
-  onDetails: (item: Post, parent?: Post) => void;
+  onDetails: (item: Post, parent?: Post, rankingContext?: RankingContext) => void;
 }) {
   const [tab, setTab] = useState<Tab>('untruthful');
   const [tag, setTag] = useState<EditorialTag | null>(null);
@@ -57,7 +57,7 @@ export function RankingsView({ entries, callbacks, onDetails }: {
       if (event.key === 'ArrowLeft') next = tabs[(index + tabs.length - 1) % tabs.length];
       if (event.key === 'Home') next = tabs[0]; if (event.key === 'End') next = tabs[2];
       if (next) { event.preventDefault(); selectTab(next); document.getElementById(`ranking-tab-${next}`)?.focus(); }
-    }}>{tabLabels[value]}{value === 'untruthful' && <small>Fact checks</small>}</button>)}</div>
+    }}>{rankingCategoryNames[value]}{value === 'untruthful' && <small>Fact checks</small>}</button>)}</div>
     <div id="ranking-results" role="tabpanel" aria-labelledby={`ranking-tab-${tab}`}>
       <div className="ranking-tools">
           {data && <p className="ranking-sample" aria-live="polite">
@@ -89,7 +89,8 @@ export function RankingsView({ entries, callbacks, onDetails }: {
         {available.map(value => <button key={value} aria-pressed={selectedTag === value} onClick={() => setTag(selectedTag === value ? null : value)}>{value}</button>)}
       </div>}
       {changed && <p className="ranking-count" role="status">A review changed. Refresh to update the rankings.</p>}
-      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} tags={labels.get(row.item.id)} category={tab} onOpen={() => onDetails(row.item, row.parent || undefined)} />)}
+      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} category={tab}
+        onOpen={() => onDetails(row.item, row.parent || undefined, {entry: row, category: tab, tags: labels.get(row.item.id)})} />)}
       {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen aria-hidden="true" size={30} /><h2>No qualifying {tab === 'commenters' ? 'comments' : 'posts'} yet.</h2><p>{tab === 'untruthful' ? 'No saved posts have a disputed or mixed claim backed by sources.' : tab === 'commenters' ? 'No reviewed replies in this sample qualified for the ranking.' : 'No saved post in this sample met the harm threshold.'}</p></div>}
     </div>
   </section>;

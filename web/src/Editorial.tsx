@@ -1,4 +1,5 @@
 import { ChevronRight, History, Info, LoaderCircle } from 'lucide-react';
+import { harmLevelForScore, severityInk, severityLabel } from './severity';
 import type { ArchiveCallback, EditorialSnapshot, PatternCount, Post, WordUsage } from './types';
 
 export const editorialTags = ['Repeat Claim', 'ALL CAPS Alert', 'Act of God'] as const;
@@ -57,6 +58,16 @@ function TopTerms({ usage }: { usage: WordUsage }) {
   </section>;
 }
 
+function AverageHarm({ score }: { score: number }) {
+  const level = harmLevelForScore(score);
+  return <div className="recap-score">
+    <span><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]} Harm</span>
+    <div className="recap-meter" aria-hidden="true">
+      <i style={{width: `${score}%`, backgroundColor: severityInk(level)}} />
+    </div>
+  </div>;
+}
+
 export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot | null; error: boolean; onRetry: () => void }) {
   const weeks = data?.weeks ?? [];
   const emptyWeeks = weeks.filter(week => week.observed === 0);
@@ -69,10 +80,7 @@ export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot 
       <div className="recap-week-label"><h2>{weekRange(week.starts_on)}</h2>
         <span>{week.reviewed} of {week.observed} reviewed{week.scored != null && week.scored !== week.reviewed && ` · ${week.scored} scored`}</span>
       </div>
-      {week.average_harm != null && <div className="recap-score">
-        <span><strong>{week.average_harm.toLocaleString()}</strong>/100 average harm</span>
-        <div className="recap-meter" aria-hidden="true"><i style={{width: `${week.average_harm}%`}} /></div>
-      </div>}
+      {week.average_harm != null && <AverageHarm score={week.average_harm} />}
       {!!(week.themes.length || week.uppercase_words.length) && <details className="recap-disclosure"><summary>Themes &amp; uppercase words</summary>
         <div className="recap-pattern-grid"><PatternList title="Themes" entries={week.themes} unit="post" /><PatternList title="Uppercase words" entries={week.uppercase_words} unit="mention" /></div>
       </details>}

@@ -1,6 +1,59 @@
 import {expect, test} from '@playwright/test';
+import {cardVerdict} from '../src/claimResearch';
 import {displayHarm, factBrief, groundedFindings, reviewReading} from '../src/reviewStatus';
+import type {ReviewVerdict, Verdict} from '../src/types';
 import {posts, review} from './fixtures';
+
+function savedFact(verdicts: Verdict[], overall: ReviewVerdict = 'mixed') {
+  const fact = review('A saved fact check.', 0, 'mixed').fact_check!;
+  const template = fact.claims[0];
+  return {...fact, verdict: overall, claims: verdicts.map((verdict, index) => ({
+    ...template, claim: `Saved assertion ${index + 1}.`, verdict,
+  }))};
+}
+
+test('a disputed claim vetoes Sorta true regardless of order, other findings, or a stale overall verdict', () => {
+  for (const overall of ['supported', 'mixed', 'disputed'] as const) {
+    for (const claims of [['disputed', 'supported'], ['mixed', 'disputed'], ['supported', 'mixed', 'disputed']] as Verdict[][]) {
+      const fact = savedFact(claims, overall);
+      expect(cardVerdict(fact)).toEqual({verdict: 'disputed', label: 'Disputed'});
+      expect(cardVerdict(fact, true)).toEqual({verdict: 'disputed', label: 'Doesn’t check out'});
+    }
+  }
+  const contextual = savedFact(['unverifiable', 'mixed']);
+  const check = {claim_index: 0, status: 'concluded' as const, sources_reviewed: 2, query: 'Records',
+    rebuttal: {status: 'disputed_context' as const, framing: 'A benchmark is missing.', baseline: null, counter_context: []}};
+  contextual.claim_research = [check];
+  expect(cardVerdict(contextual, true).verdict).toBe('disputed');
+  const single = savedFact(['unverifiable']);
+  single.claim_research = [check];
+  expect(cardVerdict(single, true).label).toBe('Disputed · Context missing');
+  const direct = savedFact(['disputed']);
+  direct.claim_research = [{...check, rebuttal: null}];
+  expect(cardVerdict(direct, true).label).toBe('Contradicted by sources');
+});
+
+test('Sorta true requires a supported or mixed assertion linked to its own checked source', () => {
+  const fact = savedFact(['mixed', 'supported']);
+  expect(cardVerdict(fact, true)).toEqual({verdict: 'mixed', label: 'Sorta true'});
+  fact.claims[0].source_urls = [];
+  expect(cardVerdict(fact).label).toBe('Sorta true');
+  fact.claims[1].source_urls = ['https://example.org/not-in-the-saved-review'];
+  expect(cardVerdict(fact).label).toBe('Awaiting source verification');
+
+  const mixed = savedFact(['mixed']);
+  expect(cardVerdict({...mixed, sources_checked: false}).verdict).toBe('unverifiable');
+  expect(cardVerdict({...mixed, verification_method: 'no_external_evidence'}).verdict).toBe('unverifiable');
+  for (const status of ['incomplete', 'inconclusive'] as const) {
+    const claim_research = [{claim_index: 0, status, sources_reviewed: 1, query: 'Records'}];
+    expect(cardVerdict({...mixed, claim_research}).verdict).toBe('unverifiable');
+  }
+  expect(cardVerdict(savedFact([], 'mixed')).label).toBe('No checkable claim identified');
+  expect(cardVerdict(savedFact(['supported'], 'supported')).label).toBe('Supported');
+  expect(cardVerdict(savedFact(['unverifiable'])).label).toBe('Pending review');
+  expect(cardVerdict(savedFact(['opinion'])).label).toBe('Unverifiable opinion');
+  expect(cardVerdict(savedFact(['satire'])).label).toBe('Satire');
+});
 
 test('a checked no-claim image has a visible saved observation, while an unseen video and link have no numerical grade', () => {
   const photo = {...posts[1], content_text: ''};

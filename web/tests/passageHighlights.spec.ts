@@ -37,6 +37,41 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
   return stats;
 }
 
+test('contextual corrections name their sources and show only evidence for the selected passage', async ({page}, info) => {
+  const framing = 'The passage presents one cost as covering the bridge. It does not specify the comparison period.';
+  const agency = {publisher: 'City Finance Department', verb: 'reported' as const, topic: '',
+    fact: 'that the 2024 ledger covers the first phase.', source_url: source, title: 'City capital ledger'};
+  const inspector = {publisher: 'City Inspector General', verb: 'documented' as const, topic: 'Inspection scope',
+    fact: 'that the initial estimate omitted inspection.', source_url: 'https://sources.example/audit', title: 'Capital project audit'};
+  await setupRanking(page, original, fact => {
+    fact.claims[0].explanation = 'Search: Verify estimated bridge cost';
+    fact.claim_research = [...(fact.claim_research || []), {claim_index: 0, status: 'concluded', sources_reviewed: 3, query: 'City capital ledger 2024',
+      scope: {claim_index: 0, metric: 'capital cost', group: 'the bridge', timeframe: null, premise: framing,
+        baseline_query: 'City capital ledger 2024', counter_query: 'Bridge inspector general appropriation audit'},
+      rebuttal: {status: 'disputed_context', framing, baseline: agency, counter_context: [inspector,
+        {...inspector, topic: 'Second phase', fact: 'that the project required another appropriation.'}]}}];
+  });
+  const mark = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: bridge});
+  if (info.project.name === 'mobile') await mark.tap();
+  else await mark.getByRole('button').press('Enter');
+  const dialog = page.getByRole('dialog', {name: 'This passage', exact: true});
+  await expect(dialog.getByText('Disputed · Context missing', {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: 'Framing'})).toBeVisible();
+  await expect(dialog.getByText(framing, {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: 'Correction to this passage'})).toBeVisible();
+  await expect(dialog.getByText('City Finance Department reported that the 2024 ledger covers the first phase.')).toBeVisible();
+  await expect(dialog.locator('.contextual-rebuttal li strong')).toHaveText(['Inspection scope', 'Second phase']);
+  await expect(dialog.getByRole('link')).toHaveText(['City capital ledger', 'Capital project audit']);
+  await expect(dialog.getByText(/Search:|Abuse context/)).toHaveCount(0);
+  const details = dialog.locator('details').filter({has: page.locator('summary', {hasText: 'Search details'})});
+  await expect(details).not.toHaveAttribute('open');
+  await expect(dialog.getByText('City capital ledger 2024', {exact: true})).toBeHidden();
+  if (info.project.name === 'mobile') await details.locator('summary').tap();
+  else await details.locator('summary').press('Enter');
+  await expect(details.locator('dd')).toHaveText(['City capital ledger 2024', 'Bridge inspector general appropriation audit', '3']);
+  await expect(details.getByText('Bridge inspector general appropriation audit')).toBeVisible();
+});
+
 test('passage hover and tap expose only matched evidence and keep original wording intact', async ({page}, info) => {
   const stats = await setupRanking(page);
   const card = page.getByTestId('ranked-card');
@@ -49,16 +84,20 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   await expect(firstControl).toHaveAttribute('aria-haspopup', 'dialog');
   await expect(first).toHaveAttribute('data-kinds','misinfo');
   await expect(second).toHaveAttribute('data-kinds','harassment');
-  const pill = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).backgroundColor;
-  expect(await first.evaluate(pill)).toBe(await second.evaluate(pill));
-  const outline = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).borderColor;
-  expect(await first.evaluate(outline)).not.toBe(await second.evaluate(outline));
-  expect(await card.getByTestId('passage-pill').evaluateAll(pills => pills.every(p => getComputedStyle(p).backgroundImage === 'none'))).toBe(true);
-  await expect(card.locator('.annotation-key')).not.toHaveAttribute('open');
+  const underline = (el: Element) => getComputedStyle(el).textDecorationColor;
+  await expect(firstControl).toHaveCSS('text-decoration-line', 'underline');
+  expect(await firstControl.evaluate(underline)).toBe(await second.getByRole('button').evaluate(underline));
+  const bar = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).borderInlineStartColor;
+  expect(await first.evaluate(bar)).not.toBe(await second.evaluate(bar));
+  for (const mark of await card.getByTestId('passage-pill').all()) {
+    await expect(mark).toHaveCSS('display', 'inline');
+    await expect(mark).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+  await expect(card.locator('.annotation-key')).toHaveCount(0);
   if (info.project.name === 'desktop') {
     await first.scrollIntoViewIfNeeded();
-    const word = await first.locator('label').evaluate(label => {
-      const node = label.firstChild as Text;
+    const word = await firstControl.evaluate(control => {
+      const node = control.firstChild as Text;
       const index = node.data.indexOf('bridge');
       const range = document.createRange();
       range.setStart(node, index);
@@ -121,9 +160,10 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   const uncertain = card.getByTestId('passage-highlight').filter({hasText:unresolved});
   await expect(uncertain).toHaveAttribute('data-kinds','uncertain');
   await expect(uncertain).toHaveClass(/uncertain-passage/);
+  await expect(uncertain.getByRole('button')).toHaveCSS('text-decoration-style', 'dashed');
   await uncertain.click();
   const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText(/Not verified|Evidence inconclusive/);
+  await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText('Insufficient public data');
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await page.keyboard.press('Escape');
   const combined=card.getByTestId('passage-highlight').filter({hasText:overlap});
@@ -145,8 +185,25 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.screenshot({path:info.outputPath('possible-passage.png')});
   await dialog.getByRole('button',{name:'Close passage details'}).click();
-  await card.locator('.annotation-key summary').click();
-  await expect(card.getByText('Open a highlight to see every category that applies.',{exact:false})).toBeVisible();
+  const openReview = card.getByRole('button', {name: 'Review & sources'});
+  await openReview.click();
+  const fullReview = page.getByRole('dialog', {name: 'Post review · @realDonaldTrump'});
+  const originalReview = fullReview.locator('.original-item');
+  await originalReview.locator(':scope > summary').click();
+  await originalReview.locator('.annotation-key summary').click();
+  await expect(originalReview.getByText('Open a highlight to see every category that applies.',{exact:false})).toBeVisible();
+  const embedded = originalReview.getByTestId('passage-highlight').filter({hasText: bridge}).getByRole('button');
+  await embedded.press('Enter');
+  await expect(dialog.locator('.selected-passage')).toContainText(bridge);
+  await expect(dialog.getByRole('link', {name: 'Bridge cost record'})).toHaveAttribute('href', source);
+  await expect(dialog.getByRole('button', {name: 'Close passage details'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(fullReview).toBeVisible();
+  await expect(embedded).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(fullReview).toHaveCount(0);
+  await expect(openReview).toBeFocused();
 });
 
 test('long ranked posts show the full original immediately and keep highlighted URLs independently usable', async ({page}) => {
@@ -157,7 +214,7 @@ test('long ranked posts show the full original immediately and keep highlighted 
   });
   const card=page.getByTestId('ranked-card');
   const original = card.getByTestId('card-original');
-  await expect(card.locator('.rank-reason')).not.toHaveAttribute('open');
+  await expect(card.locator('.rank-reason')).toHaveCount(0);
   await expect(original.locator('.original-text')).toBeVisible();
   expect(await original.locator('.original-text').textContent()).toBe(text);
   await expect(original.getByRole('button',{name:'Read more',exact:true})).toHaveCount(0);
@@ -171,6 +228,72 @@ test('long ranked posts show the full original immediately and keep highlighted 
   await expect(dialog.locator('.selected-passage')).toHaveText(linked);
   await page.keyboard.press('Escape');
   expect(stats.batchCalls).toBe(0); expect(stats.reviews).toHaveLength(0);
+});
+
+test('the game has its own control and preserves the selected feed filter', async ({page}, info) => {
+  await mockAPI(page, {savedReads: true});
+  await page.goto('/');
+  const toggle = page.getByRole('button', {name: 'Guess the Score', exact: true});
+  const filters = page.getByRole('group', {name: 'Feed filters'});
+  const selectedFilter = filters.getByRole('button', {name: 'Has Claims'});
+  const card = page.getByTestId('post-card').first();
+  await expect(card).toBeVisible();
+  await expect(page.locator('.feed-toolbar').getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
+  const placement = info.project.name === 'desktop' ? '.left-sidebar' : '.feed-header';
+  await expect(page.locator(placement).getByRole('button', {name: 'Guess the Score'})).toBeVisible();
+  await toggle.press('Space');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(selectedFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByRole('slider', {name: 'Guess the harm level'})).toBeVisible();
+  await toggle.press('Enter');
+  await expect(card.getByTestId('harm-meter')).toBeVisible();
+  await expect(card.getByTestId('actual-truth')).toHaveCount(0);
+  const comments = card.getByRole('button', {name: 'Show first 100 comments'});
+  await expect(comments).toHaveAccessibleDescription('1,250 replies on Truth Social');
+  for (const action of await card.locator('.post-actions').getByRole('button').all()) {
+    const size = (await action.boundingBox())!;
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    expect(size.width).toBeGreaterThanOrEqual(44);
+  }
+  if (info.project.name === 'mobile') {
+    await page.setViewportSize({width: 320, height: 640});
+    await expect(toggle).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
+
+test('a long archived post keeps its original intact and its full report and sources readable in Review', async ({page}) => {
+  const text = [bridge, ...Array.from({length: 75}, (_, i) => `Meeting ${i + 1} covered the remaining work on the bridge.`)].join('\n\n');
+  const item = {...posts[0], content_text: text};
+  const result = review(bridge, 0, 'disputed');
+  const fact = result.fact_check!;
+  fact.sources = [{url: source, title: 'Bridge cost record'}];
+  const explanation = [
+    ...Array.from({length: 80}, (_, i) => `Phase ${i + 1} lists separate repair and inspection costs.`),
+    'See the final ledger entry.',
+  ].join(' ');
+  fact.claims = [{claim: bridge, verdict: 'disputed', explanation, source_urls: [source]}];
+  fact.content_harm.findings = [];
+  await mockAPI(page, {savedReads: true, partial: true});
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: result}}));
+  await page.goto('/#post-501');
+  const card = page.getByTestId('post-card');
+  const original = card.getByTestId('card-original').locator('.original-text');
+  await expect(original).toHaveText(text);
+  await expect(card).not.toContainText('See the final ledger entry.');
+  await expect(card.getByRole('link', {name: 'Bridge cost record'})).toHaveCount(0);
+  const open = card.getByRole('button', {name: 'Review & sources'});
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  const report = dialog.getByRole('region', {name: 'The Actual Truth'});
+  await expect(report).toContainText(explanation);
+  const citation = report.getByRole('link', {name: 'Bridge cost record'});
+  await expect(citation).toHaveAttribute('href', source);
+  await citation.focus();
+  await expect(citation).toBeInViewport();
+  expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBeTruthy();
+  await page.keyboard.press('Escape');
+  await expect(open).toBeFocused();
 });
 
 test('feed, bookmarks, regular comments and ranked commenters use the same passage details', async ({page}) => {

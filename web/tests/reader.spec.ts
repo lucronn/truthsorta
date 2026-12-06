@@ -1,5 +1,39 @@
 import { test, expect } from '@playwright/test';
 import { mockAPI, posts, review } from './fixtures';
+import { claimExplanation, factVerdict, publicExplanation, researchedVerdict } from '../src/claimResearch';
+import { harmLevelForScore, severityLabel } from '../src/severity';
+
+test('claim labels distinguish opinion, open verification and completed public research', () => {
+  const fact = review(posts[0].content_text, 0, 'unverifiable').fact_check!;
+  const claim = fact.claims[0];
+  const check = fact.claim_research![0];
+  claim.claim = 'I think the city spent $8 million on the bridge.';
+  const limit = 'The published ledger covers construction but excludes land purchases.';
+  for (const prefix of ['Search query', 'Query A', 'Query B', 'baseline_query', 'counter_query']) {
+    expect(publicExplanation(`${prefix}: lookup terms\n${limit}`)).toBe(limit);
+  }
+  claim.explanation = 'The available evidence does not establish this assertion. ' + limit + ' ' + limit + '\nSearch: Verify the contract';
+  fact.verdict = 'opinion';
+  expect(factVerdict(fact)).toBe('Insufficient public data');
+  expect(claimExplanation(claim, check)).toBe(limit);
+  check.status = 'incomplete';
+  expect(factVerdict(fact)).toBe('Pending review');
+  expect(claimExplanation(claim, check)).toBe('Awaiting source verification. ' + limit);
+  expect(claimExplanation(claim)).toBe('Awaiting source verification. ' + limit);
+  expect(researchedVerdict('opinion')).toBe('Unverifiable opinion');
+  fact.claims = [];
+  fact.verdict = 'opinion';
+  fact.fact_check_status = 'no_verifiable_claim';
+  fact.explanation = 'This statement expresses a personal preference.';
+  expect(factVerdict(fact)).toBe('Unverifiable opinion');
+  fact.verdict = 'no_verifiable_claim';
+  expect(factVerdict(fact)).toBe('No checkable claim identified');
+});
+
+test('numerical harm bands use the same plain-language tiers at every boundary', () => {
+  expect([0, 9, 10, 24, 25, 44, 45, 69, 70, 100].map(score => severityLabel[harmLevelForScore(score)]))
+    .toEqual(['Minimal', 'Minimal', 'Low', 'Low', 'Moderate', 'Moderate', 'High', 'High', 'Critical', 'Critical']);
+});
 
 test('saved item lookup skips new reviews and shows matched evidence passages', async ({ page }) => {
   const stats = await mockAPI(page, {savedReads: true});
@@ -44,10 +78,12 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const first = page.getByTestId('post-card').first();
   const teaching = first.getByTestId('ranked-teaching');
-  await expect(teaching.getByRole('heading', {name: 'White Jesus says'})).toBeVisible();
+  await expect(teaching).toContainText('Judgement: Mixed');
   await expect(teaching.locator('q')).toHaveText('love your enemies, do good to those who hate you');
+  await expect(teaching.locator('[lang="la"]')).toHaveCount(0);
+  await expect(teaching).not.toContainText('Seek accountability while refusing retaliation.');
   const noComparison = page.getByTestId('post-card').nth(1).getByTestId('ranked-teaching');
-  await expect(noComparison).toContainText('No clear comparison');
+  await expect(noComparison).toHaveCount(0);
   await first.getByTestId('harm-meter').click();
   const comparison = page.getByRole('dialog').getByTestId('christian-alignment');
   await expect(comparison.locator('summary')).toContainText('Mixed');
@@ -76,6 +112,48 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   await noOverflow(page);
 });
 
+test('a partial grade explains its scope on request and attributes the baseline in the review', async ({page}, info) => {
+  const result = review(posts[0].content_text, 0, 'disputed');
+  const fact = result.fact_check!;
+  const url = 'https://sources.example/mission-budget';
+  fact.sources.push({url, title: 'Fixture mission budget'});
+  fact.claims.push({claim: 'This was the most expensive mission ever.', verdict: 'unverifiable',
+    explanation: 'Search: internal budget query', source_urls: [url]});
+  fact.claim_research = [{claim_index: 1, query: 'internal budget query', status: 'inconclusive', sources_reviewed: 2,
+    rebuttal: {status: 'baseline_documented', framing: 'The passage ranks costs without defining the missions being compared.',
+      baseline: {publisher: 'Fixture Audit Office', verb: 'reported', fact: 'the cost of one mission.',
+        topic: '', source_url: url, title: 'Fixture mission budget'}, counter_context: []}}];
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': result}});
+  await page.goto('/');
+  const card = page.locator('#post-501');
+  await expect(card.getByTestId('actual-truth')).toHaveCount(0);
+  await expect(card.getByRole('link', {name: 'Fixture mission budget'})).toHaveCount(0);
+  await expect(card).not.toContainText('The passage ranks costs without defining the missions being compared.', {useInnerText: true});
+  const help = card.getByRole('button', {name: 'Explain partial review'});
+  if (info.project.name === 'mobile') await help.tap(); else await help.hover();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toContainText('42/100 · Moderate');
+  await expect(tooltip).toContainText('This score covers only harm the review could document.');
+  await expect(tooltip).toContainText('The passage ranks costs without defining the missions being compared.');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  if (info.project.name === 'mobile') await card.getByRole('heading', {name: posts[0].account.display_name, exact: true}).tap();
+  else await page.keyboard.press('Escape');
+  await expect(tooltip).toHaveCount(0);
+  await card.getByTestId('harm-meter').click();
+  const detail = page.getByRole('dialog');
+  const summary = detail.getByTestId('actual-truth');
+  await expect(summary.getByText('Baseline documented', {exact:true})).toBeVisible();
+  await expect(summary.locator('.context-sources a')).toHaveText(['Fixture mission budget']);
+  const claim = detail.locator('.claim').nth(1);
+  await expect(claim.getByText('Baseline documented', {exact:true})).toBeVisible();
+  await expect(claim.locator('.contextual-rebuttal')).toContainText('Fixture Audit Office reported the cost of one mission.');
+  await expect(claim.locator('.contextual-rebuttal sup')).toHaveText('[1]');
+  await expect(claim.getByText('Disputed · Context missing', {exact: true})).toHaveCount(0);
+  await expect(claim.getByText('internal budget query', {exact: true})).toBeHidden();
+  await claim.getByText('Search details', {exact: true}).click();
+  await expect(claim.locator('.passage-search-details dd')).toHaveText(['internal budget query', '2']);
+});
+
 test('interrupted research stays hidden until it reaches a supported or inconclusive outcome', async ({ page }) => {
   const result = review(posts[0].content_text, 0, 'disputed');
   const fact = result.fact_check!;
@@ -96,10 +174,12 @@ test('interrupted research stays hidden until it reaches a supported or inconclu
   await page.getByTestId('harm-meter').first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Contradicted by sources', {exact: true})).toBeVisible();
-  await expect(dialog.getByText('Evidence inconclusive', {exact: true})).toBeVisible();
+  await expect(dialog.getByText('Insufficient public data', {exact: true})).toBeVisible();
   const claim = dialog.locator('.claim').nth(1);
   await claim.getByText('Why this verdict', {exact: true}).click();
-  await expect(claim.getByText(/The available sources did not settle the claim.*Follow-up public records/)).toBeVisible();
+  await expect(claim.getByText('The public records reviewed do not settle this claim.')).toBeVisible();
+  await expect(claim.getByText('Follow-up public records', {exact: true})).toBeHidden();
+  await expect(claim.getByText(/Search:/)).toHaveCount(0);
   await noOverflow(page);
 });
 
@@ -165,17 +245,66 @@ test('unresolved factual risk shows the reading and keeps the zero out of the he
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const meter = page.getByTestId('harm-meter').first();
+  await expect(page.getByTestId('post-card').first().locator('.fact-badge')).toHaveText('Insufficient public data');
   await expect(meter).toHaveText('Assessment limits');
   await expect(meter).not.toContainText('0/100');
+  const help = page.getByRole('button', {name: 'Explain assessment limits'}).first();
+  await expect(help).toHaveAccessibleDescription(/too little evidence to give this item a harm score/);
+  if (info.project.name === 'mobile') await help.tap(); else await help.focus();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toContainText('There is too little evidence to give this item a harm score.');
+  await expect(tooltip).toContainText('The public records reviewed do not settle this claim.');
+  await expect(tooltip).not.toContainText('/100');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(help).toHaveAttribute('aria-describedby', await tooltip.getAttribute('id') as string);
+  if (info.project.name === 'mobile') await help.tap(); else await page.keyboard.press('Escape');
+  await expect(tooltip).toHaveCount(0);
   await meter.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Assessment limits' })).toBeVisible();
   await expect(dialog.locator('.detail-score')).toHaveCount(0);
   await dialog.getByText('What was assessed', {exact: true}).click();
+  await expect(dialog.locator('.score-formula')).toHaveCount(0);
   await expect(dialog.getByText('Evidence gap · Risk unresolved.', {exact: true})).toBeVisible();
   await dialog.locator('.evidence-gap').scrollIntoViewIfNeeded();
   await page.screenshot({path: info.outputPath('unresolved-risk.png')});
   await noOverflow(page);
+});
+
+test('unassessed media and a documented claim with an unscored harm review have independent factuality labels', async ({page}) => {
+  const missing = {...posts[1], content_text: '', media_attachments: [{type: 'video', url: 'https://fixtures.invalid/clip.mp4'}]};
+  const absent = review('', 0, 'opinion');
+  Object.assign(absent.fact_check!, {verdict: 'no_verifiable_claim', fact_check_status: 'no_verifiable_claim'});
+  Object.assign(absent.harm!, {level: 'none', score: 0});
+  absent.fact_check!.content_harm.findings = [];
+
+  const assessed = review(posts[0].content_text);
+  assessed.has_scored_evidence = false;
+  assessed.christlike = {verdict: 'aligns', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', direction: 'supports', behavior: 'Checking the historical record', source: 'text',
+    excerpt: assessed.fact_check!.claims[0].claim, application: 'The statement agrees with the cited record.',
+    scripture: {reference: '1 Thessalonians 5:21', teaching: 'Test what you hear.', url: 'https://ebible.org/eng-web/1TH05.htm#V21'},
+  }]};
+  await mockAPI(page, {savedReads: true, savedReviews: {'500': absent, '501': assessed}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], missing], next_cursor: null}}));
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  const media = page.locator('#post-500');
+  await expect(media.getByTestId('harm-meter')).toHaveText('Assessment limits');
+  await expect(media.locator('.fact-badge')).toHaveText('Unassessed');
+  await expect(media.getByRole('button', {name: 'Factuality: Unassessed. View fact check and sources'})).toContainText(/Factuality:\s*Unassessed/);
+  await expect(media).not.toContainText(/0\/100|No checkable claim identified|Judgement:/);
+  await media.getByRole('button', {name: 'Review & sources'}).click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.getByTestId('actual-truth')).toContainText('The attachment was unavailable to the reviewer.');
+  await expect(detail.getByTestId('actual-truth')).not.toContainText('The saved review identified no checkable factual claim.');
+  await detail.getByRole('button', {name: 'Close review'}).click();
+
+  const post = page.locator('#post-501');
+  await expect(post.getByTestId('harm-meter')).toHaveText('Assessment limits');
+  await expect(post.locator('.fact-badge')).toHaveText('Supported');
+  await expect(post.getByTestId('ranked-teaching')).toContainText('Judgement: Amen');
+  await expect(post.getByTestId('ranked-teaching').locator('q')).toHaveText('Test all things, and hold firmly that which is good.');
 });
 
 async function noOverflow(page: import('@playwright/test').Page) {
@@ -296,7 +425,7 @@ test('all hundred comments get a queued review and details work', async ({ page 
   await expect(page.getByRole('dialog')).toBeVisible();
   const lead = page.getByRole('dialog').getByRole('region', {name: 'Review at a glance'});
   await expect(lead).toContainText('This fixture represents targeted abusive language.');
-  await expect(lead.locator('blockquote')).toContainText('Comment ');
+  await expect(lead.locator('q')).toContainText('Comment ');
   await noOverflow(page);
   await page.screenshot({ path: info.outputPath('comment-review.png') });
   await page.getByRole('button', { name: 'Close review' }).click();
@@ -399,7 +528,7 @@ test('failed recheck retains the previous cited review', async ({ page }) => {
   await page.getByRole('button', { name: 'Recheck sources' }).click();
   await expect(page.getByRole('button', {name: 'Recheck sources'})).toBeEnabled();
   await expect(page.getByRole('dialog').getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
-  await expect(page.getByRole('dialog').locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 30, plus authority 21, equals combined harm 63');
+  await expect(page.getByRole('dialog').locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12 (Low), plus factuality 30, plus authority 21, equals combined harm 63 (High)');
   await expect(page.getByRole('dialog').locator('.detail-score')).toContainText('63');
 });
 
@@ -410,11 +539,12 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   const post = page.getByTestId('post-card').first();
   const meter = post.getByTestId('harm-meter');
   await expect(meter).toHaveAttribute('aria-label', /Combined harm, High harm, 63 out of 100/);
+  await expect(meter.locator('.rank-score-value')).toHaveText('63/100 · High');
   await expect(page.getByTestId('post-card').nth(1).getByTestId('harm-meter')).toContainText('63');
   if (info.project.name === 'desktop') {
     await meter.hover();
     const tooltip = page.getByRole('tooltip');
-    await expect(tooltip).toContainText('63/100');
+    await expect(tooltip).toContainText('63/100 · High');
     await expect(tooltip.getByText('Disputed', {exact: true})).toBeVisible();
     await expect(tooltip.locator('.score-formula')).toHaveCount(0);
     const bounds = await tooltip.boundingBox();
@@ -424,11 +554,13 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   }
   if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 30, plus authority 21, equals combined harm 63');
+  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12 (Low), plus factuality 30, plus authority 21, equals combined harm 63 (High)');
+  await expect(dialog.locator('.detail-score')).toHaveText('63 / 100 · High');
   await dialog.locator('.claim-assessment summary').first().click();
   await expect(dialog.getByText('Used in the factuality adjustment')).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
   await dialog.getByText('Score calculation', {exact: true}).click();
+  await expect(dialog.locator('.score-formula .formula-tier')).toHaveText(['· Low', '· High']);
   await dialog.locator('.harm-breakdown').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('factuality-detail.png') });
   await noOverflow(page);
@@ -448,7 +580,7 @@ test('refresh updates the total and evidence together', async ({ page }) => {
   await page.getByText('Review tools', {exact: true}).click();
   await page.getByRole('button', { name: 'Recheck sources' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12, plus factuality 20, plus authority 16, equals combined harm 48');
+  await expect(dialog.locator('.score-formula')).toHaveAttribute('aria-label', 'Content 12 (Low), plus factuality 20, plus authority 16, equals combined harm 48 (High)');
   await expect(dialog.locator('.detail-score')).toContainText('48');
   await expect(dialog.locator('.claim-verdict')).toHaveText('Mixed evidence');
 });
@@ -506,10 +638,15 @@ test('completed high-harm image reply appears before an older lower-harm text re
   await expect(comments).toHaveCount(2);
   await expect(comments.first()).toContainText('@reader2');
   await expect(comments.first().getByRole('link', {name: 'Open full-size image'})).toBeVisible();
-  const notes = comments.first().locator('.rank-comment-review');
-  await expect(notes.locator('.rank-targets')).toHaveText('Targets Black women');
-  await expect(notes.locator('.card-reading')).toContainText('Framing in the attachment A racialized caricature and degrading captions target Black women.');
-  await expect(notes).toContainText('The caricature and embedded stereotype.');
+  await expect(comments.first()).not.toContainText('Black women');
+  await expect(comments.first()).not.toContainText('The caricature and embedded stereotype.');
   await expect(comments.nth(1)).toContainText('@reader1');
+  await comments.first().getByRole('button', {name: 'Review & sources'}).click();
+  const detail = page.getByRole('dialog');
+  await expect(detail.getByRole('heading', {name: 'Targets', exact: true})).toBeVisible();
+  await expect(detail.getByTestId('actual-truth')).toContainText(imageReview.fact_check!.summary);
+  const attachment = detail.getByRole('region', {name: 'Attachments', exact: true});
+  await expect(attachment).toContainText('Image evidence · reviewer description');
+  await expect(attachment).toContainText('The caricature and embedded stereotype.');
   expect(stats.reviews).toHaveLength(0);
 });

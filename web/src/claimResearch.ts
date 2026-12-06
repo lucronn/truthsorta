@@ -1,16 +1,121 @@
-import type { ClaimResearch, Verdict } from './types';
+import { safeUrl } from './text';
+import type { ClaimResearch, FactReview, ReviewVerdict, Source, Verdict } from './types';
 
-export function researchedVerdict(verdict: Verdict, research?: ClaimResearch): string | undefined {
+const labels: Record<ReviewVerdict, string> = {
+  supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence',
+  opinion: 'Unverifiable opinion', satire: 'Satire', unverifiable: 'Pending review',
+  no_verifiable_claim: 'No checkable claim identified',
+};
+
+export function researchedVerdict(verdict: ReviewVerdict, research?: ClaimResearch): string {
+  if (research?.rebuttal) return {
+    disputed_context: 'Disputed · Context missing',
+    baseline_documented: 'Baseline documented',
+    unverifiable_baseline: 'Unverifiable baseline',
+  }[research.rebuttal.status];
   if (verdict === 'disputed' && research?.status === 'concluded') return 'Contradicted by sources';
-  if (verdict !== 'unverifiable') return;
-  if (research?.status === 'inconclusive') return 'Evidence inconclusive';
-  if (research?.status === 'incomplete') return 'Research incomplete';
+  if (verdict === 'unverifiable' && research?.status === 'inconclusive') return 'Insufficient public data';
+  return labels[verdict];
 }
 
-export function researchNote(research: ClaimResearch): string {
-  const result = research.status === 'incomplete' ? 'The follow-up check could not be completed.' :
-    research.status === 'inconclusive' ? 'The available sources did not settle the claim.' :
-      'Follow-up sources established the verdict.';
-  const count = research.sources_reviewed;
-  return `${result} Search: “${research.query}”.${count ? ` ${count} source${count === 1 ? '' : 's'} assessed in the follow-up.` : ''}`;
+export function factVerdict(fact: FactReview): string {
+  if (fact.verdict === 'no_verifiable_claim') return labels.no_verifiable_claim;
+  if (fact.claims.length === 1) {
+    return researchedVerdict(fact.claims[0].verdict, fact.claim_research?.find(check => check.claim_index === 0));
+  }
+  if (!fact.claims.length && fact.fact_check_status === 'no_verifiable_claim' && fact.verdict !== 'opinion' && fact.verdict !== 'satire') {
+    return labels.no_verifiable_claim;
+  }
+  if (!fact.claims.length && fact.fact_check_status === 'insufficient_evidence') return labels.unverifiable;
+  if (fact.verdict === 'unverifiable' && fact.claims.length && fact.claims.every((claim, index) =>
+    claim.verdict === 'unverifiable' && fact.claim_research?.some(check => check.claim_index === index && check.status === 'inconclusive'))) {
+    return 'Insufficient public data';
+  }
+  return labels[fact.verdict];
+}
+
+export function citedSources(fact: FactReview, urls: string[]): Source[] {
+  if (!fact.sources_checked || fact.verification_method !== 'web_sources') return [];
+  const sources: Source[] = [];
+  for (const url of urls) {
+    const href = safeUrl(url);
+    const saved = href && fact.sources.find(source => safeUrl(source.url) === href);
+    if (saved && !sources.some(source => source.url === href)) {
+      sources.push({url: href, title: saved.title.trim() || new URL(href).hostname});
+    }
+  }
+  return sources;
+}
+
+export function cardVerdict(fact: FactReview, pravda = false): {label: string; verdict: ReviewVerdict} {
+  const research = new Map(fact.claim_research?.map(check => [check.claim_index, check]));
+  const single = fact.claims.length === 1 ? fact.claims[0] : undefined;
+  const check = single && research.get(0);
+  const disputed = fact.verdict === 'disputed' || fact.claims.some((claim, index) =>
+    claim.verdict === 'disputed' || research.get(index)?.rebuttal?.status === 'disputed_context');
+  if (disputed) {
+    const precise = check?.rebuttal?.status === 'disputed_context' ||
+      (single?.verdict === 'disputed' && check?.status === 'concluded' && !check.rebuttal);
+    return {verdict: 'disputed', label: precise ? researchedVerdict('disputed', check) : pravda ? 'Doesn’t check out' : labels.disputed};
+  }
+
+  const label = factVerdict(fact);
+  if (label === labels.mixed || (label === labels.supported && fact.claims.some(claim => claim.verdict === 'mixed'))) {
+    if (!fact.claims.length || fact.fact_check_status === 'no_verifiable_claim') {
+      return {verdict: 'no_verifiable_claim', label: labels.no_verifiable_claim};
+    }
+    const hasEvidence = fact.claims.some((claim, index) => {
+      const saved = research.get(index);
+      return (claim.verdict === 'supported' || claim.verdict === 'mixed') && !!claim.claim.trim() &&
+        (!saved || (saved.status === 'concluded' && !saved.rebuttal)) && citedSources(fact, claim.source_urls).length > 0;
+    });
+    if (hasEvidence) return {verdict: 'mixed', label: 'Sorta true'};
+    const exhausted = fact.claims.every((_, index) => research.get(index)?.status === 'inconclusive');
+    return {verdict: 'unverifiable', label: exhausted ? 'Insufficient public data' : 'Awaiting source verification'};
+  }
+  const verdict = fact.verdict === 'no_verifiable_claim' ? fact.verdict : single?.verdict ?? fact.verdict;
+  return {verdict, label};
+}
+
+export function claimTallies(fact: FactReview) {
+  const groups = new Map<string, {label: string; verdict: Verdict; indices: number[]}>();
+  const order: Verdict[] = ['disputed', 'mixed', 'unverifiable', 'supported', 'opinion', 'satire'];
+  fact.claims.forEach((claim, index) => {
+    const research = fact.claim_research?.find(check => check.claim_index === index);
+    const label = claim.verdict === 'unverifiable' || claim.verdict === 'opinion' || research?.rebuttal
+      ? researchedVerdict(claim.verdict, research).toLowerCase() : claim.verdict;
+    const group = groups.get(label) ?? {label, verdict: claim.verdict, indices: []};
+    group.indices.push(index);
+    groups.set(label, group);
+  });
+  return [...groups.values()].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
+}
+
+const sentences = new Intl.Segmenter('en', {granularity: 'sentence'});
+const stockLimitation = /^(?:(?:the )?(?:available |saved |public |reviewed )?(?:evidence|records|sources)(?: reviewed)? (?:did not|does not|do not|cannot|could not) (?:establish|settle|resolve|verify|confirm) (?:this|the|that) (?:assertion|claim|allegation)|(?:the )?(?:available |reviewed |saved )?records contain no decisive record|(?:the )?claim (?:remains unverified|could not be verified)|(?:the )?evidence (?:is |remains )?inconclusive|pending review|awaiting source verification|insufficient public data)[.!?]?$/i;
+
+export function publicExplanation(text: string): string {
+  const narrative = text.replace(/\b(?:search(?: query)?|query(?: [AB])?|baseline_query|counter_query)\s*:[^\n]*/gi, '').trim();
+  const unique = new Set<string>();
+  for (const {segment} of sentences.segment(narrative)) {
+    const cleaned = segment.trim()
+      .replace(/\s*[,;(–—-]?\s*\b(?:agent_(?:timeout|failed|invalid_response)|evidence_unavailable|review_quota_exhausted)\b.*$/i, '').trim()
+      .replace(/\b(?:the )?(?:follow-up|first|initial|prior) search found no\b/gi, 'The available records contain no')
+      .replace(/\b(?:the )?(?:follow-up|first|initial|prior) search (?:did not|failed to) (?:find|locate|identify)\b/gi, 'The records reviewed did not include')
+      .replace(/\b(?:the )?(?:follow-up|first|initial|prior) search (?:did not|failed to)\b/gi, 'The available records do not')
+      .replace(/\b(?:the )?(?:follow-up|first|initial|prior) search left this unresolved\b/gi, 'The available records do not settle this claim');
+    if (cleaned) unique.add(cleaned);
+  }
+  return [...unique].join(' ');
+}
+
+export function claimExplanation(claim: FactReview['claims'][number], research?: ClaimResearch): string {
+  const report = publicExplanation(claim.explanation);
+  if (claim.verdict !== 'unverifiable') {
+    return report || (claim.verdict === 'opinion' ? 'This passage expresses a judgment that records cannot verify.' : '');
+  }
+  const specific = [...sentences.segment(report)].map(({segment}) => segment.trim())
+    .filter(sentence => !stockLimitation.test(sentence)).join(' ');
+  if (research?.status === 'inconclusive') return specific || 'The public records reviewed do not settle this claim.';
+  return specific ? 'Awaiting source verification. ' + specific : 'Awaiting source verification.';
 }

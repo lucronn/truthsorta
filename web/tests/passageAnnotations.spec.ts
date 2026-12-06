@@ -111,7 +111,9 @@ test('saved factuality points distinguish yellow, red, and orange even for the s
   expect(passageColor(primaryPassageSignal(mild.signals)!)).toContain(severityPalette.none.rgb);
   expect(passageColor({...primary, intensity: .95})).toContain(severityPalette.critical.rgb);
   expect(primaryPassageSignal([{kind: 'hate', intensity: .95, uncertain: true}, primary])).toBe(primary);
-  expect(factualityColor('supported')).toBe(severityPalette.none.lightInk);
-  expect(factualityColor('disputed', 30)).toBe(severityPalette.critical.lightInk);
+  for (const tone of ['lightInk', 'darkInk'] as const) {
+    expect(factualityColor('supported')).toContain(severityPalette.none[tone]);
+    expect(factualityColor('disputed', 30)).toContain(severityPalette.critical[tone]);
+  }
   expect(factualityColor('unverifiable', 30)).toBeUndefined();
 });

@@ -1,8 +1,9 @@
 import { claimQuote, containsClaimNumbers, screenshotClaimQuote } from './claimQuote';
+import { researchedVerdict } from './claimResearch';
 import { cleanText } from './text';
 import { findingPassage, rejectsImage } from './reviewStatus';
 import { factualityStrength, severityLevel, severityPalette, severityStrength } from './severity';
-import type { ClaimContribution, FactReview, HarmFinding, Level, ScreenshotTranscript } from './types';
+import type { ClaimContribution, ClaimResearch, FactReview, HarmFinding, Level, ScreenshotTranscript } from './types';
 
 export const highlightKinds = {
   violence: { label: 'Threats / violence', rgb: '198, 48, 76' },
@@ -10,14 +11,14 @@ export const highlightKinds = {
   harassment: { label: 'Harassment / targeting', rgb: '210, 98, 25' },
   privacy: { label: 'Privacy', rgb: '40, 119, 190' },
   misinfo: { label: 'Factual concerns', rgb: '184, 139, 12' },
-  uncertain: { label: 'Not verified', rgb: '100, 116, 139' },
+  uncertain: { label: 'Factual evidence gap', rgb: '100, 116, 139' },
   other: { label: 'Other harm', rgb: '177, 66, 118' },
 } as const;
 export type HighlightKind = keyof typeof highlightKinds;
 export interface PassageSignal { kind: HighlightKind; intensity: number; uncertain: boolean }
 export interface Passage {
   start: number; end: number; text: string;
-  claims: { index: number; claim: FactReview['claims'][number]; context?: string; points?: number }[];
+  claims: { index: number; claim: FactReview['claims'][number]; research?: ClaimResearch; context?: string; points?: number }[];
   findings: { index: number; finding: HarmFinding }[];
   signals: PassageSignal[];
 }
@@ -84,19 +85,21 @@ export function annotatePassages(
   fact.claims.forEach((claim, index) => {
     const match = screenshot ? screenshotClaimQuote(claim.claim, fact.screenshot_transcripts || []) : undefined;
     const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : claimQuote(claim.claim, text);
+    const saved = {index, claim, research: fact.claim_research?.find(check => check.claim_index === index),
+      context: quote?.context, points: pointsByClaim.get(index)};
     if (!screenshot) {
       const exact = findingPassage(text, claim.claim) ?? findingPassage(text, claim.claim.replace(/[.!?]$/, ''));
       if (exact) {
         const selected = passages.filter(p => exact.ranges.some(range => intersects(p, range)));
         if (!exact.contextual && containsClaimNumbers(claim.claim, selected.map(p => p.text).join(' '))) {
-          selected.forEach(p => p.claims.push({index, claim, context: quote?.context, points: pointsByClaim.get(index)}));
+          selected.forEach(p => p.claims.push(saved));
         }
         return;
       }
       if (quote?.scope === 'passage' && findingPassage(text, quote.text)?.contextual) return;
     }
     const range = quote?.scope === 'passage' ? uniqueRange(text, quote.text) : null;
-    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push({ index, claim, context: quote?.context, points: pointsByClaim.get(index) }));
+    if (range) passages.filter(p => intersects(p, range)).forEach(p => p.claims.push(saved));
   });
   fact.content_harm.findings.forEach((finding, index) => {
     const attribution = !screenshot && finding.evidence_from === 'text' ? findingPassage(text, finding.excerpt) : undefined;
@@ -129,15 +132,14 @@ export function primaryPassageSignal(signals: PassageSignal[]): PassageSignal | 
 
 export function passageColor(signal: PassageSignal): string {
   const rgb = signal.kind === 'uncertain' ? highlightKinds.uncertain.rgb : severityPalette[severityLevel(signal.intensity)].rgb;
-  return `rgba(${rgb}, ${.08 + signal.intensity * .30})`;
+  return `rgba(${rgb}, ${.65 + signal.intensity * .35})`;
 }
 
 export function passageLabel(passage: Passage): string {
   const labels = passage.findings.map(({finding}) => `${finding.status === 'possible' ? 'Possible ' : ''}${categoryName(finding.category)}`);
-  passage.claims.forEach(({claim}) => {
-    if (claim.verdict === 'disputed') labels.push('Disputed claim');
-    if (claim.verdict === 'mixed') labels.push('Mixed evidence');
-    if (claim.verdict === 'unverifiable') labels.push('Not verified');
+  passage.claims.forEach(({claim, research}) => {
+    if (claim.verdict === 'supported' || claim.verdict === 'satire') return;
+    labels.push(claim.verdict === 'disputed' && !research ? 'Disputed claim' : researchedVerdict(claim.verdict, research));
   });
   return [...new Set(labels)].join(' · ');
 }

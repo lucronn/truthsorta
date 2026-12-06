@@ -48,6 +48,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   }
   expect(directory).toBe(end);
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+  expect(paints.some(row => row.text === '42/100 · Moderate')).toBe(true);
   const originalRows = paints.filter(row => row.size === 34);
   expect(originalRows.map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(originalRows.filter(row => row.text === '')).toHaveLength(paragraphs.length + 1);
@@ -85,7 +86,7 @@ test('native sharing receives every PNG page and a concealed review stays off th
   const {names, paints} = await page.evaluate(() => ({names: (window as SharingWindow).sharedNames!, paints: (window as RecordedWindow).receiptPaints}));
   expect(names).toEqual(names.map((_, index) => `truthsorta-501-${String(index + 1).padStart(String(names.length).length, '0')}.png`));
   expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
-  expect(paints.some(row => ['Harm score', 'Content harm', 'The Actual Truth', 'In brief', 'White Jesus says'].includes(row.text))).toBe(false);
+  expect(paints.some(row => /\d+\/100/.test(row.text) || ['Harm score', 'Content harm', 'The Actual Truth', 'In brief', 'White Jesus says'].includes(row.text))).toBe(false);
 });
 
 test('image-only shares distinguish saved screenshot wording from the posting account and withhold it with the review', async ({page}) => {
