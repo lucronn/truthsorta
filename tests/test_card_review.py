@@ -254,6 +254,20 @@ def test_search_fallback_accepts_only_urls_the_search_tool_returned(monkeypatch)
     assert fetched == [SOURCE]
 
 
+def test_search_matches_tracking_variants_but_fetches_the_actual_returned_record(monkeypatch):
+    actual = SOURCE + "?record=17&utm_source=search"
+    suggestions = [SOURCE + "?record=17#minutes", SOURCE + "?record=18", SOURCE + "/other?record=17"]
+    monkeypatch.setattr(editor, "retrieve", lambda *a, **kw: EvidenceBundle())
+    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=suggestions), {actual}))
+    fetched = []
+    def fetch(url, title, queries):
+        fetched.append(url)
+        return EvidenceDocument(url=url, title="Minutes", text=RECORD, retrieved_at="2026-12-06")
+    monkeypatch.setattr(editor, "fetch_document", fetch)
+    assert [doc.url for doc in SEARCH(["council record 17"]).documents] == [actual]
+    assert fetched == [actual]
+
+
 def test_identical_words_on_distinct_cards_get_distinct_editorial_decisions(monkeypatch):
     a, b = original("51"), original("52")
     assert input_key(a) == input_key(b)

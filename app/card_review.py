@@ -272,6 +272,14 @@ class SearchSources(BaseModel):
     urls: list[str] = Field(max_length=6)
 
 
+def _source_page(url):
+    """A fragment and campaign attribution fields do not identify a different source document."""
+    address, _, query = url.partition("#")[0].partition("?")
+    tracking = {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"}
+    fields = tuple(field for field in query.split("&") if query and field.partition("=")[0].lower() not in tracking)
+    return address, fields
+
+
 def _research_sources(queries, *, on_usage=None):
     try:
         bundle = retrieve(queries, allow_empty=True)
@@ -284,7 +292,13 @@ def _research_sources(queries, *, on_usage=None):
         "Run the supplied searches and select authoritative pages that directly address the questions. "
         "Return URLs present in your web search results. Return an empty list if no relevant source exists.",
         {"queries": queries}, [], SearchSources, search=True, cap=40, tokens=1500, on_usage=on_usage)
-    selected = [url for url in dict.fromkeys(selection.urls) if url in retrieved]
+    # Always fetch the URL the search tool actually returned, including its query string.
+    pages = {_source_page(url): url for url in sorted(retrieved)}
+    selected = []
+    for url in selection.urls:
+        match = url if url in retrieved else pages.get(_source_page(url))
+        if match and match not in selected:
+            selected.append(match)
     if selection.urls and not selected:
         raise ServiceError("agent_invalid_response")
     docs = []
