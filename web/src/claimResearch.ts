@@ -56,7 +56,7 @@ export function cardVerdict(fact: FactReview, pravda = false): {label: string; v
   if (disputed) {
     const precise = check?.rebuttal?.status === 'disputed_context' ||
       (single?.verdict === 'disputed' && check?.status === 'concluded' && !check.rebuttal);
-    return {verdict: 'disputed', label: precise ? researchedVerdict('disputed', check) : pravda ? 'Doesn’t check out' : labels.disputed};
+    return {verdict: 'disputed', label: precise ? researchedVerdict('disputed', check) : pravda ? 'no' : labels.disputed};
   }
 
   const label = factVerdict(fact);

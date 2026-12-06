@@ -39,7 +39,7 @@ test('the same post opens its own rank reason in each category and leaves it beh
   await page.goto('/#top20');
   const shared = page.locator('#ranked-item-501');
   await expect(shared).toHaveAccessibleName('Rank 1, post by @realDonaldTrump');
-  await expectCardRatings(shared, '42/100', 'Doesn’t check out');
+  await expectCardRatings(shared, '42/100', 'no');
   await expectCardTeaching(shared, 'You shall not spread a false report.', 'Exodus 23:1', 'https://ebible.org/eng-web/EXO23.htm#V1', 'Rebuke');
   await expect(shared).not.toContainText(samePost.review.fact_check!.explanation);
   const opener = shared.getByRole('button', {name: 'Review & sources'});
@@ -483,11 +483,11 @@ test('a disputed claim overrides a mixed saved summary in Pravda, its review and
   await page.route(`**/api/editorial/posts/${row.item.id}`, route => route.fulfill({json: {item: row.item, review: row.review}}));
   await page.goto('/#hall-of-claims');
   const card = page.getByTestId('ranked-card');
-  const rating = card.getByRole('button', {name: 'Factuality: Doesn’t check out. View fact check and sources'});
+  const rating = card.getByRole('button', {name: 'Factuality: no. View fact check and sources'});
   await expect(rating.locator('.fact-badge')).toHaveClass(/verdict-disputed/);
   await rating.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('region', {name: 'Why it ranked'})).toContainText('Doesn’t check out · 30/60');
+  await expect(dialog.getByRole('region', {name: 'Why it ranked'})).toContainText('no · 30/60');
   await expect(dialog.locator('.claim-verdict')).toHaveText(['Disputed', 'Supported', 'Mixed evidence']);
   await dialog.getByRole('button', {name: 'Close review'}).click();
   await card.getByRole('link', {name: /Open post from/}).click();
