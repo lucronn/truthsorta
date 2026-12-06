@@ -284,18 +284,19 @@ def _research_sources(queries, *, on_usage=None):
         "Run the supplied searches and select authoritative pages that directly address the questions. "
         "Return URLs present in your web search results. Return an empty list if no relevant source exists.",
         {"queries": queries}, [], SearchSources, search=True, cap=40, tokens=1500, on_usage=on_usage)
-    if not set(selection.urls) <= retrieved:
+    selected = [url for url in dict.fromkeys(selection.urls) if url in retrieved]
+    if selection.urls and not selected:
         raise ServiceError("agent_invalid_response")
     docs = []
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(copy_context().run, fetch_document, url, url[:300], queries) for url in dict.fromkeys(selection.urls)]
+        futures = [pool.submit(copy_context().run, fetch_document, url, url[:300], queries) for url in selected]
         for future in futures:
             try:
                 docs.append(future.result())
             except ServiceError as exc:
                 if exc.code != "evidence_unavailable":
                     raise
-    if selection.urls and not docs:
+    if selected and not docs:
         raise ServiceError("evidence_unavailable")
     return EvidenceBundle(documents=docs)
 

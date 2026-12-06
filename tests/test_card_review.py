@@ -238,12 +238,20 @@ def test_responses_transport_verifies_model_and_tier(monkeypatch, response_model
 def test_search_fallback_accepts_only_urls_the_search_tool_returned(monkeypatch):
     monkeypatch.setattr(editor, "retrieve", lambda *a, **kw: EvidenceBundle())
     found = set()
-    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=[SOURCE]), found))
-    monkeypatch.setattr(editor, "fetch_document", lambda *a: EvidenceDocument(url=SOURCE, title="Minutes", text=RECORD, retrieved_at="2026-12-06"))
+    selection = [SOURCE, "https://archive.example.org/never-returned"]
+    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=selection), found))
+    fetched = []
+    def fetch(url, title, queries):
+        fetched.append(url)
+        return EvidenceDocument(url=url, title="Minutes", text=RECORD, retrieved_at="2026-12-06")
+    monkeypatch.setattr(editor, "fetch_document", fetch)
     with pytest.raises(ServiceError, match="invalid result"):
         SEARCH(["bridge minutes"])
+    assert not fetched
     found.add(SOURCE)
+    selection.append(SOURCE)
     assert SEARCH(["bridge minutes"]).documents[0].text == RECORD
+    assert fetched == [SOURCE]
 
 
 def test_identical_words_on_distinct_cards_get_distinct_editorial_decisions(monkeypatch):
