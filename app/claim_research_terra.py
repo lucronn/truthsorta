@@ -41,6 +41,7 @@ class Answer(BaseModel):
     quote: str | None
     reason: Literal["future_outcome", "private_intent", "missing_scope", "insufficient_record"] | None
     extra_citations: list[Citation] = Field(default_factory=list, max_length=4)
+    scope_assessment: Literal["same", "partial", "different", "unclear"] = "same"
 
 
 class Answers(BaseModel):
@@ -51,7 +52,8 @@ class Answers(BaseModel):
     def model_json_schema(cls, **kwargs):
         schema = super().model_json_schema(**kwargs)
         answer = schema["$defs"]["Answer"]
-        answer["required"].append("extra_citations")
+        answer["required"].extend(["extra_citations", "scope_assessment"])
+        answer["properties"]["scope_assessment"].pop("default", None)
         return schema
 
     @classmethod
@@ -107,6 +109,13 @@ use [] when none are needed. For compound claims cite each essential component a
 its date or population, including multiple passages or independent documents where
 necessary. If any essential component lacks support, do not declare it supported.
 Datelines and source publication dates may appear separately from the reported event.
+For every answer provide scope_assessment: same only if the cited evidence directly
+matches the full asserted metric, class, population, time and degree; partial if it
+establishes only a component, different if it concerns a different category, otherwise
+unclear. A successful operation and limited initial checks do not prove there were no
+problems of any kind. A record for one class does not disprove a first-of-its-kind
+claim about a different class. If scope is partial, different or unclear, keep the
+claim unverifiable and explain the actual limit.
 """
 
 
@@ -151,6 +160,73 @@ def _exact_quote(passage, quote):
     match = re.search(r"\s+".join(re.escape(word) for word in words), passage)
     raw = match.group() if match else None
     return raw if raw and 10 <= len(raw) <= 350 else None
+
+
+def _scope_issue(claim, verdict, explanation, texts, assessment):
+    if assessment != "same":
+        return "The cited evidence does not establish the full scope of this assertion."
+    if verdict == "supported" and re.search(
+            r"\b(?:without (?:any )?(?:problems?|issues?|incident)|no (?:problems?|issues?)|"
+            r"never (?:had|caused|experienced) (?:a |any )?(?:problem|issue))\b", claim, re.I):
+        qualified = re.search(r"\b(?:initial|preliminary|first checks?|early checks?|"
+                              r"not every|not all|not establish|not prove|limited|measured outcomes)\b",
+                              " ".join([explanation, *texts]), re.I)
+        direct = re.search(r"\b(?:no problems (?:at all|of any kind|whatsoever)|"
+                           r"without any problems whatsoever)\b", " ".join(texts), re.I)
+        if qualified and not direct:
+            return "The limited checks do not establish that the operation had no problems of any kind."
+    if verdict == "disputed" and re.search(r"\b(?:first|oldest|newest|largest|smallest|highest|lowest)\b", claim, re.I):
+        # Restrict automatic class comparisons to explicit named class labels.
+        pattern = r"\b([A-Za-z]+)\s+(security\s+cutters?|icebreakers?|ships?|aircraft|missiles?|vehicles?)\b"
+        claim_classes = {(a.casefold(), b.casefold().rstrip('s')) for a, b in re.findall(pattern, claim, re.I)}
+        evidence_classes = {(a.casefold(), b.casefold().rstrip('s')) for a, b in re.findall(pattern, ' '.join(texts), re.I)}
+        generic = {"first", "new", "old", "heavy", "same", "other", "these", "those", "the", "a", "more"}
+        for name, kind in claim_classes:
+            if name not in generic and any(other not in generic and other != name and other_kind == kind
+                                           for other, other_kind in evidence_classes):
+                return "A cited comparison uses a different class and does not establish this class-specific contradiction."
+    return None
+
+
+def _citation_gap(claim, verdict, texts):
+    """Reject conspicuously incomplete excerpts without treating titles as evidence.
+
+    A contradictory date can itself be the refutation, so year matching applies
+    to support, not to disputes. These checks do not prove semantic entailment.
+    """
+    evidence = ' '.join(texts).casefold().replace('’', "'")
+    if verdict == 'supported':
+        years = set(re.findall(r'\b(?:19|20)\d{2}\b', claim))
+        if any(not re.search(r'\b' + re.escape(year) + r'\b', evidence) for year in years):
+            return 'The cited passages do not establish the claimed year.'
+    # Contradictory evidence can concern a different population or place.
+    if verdict == 'supported':
+        for form, pattern in ((r"\bwomen(?:['’]s)?\b", r"\bwomen(?:'s)?\b|\bfemale\b"),
+                              (r"\bmen(?:['’]s)?\b", r"\bmen(?:'s)?\b|\bmale\b")):
+            if re.search(form, claim, re.I) and not re.search(pattern, evidence):
+                return 'The cited passages do not identify the claimed population or event.'
+        def us_named(value):
+            return bool(re.search(r'\b(?:United States|America(?:n)?)\b', value, re.I) or
+                        re.search(r'(?<!\w)(?:U\.S\.|US)(?!\w)', value))
+        if us_named(claim) and not us_named(' '.join(texts)):
+            return 'The cited passages do not identify the claimed United States location or entity.'
+    # Multiword named entities may be repeated by surname. Exclude an ordinary
+    # attribution wrapper and generic event names, not the named subject of X.
+    wording = re.sub(r'^\s*(?:Trump|Biden)\s+(?:says?|claims?|said|claimed)\s+', '', claim, flags=re.I)
+    ignored = {'united states', 'world cup', 'white house', 'supreme court', 'new york'}
+    for match in re.finditer(r'\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,3}\b', wording):
+        phrase = re.sub(r'^(?:The|A|An)\s+', '', match.group()).casefold()
+        if phrase in ignored or not phrase:
+            continue
+        last = phrase.split()[-1]
+        if phrase not in evidence and not re.search(r'\b' + re.escape(last) + r'\b', evidence):
+            return 'The cited passages do not identify the named subject of this assertion.'
+        titles = {'governor', 'senator', 'representative', 'speaker', 'president', 'doctor', 'judge', 'general', 'mayor'}
+        names = [name for name in re.findall(r'\b([A-Z][a-z]{2,})\s+' + re.escape(match.group().split()[-1]) + r'\b', ' '.join(texts))
+                 if name.casefold() not in titles]
+        if phrase not in evidence and names and all(name.casefold() != phrase.split()[-2] for name in names):
+            return 'The cited passages identify a different named subject.'
+    return None
 
 
 def _elapsed_election_prediction(body, claim, as_of):
@@ -258,7 +334,54 @@ def resolve_claims(body, fact: FactReview, evidence_by_index, *, cfg=None, queri
         for row in response.claims:
             if row.claim_index in grouped:
                 grouped[row.claim_index].append(row)
+        feedback = {}
         for i in batch:
+            if len(grouped[i]) != 1:
+                continue
+            row = grouped[i][0]
+            if row.verdict not in {'supported', 'mixed', 'disputed'}:
+                continue
+            requested = [(row.source_id, row.passage_id, row.quote)] + [
+                (c.source_id, c.passage_id, c.quote) for c in row.extra_citations]
+            cited = []
+            for sid, pid, quote in requested:
+                if sid not in catalogs[i] or pid not in catalogs[i][sid][2]:
+                    break
+                raw = _exact_quote(catalogs[i][sid][2][pid], quote)
+                if not raw:
+                    break
+                cited.append(raw)
+            if len(cited) != len(requested):
+                continue
+            gap = _citation_gap(claims[i].claim, row.verdict, cited)
+            available = [text for doc, source, passages in catalogs[i].values() for text in passages.values()]
+            if gap and not _citation_gap(claims[i].claim, row.verdict, available):
+                feedback[i] = gap
+        retry_failed = set()
+        if feedback:
+            # One local correction pass; the same supplied source windows only.
+            retry_payload = {**payload, 'claims': [entry for entry in payload['claims']
+                                                   if entry['claim_index'] in feedback],
+                             'citation_feedback': feedback}
+            try:
+                corrected, _ = request_openai(INSTRUCTIONS + '\nThe preceding quotations were incomplete. '
+                    'Select complete exact passages from the supplied windows, including extra citations when '
+                    'needed; otherwise return unverifiable.', retry_payload, [], Answers, cfg=cfg, cap=34,
+                    tokens=3800, fast=True, fast_reasoning='low', pace_rate=True)
+                for i in feedback:
+                    grouped[i] = [row for row in corrected.claims if row.claim_index == i]
+            except ServiceError as exc:
+                retry_failed.update(feedback)
+                errors.update({i: {'code': exc.code, 'retry_after': getattr(exc, 'retry_after', None)} for i in feedback})
+                if exc.code in QUOTA_CODES:
+                    for i in pending:
+                        statuses[i] = 'request_failed'
+                        errors[i] = {'code': exc.code, 'retry_after': getattr(exc, 'retry_after', None)}
+                    pending.clear()
+        for i in batch:
+            if i in retry_failed:
+                statuses[i] = 'request_failed'
+                continue
             statuses[i] = "invalid_response"
             if len(grouped[i]) != 1:
                 continue
@@ -325,6 +448,30 @@ def resolve_claims(body, fact: FactReview, evidence_by_index, *, cfg=None, queri
                 staged_hashes[source.url] = digest
                 verified.append((doc, source, raw, digest))
             if len(verified) != len(citations):
+                continue
+            issue = _scope_issue(claims[i].claim, row.verdict, row.explanation,
+                                 [raw for doc, source, raw, digest in verified], row.scope_assessment)
+            issue = issue or _citation_gap(claims[i].claim, row.verdict,
+                                           [raw for doc, source, raw, digest in verified])
+            if issue:
+                prior_note = notes.get(i)
+                if contextual:
+                    statuses[i] = "context_retained" if prior_note.rebuttal.baseline else "inconclusive"
+                else:
+                    statuses[i] = "inconclusive"
+                    old_explanation = claims[i].explanation.strip()
+                    if (not _generic_limit(old_explanation) and len(old_explanation) >= 30
+                            and len(old_explanation) + len(issue) + 1 <= 500):
+                        issue = old_explanation + " " + issue
+                    claims[i] = claims[i].model_copy(update={"explanation": issue})
+                    query = next((q for q in (queries_by_index or {}).get(i, []) if isinstance(q, str) and len(q) >= 3), None)
+                    notes[i] = ClaimResearch(claim_index=i,
+                        query=(query or (prior_note.query if prior_note else None) or
+                               f"Cached source review: {verified[0][1].title}")[:200],
+                        status="inconclusive", sources_reviewed=max(len(catalogs[i]), prior_note.sources_reviewed if prior_note else 0),
+                        scope=prior_note.scope if prior_note else None)
+                    recorded.append(i)
+                reasons[i] = "insufficient_record"
                 continue
             new_urls = {source.url for doc, source, raw, digest in verified}
             retained_quotes = [q for q in quotes if q.claim_index != i or contextual]

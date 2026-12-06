@@ -238,3 +238,193 @@ def test_partial_model_quota_keeps_archive_only_gaps_open(monkeypatch, saved):
     monkeypatch.setattr(recovery, "sources_for_claims", lambda *args, **kwargs: {})
     reviewed = recovery._research(store, None, body, fact, (0, 1), "test")
     assert reviewed.outcomes == {0: "retry", 1: "retry"} and reviewed.retry_after == 15
+
+
+def test_legacy_audit_hydrates_into_real_editor_and_publishes(monkeypatch, saved):
+    """A fetched old record is audited, offered to Sol, and CAS-published."""
+    from types import SimpleNamespace
+    store, body, _, _, fact = saved
+    legacy = fact.model_copy(update={'evidence_audit': []})
+    key = 'fixture:legacy-audit:975'
+    assert seed_historical_result(store, store.claim_many([key])[key], legacy, 'sourced-review')
+    store.remember(body, key, refresh=True)
+    generation = store.lookup(body)[1].generation
+    proposal = repaired(legacy)
+    old_document = EvidenceDocument(url=SOURCE, title='Actual historical record',
+        text=OLD_PASSAGE + '\n\nA separate paragraph offers the editor additional context.',
+        retrieved_at='2026-12-06T09:00:00Z')
+    session = SimpleNamespace(docs=[old_document], store=store)
+    monkeypatch.setattr(recovery, '_research', lambda *args: recovery.Assessed(
+        draft=proposal, outcomes={0: 'disputed'}, materials={0: [URL]}))
+    seen = []
+    class Editor:
+        def ask(self, payload, images):
+            seen.append(payload)
+            assert payload['claim_research_amendment']['original_target_findings'][0]['verdict'] == 'unverifiable'
+            assert any(p['url'] == SOURCE and 'additional context' in p['text']
+                       for p in payload['source_passages'].values())
+            return card_review.EditorialDecision(action='approve', queries=[], checked_limits=[], summary=None,
+                explanation=None, claims=None, content_harm=None, rhetorical_postures=None, screenshot_transcripts=None)
+    result = recovery.process_card(store, session, Editor(), body, key, generation, legacy, (0,))
+    assert result[0] == 'disputed' and seen
+    published = store.lookup(body)[1].value
+    assert published.claims[0].verdict == 'disputed'
+    assert any(a.url == SOURCE and a.content_sha256 == hashlib.sha256(old_document.text.encode()).hexdigest()
+               for a in published.evidence_audit)
+    assert published.final_review.draft_hash != card_review.content_hash(proposal)
+    assert card_review.valid_final_review(body, published)
+
+
+def test_legacy_catalog_preserves_raw_quotes_across_editor_search(saved):
+    store, body, _, _, draft = saved
+    raw = 'The bridge is located in the city according to city records.\n\nA new\nline  preserves exact source spacing.'
+    doc1 = EvidenceDocument(url=URL, title='First', text=raw, retrieved_at='2026-12-06')
+    doc2 = EvidenceDocument(url='https://records.example.org/second', title='Second',
+        text='An additional official source provides relevant contextual details.', retrieved_at='2026-12-06')
+    asked = []
+    def decision(action, queries):
+        return card_review.EditorialDecision(action=action, queries=queries, checked_limits=[], summary=None,
+            explanation=None, claims=None, content_harm=None, rhetorical_postures=None, screenshot_transcripts=None)
+    def ask(payload, images):
+        asked.append(dict(payload['source_passages']))
+        if len(asked) == 1:
+            initial = [p['text'] for p in asked[0].values() if p['url'] == URL]
+            assert initial and all(x in raw and len(x) <= 350 for x in initial)
+            return decision('research', ['Find another city record'])
+        assert all(k in asked[1] and asked[1][k] == v for k, v in asked[0].items())
+        assert any(p['url'] == doc2.url for p in asked[1].values())
+        return decision('approve', [])
+    result = card_review._inspect(body, draft, store, ask=ask, load_images=lambda _: [],
+                                  research=lambda _: EvidenceBundle(documents=[doc2]), initial_documents=[doc1])
+    assert card_review.valid_final_review(body, result)
+
+
+def test_guard_ignores_only_prior_orphan_and_rejects_new_orphan_or_reorder(saved):
+    _, body, _, _, fact = saved
+    orphan = EvidenceQuote(claim_index=0, source_url=SOURCE, quote='A pre-existing misplaced passage.')
+    prior = fact.model_copy(update={'evidence_quotes': [*fact.evidence_quotes, orphan]})
+    clean = fact.model_copy(deep=True)
+    assert recovery.allow_research_revision(body, prior, receipt(body, clean, clean), {0})
+    contaminated = clean.model_copy(update={'evidence_quotes': [*clean.evidence_quotes, orphan]})
+    assert not recovery.allow_research_revision(body, prior, receipt(body, contaminated, contaminated), {0})
+    reordered = clean.model_copy(update={'claims': list(reversed(clean.claims))})
+    assert not recovery.allow_research_revision(body, prior, receipt(body, reordered, reordered), {0})
+
+
+@pytest.mark.parametrize('rejected_outcome', ['supported', 'private_intent'])
+def test_sol_rejects_one_amendment_without_blocking_accepted_sibling(monkeypatch, saved, rejected_outcome):
+    from types import SimpleNamespace
+    store, original_body, _, _, fact = saved
+    body = original_body.model_copy(update={'text': original_body.text + ' The station opened in 2012.'})
+    store.observe([body])
+    prior_data = fact.model_dump()
+    prior_data['claims'].append({'claim': 'The station opened in 2012.', 'verdict': 'unverifiable',
+                                 'explanation': 'The station year remains unverified.', 'source_urls': []})
+    prior_data['claim_research'].append(ClaimResearch(claim_index=2, status='inconclusive',
+        query='Station opening records', sources_reviewed=1).model_dump())
+    prior = FactReview.model_validate(prior_data)
+    key = 'fixture:partial-rejection:975'
+    assert seed_historical_result(store, store.claim_many([key])[key], prior, 'sourced-review')
+    store.remember(body, key, refresh=True)
+    generation = store.lookup(body)[1].generation
+    draft = repaired(prior).model_dump()
+    if rejected_outcome == 'supported':
+        draft['claims'][2].update(verdict='supported', explanation='An asserted result.', source_urls=[URL])
+        draft['evidence_quotes'].append(EvidenceQuote(claim_index=2, source_url=URL, quote=PASSAGE).model_dump())
+        draft['claim_research'][1].update(status='concluded')
+    else:
+        draft['claims'][2].update(explanation='A claim about private intent remains unresolved.')
+    proposal = FactReview.model_validate(draft)
+    monkeypatch.setattr(recovery, '_research', lambda *args: recovery.Assessed(
+        draft=proposal, outcomes={0: 'disputed', 2: rejected_outcome}, materials={0: [URL]}))
+    session = SimpleNamespace(docs=[], store=store)
+    original = prior.claims[2]
+    calls = []
+    class Editor:
+        def ask(self, payload, images):
+            calls.append(payload)
+            revision = card_review.ClaimRevision(assertion=original.claim, excerpt=original.claim,
+                evidence_from='text', verdict=original.verdict, explanation=original.explanation, passage_ids=[])
+            return card_review.EditorialDecision(action='revise', queries=[], checked_limits=[], summary=None,
+                explanation=None, claims=[card_review.ClaimSlot(original_index=0, revision=None),
+                card_review.ClaimSlot(original_index=1, revision=None),
+                card_review.ClaimSlot(original_index=2, revision=revision)], content_harm=None,
+                rhetorical_postures=None, screenshot_transcripts=None)
+    result = recovery.process_card(store, session, Editor(), body, key, generation, prior, (0, 2))
+    assert result == {0: 'disputed', 2: 'insufficient_record'} and len(calls) == 1
+    published = store.lookup(body)[1].value
+    assert published.claims[0].verdict == 'disputed' and published.claims[2] == prior.claims[2]
+    assert next(n for n in published.claim_research if n.claim_index == 2) == prior.claim_research[1]
+    assert published.pending_research() == {} and card_review.valid_final_review(body, published)
+
+
+def test_non_exact_restore_does_not_copy_prior_note(saved):
+    store, body, _, _, prior = saved
+    proposal = repaired(prior)
+    prior_claim = prior.claims[0]
+    revision = card_review.ClaimRevision(assertion=prior_claim.claim, excerpt=prior_claim.claim,
+        evidence_from='text', verdict='unverifiable', explanation='A changed limit.', passage_ids=[])
+    decision = card_review.EditorialDecision(action='revise', queries=[], checked_limits=[], summary=None,
+        explanation=None, claims=[card_review.ClaimSlot(original_index=0, revision=revision),
+        card_review.ClaimSlot(original_index=1, revision=None)], content_harm=None,
+        rhetorical_postures=None, screenshot_transcripts=None)
+    updated, _ = card_review._apply(body, proposal, decision, card_review._catalog(proposal, [], []), prior)
+    assert updated.pending_research() == {0: prior_claim.claim}
+    assert all(note.claim_index != 0 for note in updated.claim_research)
+
+
+def test_new_conclusive_evidence_supersedes_inconclusive_source_and_preserves_history(monkeypatch, saved):
+    from types import SimpleNamespace
+    store, body, _, _, fact = saved
+    old_url = 'https://records.example.org/old-inconclusive'
+    old_quote = 'The historic source did not determine when the bridge opened.'
+    data = fact.model_dump()
+    data['claims'][0]['source_urls'] = [old_url]
+    data['sources'].append(Source(url=old_url, title='Earlier inconclusive record').model_dump())
+    data['evidence_quotes'].append(EvidenceQuote(claim_index=0, source_url=old_url, quote=old_quote).model_dump())
+    data['evidence_audit'].append(EvidenceAudit(url=old_url, retrieved_at='2026-11-26', kind='page',
+        content_sha256=hashlib.sha256(old_quote.encode()).hexdigest()).model_dump())
+    prior = FactReview.model_validate(data)
+    key = 'fixture:replace-inconclusive:975'
+    assert seed_historical_result(store, store.claim_many([key])[key], prior, 'sourced-review')
+    store.remember(body, key, refresh=True)
+    generation = store.lookup(body)[1].generation
+    data = repaired(prior).model_dump()
+    data['evidence_quotes'] = [q for q in data['evidence_quotes'] if q['source_url'] != old_url]
+    data['evidence_audit'] = [a for a in data['evidence_audit'] if a['url'] != old_url]
+    data['sources'] = [s for s in data['sources'] if s['url'] != old_url]
+    proposal = FactReview.model_validate(data)
+    monkeypatch.setattr(recovery, '_research', lambda *args: recovery.Assessed(
+        draft=proposal, outcomes={0: 'disputed'}, materials={0: [URL]}))
+    class Editor:
+        def ask(self, payload, images):
+            return card_review.EditorialDecision(action='approve', queries=[], checked_limits=[], summary=None,
+                explanation=None, claims=None, content_harm=None, rhetorical_postures=None, screenshot_transcripts=None)
+    result = recovery.process_card(store, SimpleNamespace(docs=[], store=store), Editor(),
+                                   body, key, generation, prior, (0,))
+    assert result[0] == 'disputed'
+    published = store.lookup(body)[1].value
+    assert published.claims[0].source_urls == [URL] and all(s.url != old_url for s in published.sources)
+    assert published.claims[1] == prior.claims[1] and recovery._source_refs(published, 1) == recovery._source_refs(prior, 1)
+    historical = [FactReview.model_validate_json(row['payload']) for row in history(store) if row['result_key'] == key]
+    assert any(old_url in x.claims[0].source_urls and recovery._source_refs(x, 0) == recovery._source_refs(prior, 0) for x in historical)
+
+
+def test_shared_citation_survives_target_replacement_and_keeps_hash(saved):
+    _, body, _, _, fact = saved
+    data = fact.model_dump()
+    data['claims'][0]['source_urls'] = [SOURCE]
+    data['evidence_quotes'].append(EvidenceQuote(claim_index=0, source_url=SOURCE,
+        quote='The old source did not settle the date.').model_dump())
+    prior = FactReview.model_validate(data)
+    data = repaired(prior).model_dump()
+    data['evidence_quotes'] = [q for q in data['evidence_quotes'] if not (q['claim_index'] == 0 and q['source_url'] == SOURCE)]
+    proposal = FactReview.model_validate(data)
+    assert recovery.allow_research_revision(body, prior, receipt(body, proposal, proposal), {0})
+    altered = proposal.model_copy(update={'evidence_audit': [a.model_copy(update={'content_sha256': 'f' * 64})
+              if a.url == SOURCE else a for a in proposal.evidence_audit]})
+    assert not recovery.allow_research_revision(body, prior, receipt(body, altered, altered), {0})
+    incomplete = prior.model_copy(deep=True)
+    incomplete.claims[0] = incomplete.claims[0].model_copy(update={'source_urls': []})
+    incomplete.evidence_quotes = [q for q in incomplete.evidence_quotes if q.claim_index != 0]
+    assert not recovery.allow_research_revision(body, prior, receipt(body, incomplete, incomplete), {0})

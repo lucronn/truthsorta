@@ -298,7 +298,7 @@ def test_elapsed_election_prediction_requires_results_but_preserves_endorsement(
     assert metrics['reasons'][1] == 'insufficient_record' and result.claims[1].verdict == 'unverifiable'
     assert result.claims[1].claim == claim and 'endorsement is documented' in result.claims[1].explanation
     assert 'election date has passed' in result.claims[1].explanation
-    result_quote = 'The author endorsed Alice; official 2026 election returns show Alice lost the race.'
+    result_quote = 'The author endorsed Alice; official 2026 U.S. election returns show Alice lost the race.'
     election_doc = doc.model_copy(update={'text': result_quote})
     answer = terra.Answer(claim_index=1, verdict='mixed', source_id='c1s0', passage_id='c1s0p0', quote=result_quote,
         reason=None, explanation='The endorsement occurred, but official returns show Alice lost.')
@@ -399,6 +399,9 @@ def test_bad_additional_citation_rejects_whole_claim(monkeypatch):
 
 def test_multiple_citations_from_one_page_share_one_audit(monkeypatch):
     body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'Advance and second estimates were released in October and November 2026.'})
+    fact = fact.model_copy(update={'claims': claims})
     content = 'October 30, 2026. Advance estimate released.\nNovember 26, 2026. Second estimate released.'
     doc = doc.model_copy(update={'text': content})
     answer = terra.Answer(claim_index=1, verdict='supported', reason=None, source_id='c1s0', passage_id='c1s0p0',
@@ -496,3 +499,122 @@ def test_harm_finding_protects_prior_same_url_hash(monkeypatch):
     monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[row(1, 'c1s0')]), set()))
     result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
     assert result is fact and metrics['statuses'][1] == 'invalid_response'
+
+
+def test_absolute_no_problems_is_not_supported_by_limited_initial_checks(monkeypatch):
+    body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'The Army completed the detonation without problems.'})
+    fact = fact.model_copy(update={'claims': claims})
+    quote = 'Initial checks showed no secondary explosions or infrastructure damage.'
+    doc = doc.model_copy(update={'text': quote})
+    answer = terra.Answer(claim_index=1, verdict='supported', reason=None, source_id='c1s0', passage_id='c1s0p0',
+        quote=quote, explanation='Initial checks found no secondary explosions; these checks do not cover every conceivable problem.')
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'inconclusive' and metrics['reasons'][1] == 'insufficient_record'
+    assert result.claims[1].verdict == 'unverifiable' and 'no problems of any kind' in result.claims[1].explanation
+    assert result.claims[0] == fact.claims[0]
+
+
+def test_different_cutter_class_does_not_dispute_first_of_its_kind(monkeypatch):
+    body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'The Arctic Security Cutters were the first ships of their kind bought in 40 years.'})
+    fact = fact.model_copy(update={'claims': claims})
+    prior = 'A 2019 contract funded the first new heavy Polar Security Cutter in over forty years.'
+    doc = doc.model_copy(update={'text': prior})
+    answer = terra.Answer(claim_index=1, verdict='disputed', reason=None, source_id='c1s0', passage_id='c1s0p0',
+        quote=prior, explanation='A 2019 heavy Polar Security Cutter contract preceded the Arctic Security Cutters.')
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'inconclusive' and result.claims[1].verdict == 'unverifiable'
+    assert 'different class' in result.claims[1].explanation
+
+
+def test_explicit_partial_scope_never_produces_a_conclusive_verdict(monkeypatch):
+    body, fact, cfg, doc = setup()
+    answer = row(1, 'c1s0').model_copy(update={'scope_assessment': 'partial'})
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'inconclusive' and result.claims[1].verdict == 'unverifiable'
+    assert 'scope_assessment' in terra.Answers.model_json_schema()['$defs']['Answer']['required']
+
+
+def test_2031_tournament_title_cannot_repair_inadequate_2026_quote(monkeypatch):
+    body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'The 2031 FIFA Women’s World Cup will take place in the United States.'})
+    fact = fact.model_copy(update={'claims': claims})
+    wrong = 'similar to this summer’s men’s tournament that Mexico and Canada also hosted.'
+    right = 'Matches for the 2031 Women’s World Cup will be played at 14 American stadiums, four Mexican stadiums, and one Costa Rican and one Jamaican stadium each.'
+    doc = doc.model_copy(update={'title': '2031 Women’s World Cup United States', 'text': wrong + '\n' + right})
+    def answer(quote):
+        return terra.Answer(claim_index=1, verdict='supported', reason=None, source_id='c1s0', passage_id='c1s0p0',
+                            quote=quote, explanation='The tournament includes games on American soil.')
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer(wrong)]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'inconclusive' and result.claims[1].verdict == 'unverifiable'
+    assert 'claimed year' in result.claims[1].explanation
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer(right)]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'resolved' and result.evidence_quotes[-1].quote == right
+
+
+def test_named_subject_cannot_be_replaced_by_similarly_named_person(monkeypatch):
+    body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'Alice Johnson was elected mayor.'})
+    fact = fact.model_copy(update={'claims': claims})
+    quote = 'Bob Johnson was elected mayor in the local election.'
+    doc = doc.model_copy(update={'title': 'Alice Johnson candidate', 'text': quote})
+    answer = terra.Answer(claim_index=1, verdict='supported', reason=None, source_id='c1s0', passage_id='c1s0p0',
+                         quote=quote, explanation='Johnson was elected mayor.')
+    monkeypatch.setattr(terra, 'request_openai', lambda *a, **kw: (terra.Answers(claims=[answer]), set()))
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert metrics['statuses'][1] == 'inconclusive' and 'different named subject' in result.claims[1].explanation
+
+
+def test_decisive_date_and_event_may_be_in_separate_citations():
+    claim = 'The 2031 FIFA Women’s World Cup will take place in the United States.'
+    assert terra._citation_gap(claim, 'supported', ['The 2031 Women’s World Cup will take place.',
+                                                    'Matches will be played in American stadiums.']) is None
+    assert terra._citation_gap(claim, 'supported', ['The 2031 World Cup will take place in the United States.']) is not None
+
+
+def test_guard_permits_rounded_and_derived_quantities():
+    assert terra._citation_gap('The candidate received about 6.4 million votes in Texas.', 'supported',
+                               ['The Texas tally was 6,393,597 votes.']) is None
+    assert terra._citation_gap('She served 12 years as attorney general.', 'supported',
+                               ['She served as attorney general from 2011 to 2023.']) is None
+
+
+def test_lexical_guard_distinguishes_us_pronoun_and_titles():
+    assert terra._citation_gap('The 2031 tournament is in the U.S.', 'supported',
+                               ['The 2031 tournament will be held near us.']) is not None
+    assert terra._citation_gap('The 2031 tournament is in the U.S.', 'supported',
+                               ['The 2031 tournament is in the US.']) is None
+    assert terra._citation_gap('Rob Sand was elected governor.', 'supported',
+                               ['Governor Sand won the election.']) is None
+    assert terra._citation_gap('The 2031 women’s tournament is in the United States.', 'disputed',
+                               ['The event is exclusively in Canada.']) is None
+
+
+def test_citation_gap_gets_one_bounded_retry_with_available_passage(monkeypatch):
+    body, fact, cfg, doc = setup()
+    claims = list(fact.claims)
+    claims[1] = claims[1].model_copy(update={'claim': 'The 2031 Women’s World Cup will take place in the United States.'})
+    fact = fact.model_copy(update={'claims': claims})
+    wrong = 'The men’s tournament was hosted in Mexico and Canada.'
+    right = 'The 2031 Women’s World Cup will be played at American stadiums.'
+    doc = doc.model_copy(update={'text': wrong + '\n' + right})
+    calls = []
+    def request(instructions, payload, images, model, **kwargs):
+        calls.append(payload)
+        quote = right if 'citation_feedback' in payload else wrong
+        return terra.Answers(claims=[terra.Answer(claim_index=1, verdict='supported', reason=None,
+            source_id='c1s0', passage_id='c1s0p0', quote=quote, explanation='The tournament has American matches.')]), set()
+    monkeypatch.setattr(terra, 'request_openai', request)
+    result, metrics = terra.resolve_claims(body, fact, {1: EvidenceBundle(documents=[doc])}, cfg=cfg)
+    assert len(calls) == 2 and calls[1]['citation_feedback'][1]
+    assert metrics['statuses'][1] == 'resolved' and result.evidence_quotes[-1].quote == right

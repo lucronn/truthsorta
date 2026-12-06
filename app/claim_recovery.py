@@ -23,7 +23,7 @@ from .review_quota import QUOTA_CODES, QuotaError
 from .review_registry import input_key
 
 
-POLICY = "terra-claim-research-v3"
+POLICY = "terra-claim-research-v5"
 FACTUAL = {"supported", "mixed", "disputed"}
 LIMITS = {"future_outcome", "private_intent", "missing_scope", "insufficient_record"}
 
@@ -182,12 +182,18 @@ def _research(store, session, body, fact, indexes, epoch):
 
 
 def _source_refs(fact, index):
-    return {(q.source_url, q.quote) for q in fact.evidence_quotes if q.claim_index == index}
+    return {(q.source_url, q.quote) for q in fact.evidence_quotes
+            if q.claim_index == index and q.source_url in fact.claims[index].source_urls}
 
 
 def allow_research_revision(body, prior, revised, indexes):
     """Each original assertion must survive. Pre-existing sourced verdicts retain their evidence."""
     if not valid_final_review(body, revised) or len(prior.claims) != len(revised.claims):
+        return False
+    if any(claim_identity(body, prior, i) != claim_identity(body, revised, i) for i in range(len(prior.claims))):
+        return False
+    if any(q.claim_index >= len(revised.claims) or q.source_url not in revised.claims[q.claim_index].source_urls
+           for q in revised.evidence_quotes):
         return False
     new_positions = {claim_identity(body, revised, i): i for i in range(len(revised.claims))}
     public = post_claim_indices(body, revised)
@@ -195,15 +201,31 @@ def allow_research_revision(body, prior, revised, indexes):
         return False
     prior_audits = {a.url: a.content_sha256 for a in prior.evidence_audit if a.content_sha256}
     audits = {a.url: a.content_sha256 for a in revised.evidence_audit if a.content_sha256}
+    # Only a targeted, previously unresolved finding that is now conclusively
+    # sourced may supersede its old inconclusive citations. Preserve hashes for
+    # every old source still in use, and for all untouched claims and findings.
+    replaceable = {i for i, old in enumerate(prior.claims)
+                   if i in indexes and old.verdict == "unverifiable" and revised.claims[i].verdict in FACTUAL}
+    protected_urls = {u for i, claim in enumerate(prior.claims) if i not in replaceable for u in claim.source_urls}
+    protected_urls.update(u for finding in prior.content_harm.findings for u in finding.source_urls)
+    prior_urls = {u for claim in prior.claims for u in claim.source_urls}
+    prior_urls.update(u for finding in prior.content_harm.findings for u in finding.source_urls)
+    surviving_urls = {u for claim in revised.claims for u in claim.source_urls}
+    surviving_urls.update(u for finding in revised.content_harm.findings for u in finding.source_urls)
+    if any(audits.get(url) != prior_audits[url] for url in prior_urls & (protected_urls | surviving_urls) if url in prior_audits):
+        return False
     for i, old in enumerate(prior.claims):
         pos = new_positions.get(claim_identity(body, prior, i))
         if pos is None:
             return False
         new = revised.claims[pos]
-        if i not in indexes or old.verdict in FACTUAL:
-            if (old.verdict != new.verdict or not set(old.source_urls) <= set(new.source_urls)
-                    or not _source_refs(prior, i) <= _source_refs(revised, pos)
+        if i not in replaceable:
+            if (not _source_refs(prior, i) <= _source_refs(revised, pos)
+                    or not set(old.source_urls) <= set(new.source_urls)
                     or any(audits.get(url) != prior_audits[url] for url in old.source_urls if url in prior_audits)):
+                return False
+        if i not in indexes or old.verdict in FACTUAL:
+            if old.verdict != new.verdict:
                 return False
         elif new.verdict in FACTUAL:
             quoted = {url for url, text in _source_refs(revised, pos) if len(text.strip()) >= 10}
@@ -265,22 +287,34 @@ def process_card(store, session, editor, body, key, generation, fact, indexes, *
         return outcomes
 
     prior = presidential_verdict(body, fact)
+    from .claim_research_legacy import prepare_editor_evidence
+    hydrated, initial_documents, legacy = prepare_editor_evidence(
+        body, checked.draft, session, max_fetches=8 if session is not None else 0)
+    if legacy['unresolved_sources']:
+        return OutcomeMap({i: 'retry' if i in eligible else outcome for i, outcome in outcomes.items()},
+                          'evidence_unavailable', 60)
     amendment = {"policy": POLICY, "original_claim_indexes": sorted(eligible),
                  "outcomes": checked.outcomes, "documents_examined": checked.materials,
                  "citation_context": checked.citation_context,
+                 "legacy_evidence": legacy,
+                 "original_target_findings": {i: prior.claims[i].model_dump() for i in sorted(eligible)},
                  "instruction": "Review this amendment to a published card. Check that each cited passage "
                  "actually establishes the speaker, event, date, population and scope. Retain every existing "
                  "assertion verbatim, including scope and qualifiers. Leave settled verdicts and their "
                  "sources, quotes and audits intact. Check the cited passages in their supplied document context. "
                  "When revising, keep each existing original_index and its wording. Request another search only "
                  "if it can materially change a claim. A statement of intent does not establish its outcome. "
-                 "Where evidence falls short, describe the specific limit. Approve sound work as-is."}
-    final = finalize_card(body, checked.draft, store, ask=editor.ask if editor is not None else None,
+                 "Where a proposed change overstates the evidence, restore that claim's original finding "
+                 "and retain other independently supported amendments. Partial approval is allowed. "
+                 "Use only supplied real source passages for citations. Where evidence falls short, describe "
+                 "the specific limit. Approve sound work as-is."}
+    final = finalize_card(body, hydrated, store, ask=editor.ask if editor is not None else None,
                           load_images=lambda subject: archive_images(store, subject), amendment=amendment,
                           research=(lambda queries: _editor_sources(session, queries)) if session is not None else None,
-                          amendment_check=lambda result: allow_research_revision(body, prior, result, eligible))
+                          amendment_check=lambda result: allow_research_revision(body, prior, result, eligible),
+                          initial_documents=initial_documents, restoration_prior=prior)
     if (not allow_research_revision(body, prior, final, eligible) or
-            final.final_review.draft_hash != content_hash(checked.draft)):
+            final.final_review.draft_hash != content_hash(hydrated)):
         return {i: "retry" if i in eligible else outcome for i, outcome in outcomes.items()}
     if not store.publish_supplement(body, key, generation, final):
         return stale
@@ -289,6 +323,11 @@ def process_card(store, session, editor, body, key, generation, fact, indexes, *
         new = final.claims[positions[claim_identity(body, prior, i)]]
         if new.verdict in FACTUAL:
             outcomes[i] = new.verdict
+        elif new != hydrated.claims[i] and outcomes[i] in FACTUAL | LIMITS:
+            # Sol changed or rejected the proposed finding. Do not report the
+            # discarded model's specific reason as independently approved.
+            final_note = next((n for n in final.claim_research if n.claim_index == positions[claim_identity(body, prior, i)]), None)
+            outcomes[i] = "insufficient_record" if final_note and final_note.status == "inconclusive" else "retry"
         elif outcomes[i] in FACTUAL:
             outcomes[i] = "insufficient_record"
     return outcomes
