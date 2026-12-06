@@ -3,7 +3,9 @@ import {expect, type Locator} from '@playwright/test';
 export async function expectCardRatings(card: Locator, score: string, verdict: string) {
   await expect(card.getByTestId('harm-meter')).toHaveCount(1);
   await expect(card.getByTestId('harm-meter')).toContainText(score);
-  await expect(card.locator('.fact-badge')).toHaveText(verdict);
+  const ratings = card.getByRole('group', {name: 'Harm and factuality ratings'});
+  await expect(ratings.getByTestId('harm-meter')).toHaveAccessibleName(new RegExp(`Factuality: ${verdict}`));
+  await expect(ratings.locator('.fact-badge')).toHaveText(verdict);
   const factuality = card.getByRole('button', {name: `Factuality: ${verdict}. View fact check and sources`});
   await expect(factuality).toBeVisible();
   await expect(factuality).toContainText('Factuality:', {useInnerText: true});

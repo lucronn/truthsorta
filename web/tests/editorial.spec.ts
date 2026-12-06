@@ -202,7 +202,7 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   expect((await concealedDownload).suggestedFilename()).toBe('truthsorta-501.png');
   const concealedText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' ').replace(/\s+/g, ' '));
   expect(concealedText).toContain(posts[0].content_text);
-  expect(concealedText).not.toMatch(/Harm score|68\/100|White Jesus|The Actual Truth/i);
+  expect(concealedText).not.toMatch(/Harm score|Factuality:|68\/100|White Jesus|The Actual Truth/i);
   const slider = cards.getByRole('slider', {name: 'Guess the harm level'});
   await slider.press('End');
   await slider.press('ArrowLeft');

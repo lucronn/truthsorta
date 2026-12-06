@@ -1,6 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ImageDown } from 'lucide-react';
-import { CardFacts } from './Assessment';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
@@ -88,10 +87,7 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
 }) {
   const review = entry?.result;
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
-    {review && <>
-      <CardFacts item={card.item} entry={entry} pravda={card.ranking === 'untruthful'} onOpen={onOpen} />
-      <CardTeaching review={review} />
-    </>}
+    {review && <CardTeaching review={review} />}
     <div className="rank-card-footer">
       {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}>Review &amp; sources</button>}
       <CardShareImage {...card} review={review} />
