@@ -59,7 +59,8 @@ def test_all_reader_routes_use_current_claim_evidence_without_changing_the_cache
     ]
     for record in records:
         assert record["fact_check"]["summary"] == finding
-        assert "1 supported" in record["fact_check"]["explanation"] and "1 unverified" in record["fact_check"]["explanation"]
+        assert "1 supported" in record["fact_check"]["explanation"]
+        assert "1 with insufficient public data" in record["fact_check"]["explanation"]
         assert record["fact_check"]["checked_at"] == fact.checked_at
         assert record["harm_composition"]["evidence_status"] == "gaps"
         assert record["content_harm"]["score"] == fact.content_harm.score

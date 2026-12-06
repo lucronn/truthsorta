@@ -198,7 +198,10 @@ def get_review_settings(*, vision: bool = False) -> ReviewSettings:
     if provider not in {"agent", "gemini_free", "openrouter_free"} or (provider != "agent" and model not in allowed):
         raise ServiceError("configuration_error")
     if provider == "agent":
-        model = get_settings().model
+        agent = get_settings()
+        return ReviewSettings("agent", agent.model, agent.api_key, os.environ.get("FACTCHECK_API_KEY", "").strip(),
+                              _number("REVIEW_OPENAI_DAILY_LIMIT", 0, 0, 100, integer=True),
+                              _number("REVIEW_REQUESTS_PER_MINUTE", 30, 1, 120, integer=True))
     key_name = "REVIEW_OPENROUTER_API_KEY" if provider == "openrouter_free" else "REVIEW_GEMINI_API_KEY"
     return ReviewSettings(provider, model, os.environ.get(key_name, "").strip(),
                           os.environ.get("FACTCHECK_API_KEY", "").strip(),

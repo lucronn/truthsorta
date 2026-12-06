@@ -16,7 +16,7 @@ from app.review_registry import input_key
 from app.settings import get_review_settings
 from test_free_review import free_provider
 from test_images import PNG_URL
-from test_reader import detailed_harm
+from test_reader import detailed_harm, direct_scopes
 
 
 @pytest.fixture
@@ -46,7 +46,8 @@ def batch_provider(monkeypatch):
         for index, item in enumerate(payload["items"]):
             if planning:
                 value = {"claims": ["Apollo 11 landed in 1969."], "queries": ([f"query {index}-{i}" for i in range(4)] if options.get("distinct_queries") else ["NASA Apollo 11 date"]),
-                         "no_verifiable_claim": False, "needs_context": False, "coverage_note": ""}
+                         "no_verifiable_claim": False, "needs_context": False, "coverage_note": "",
+                         "scope_tests": direct_scopes(["Apollo 11 landed in 1969."]), **options.get("contextual", {})}
             else:
                 value = {"summary": "A historical statement.", "verdict": "supported", "explanation": "NASA records the date.",
                          "claims": [{"claim_index": 0, "verdict": "supported", "evidence_basis": "direct_support",

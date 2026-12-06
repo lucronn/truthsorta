@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, main, review
+from app import agent, main, openai_review_fallback, review
 from app.errors import ServiceError
 from app.review_models import FactReview, ReviewRequest
 from app.review_registry import ReviewRegistry, input_key
@@ -37,30 +37,71 @@ def fact_content(**overrides):
             "sources": [{"url": SOURCE, "title": "NASA source"}], "content_harm": detailed_harm(score=0), **overrides}
 
 
+def direct_scopes(claims):
+    return [{"claim_index": i, "metric": "Date of the recorded event", "group": "The named subject",
+             "timeframe": "The year in the assertion", "premise": "The passage dates a particular event.",
+             "baseline_query": None, "counter_query": None} for i in range(len(claims))]
+
+
 def response_body(data=None, sources=None):
+    data = data or fact_content()
+    if "queries" in data or ("sources" in data and "content_harm" in data):
+        data = {"scope_tests": direct_scopes(data["claims"]), **data}
     return {"status": "completed", "output": [
         {"type": "web_search_call", "status": "completed", "action": {"type": "search", "sources": sources if sources is not None else [{"url": SOURCE}]}},
-        {"type": "message", "content": [{"type": "output_text", "text": json.dumps(data or fact_content()), "annotations": []}]},
+        {"type": "message", "content": [{"type": "output_text", "text": json.dumps(data), "annotations": []}]},
     ]}
+
+
+def hosted_provider(monkeypatch, result=None, revise=None):
+    """Exercise the public Responses transport and actual passage-ID resolution offline."""
+    from app import free_review
+    from app.evidence import EvidenceBundle, EvidenceDocument
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        payload = json.loads(request.content)
+        content = payload["input"][0]["content"]
+        item = json.loads(content[0]["text"])
+        text = item.get("item", item)["text"]
+        images = any(part["type"] == "input_image" for part in content)
+        data = result if result is not None else fact_content(content_harm=detailed_harm(text, images))
+        form = payload["text"]["format"]["name"]
+        if form in {"ReviewPlan", "VisualReviewPlan"}:
+            claims = [claim["claim"] for claim in data["claims"]]
+            wire = {"claims": claims, "scope_tests": direct_scopes(claims),
+                    "queries": ["Historical agency record"] if claims else [],
+                    "no_verifiable_claim": not claims, "needs_context": False, "coverage_note": ""}
+            if form == "VisualReviewPlan":
+                wire["screenshot_transcripts"] = [{"image_index": 0, "speaker": "@fixture_author",
+                                                   "text": "Apollo 11 landed in July 1969.", "uncertain": False}]
+        else:
+            assert form == "GroundedReview"
+            bases = {"disputed": "direct_contradiction", "supported": "direct_support", "mixed": "conflicting_evidence",
+                     "unverifiable": "no_evidence", "opinion": "nonfactual", "satire": "nonfactual"}
+            wire = {"summary": data["summary"], "verdict": data["verdict"], "explanation": data["explanation"],
+                    "claims": [{"claim_index": i, "verdict": claim["verdict"], "explanation": claim["explanation"],
+                                "evidence_basis": bases[claim["verdict"]],
+                                "evidence_ids": ["S1P1"] if claim["source_urls"] else []}
+                               for i, claim in enumerate(data["claims"])],
+                    "content_harm": {k: v for k, v in data["content_harm"].items() if k not in {"level", "categories"}},
+                    "rhetorical_postures": data.get("rhetorical_postures") or []}
+        envelope = {"status": "completed", "output": [{"type": "message", "content":
+                    [{"type": "output_text", "text": json.dumps(wire), "annotations": []}]}]}
+        if revise:
+            revise(form, envelope)
+        return httpx.Response(200, json=envelope)
+
+    monkeypatch.setattr(openai_review_fallback, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
+    monkeypatch.setattr(free_review, "retrieve", lambda queries: EvidenceBundle(documents=[EvidenceDocument(
+        url=SOURCE, title="Agency record", text="The agency records the date of the event in this fixture.", retrieved_at="2026-11-26")]))
+    return calls
 
 
 @pytest.fixture
 def source_provider(monkeypatch):
-    calls = []
-    def handle(request):
-        calls.append(request)
-        payload = json.loads(request.content)
-        images = any(p["type"] == "input_image" for p in payload["input"][0]["content"])
-        text = json.loads(payload["input"][0]["content"][0]["text"])["text"]
-        data = fact_content(content_harm=detailed_harm(text, images))
-        if images:
-            data["screenshot_transcripts"] = [{
-                "image_index": 0, "speaker": "@fixture_author", "text": "Apollo 11 landed in July 1969.",
-                "uncertain": False,
-            }]
-        return httpx.Response(200, json=response_body(data))
-    monkeypatch.setattr(review, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
-    return calls
+    return hosted_provider(monkeypatch)
 
 
 def test_feed_filters_authors_reposts_and_preserves_cursor(monkeypatch):
@@ -117,12 +158,13 @@ def test_direct_provider_receives_presidential_rule_and_factual_schema(source_pr
                          context="Author: @realDonaldTrump. Posted: 2026-11-26T00:00:00Z. ")
     ReviewRegistry().observe([body])
     assert review.fact_review(body).verdict == "supported"
-    payload = json.loads(source_provider[0].content)
+    plan, payload = [json.loads(request.content) for request in source_provider]
+    assert "tools" not in plan and "scope_tests" in plan["text"]["format"]["schema"]["required"]
     assert "PRESIDENTIAL POSTS" in payload["instructions"]
-    assert json.loads(payload["input"][0]["content"][0]["text"])["presidential_post"] is True
+    assert json.loads(payload["input"][0]["content"][0]["text"])["item"]["presidential_post"] is True
     schema = payload["text"]["format"]["schema"]
     assert "satire" not in schema["properties"]["verdict"]["enum"]
-    assert "opinion" not in schema["$defs"]["SourcedClaim"]["properties"]["verdict"]["enum"]
+    assert "opinion" not in schema["$defs"]["GroundedClaim"]["properties"]["verdict"]["enum"]
 
 
 def test_hundred_comment_limit_before_scoring(monkeypatch, provider):
@@ -157,7 +199,7 @@ def test_review_reuses_text_harm_and_sources(provider, source_provider, monkeypa
     second = api.post("/review", json={"text": "same"}).json()
     assert second["fact_check"]["cached"]
     assert first["fact_check"]["checked_at"] == second["fact_check"]["checked_at"]
-    assert len(provider) == len(source_provider) == 1
+    assert len(provider) == 1 and len(source_provider) == 2
 
 
 def test_responses_request_images_and_controls(source_provider):
@@ -168,9 +210,9 @@ def test_responses_request_images_and_controls(source_provider):
     assert request.url.path == "/v1/responses"
     assert body["model"] == "gpt-6.1-terra" and not body["store"]
     assert body["reasoning"] == {"effort": "none"}
-    assert body["tools"][0]["type"] == "web_search"
+    assert "tools" not in body and body["text"]["format"]["name"] == "VisualReviewPlan"
     assert body["text"]["format"]["strict"] is True
-    assert body["include"] == ["web_search_call.action.sources"]
+    assert "scope_tests" in body["text"]["format"]["schema"]["required"]
     assert body["input"][0]["content"][1]["type"] == "input_image"
     assert data.fact_check.images_included == 1
     assert data.fact_check.screenshot_transcripts[0].speaker == "@fixture_author"
@@ -180,26 +222,32 @@ def test_responses_request_images_and_controls(source_provider):
 @pytest.mark.parametrize("case", ["invented", "missing_claim_source", "missing_overall_source", "unsafe_url", "image_not_assessed", "incomplete", "refusal"])
 def test_invalid_evidence_is_not_cached(monkeypatch, case, tmp_path):
     data = fact_content()
-    body = response_body(data)
     request = ReviewRequest(text="claim")
-    if case == "invented":
-        body["output"][0]["action"]["sources"] = []
-    elif case == "missing_claim_source":
+    if case == "missing_claim_source":
         data["claims"][0]["source_urls"] = []
-        body = response_body(data)
-    elif case == "missing_overall_source":
-        data.update(claims=[], sources=[])
-        body = response_body(data)
-    elif case == "unsafe_url":
-        data["sources"][0]["url"] = "javascript:alert(1)"
-        body = response_body(data)
     elif case == "image_not_assessed":
         request = ReviewRequest(text="claim", image_urls=["https://example.com/p.png"])
-    elif case == "incomplete":
-        body["status"] = "incomplete"
-    elif case == "refusal":
-        body["output"][1]["content"] = [{"type": "refusal", "refusal": "private"}]
-    monkeypatch.setattr(review, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)), **kw))
+
+    def revise(form, envelope):
+        if form != "GroundedReview":
+            return
+        part = envelope["output"][0]["content"][0]
+        wire = json.loads(part["text"])
+        if case == "invented":
+            wire["claims"][0]["evidence_ids"] = ["S99P1"]
+        elif case == "missing_overall_source":
+            wire["claims"] = []
+        elif case == "unsafe_url":
+            harm = detailed_harm("claim")
+            harm["findings"][0]["source_urls"] = ["javascript:alert(1)"]
+            wire["content_harm"] = {k: v for k, v in harm.items() if k not in {"level", "categories"}}
+        elif case == "incomplete":
+            envelope["status"] = "incomplete"
+        elif case == "refusal":
+            envelope["output"][0]["content"] = [{"type": "refusal", "refusal": "private"}]
+        part["text"] = json.dumps(wire)
+
+    hosted_provider(monkeypatch, data, revise)
     with pytest.raises(ServiceError):
         review.fact_review(request)
     from app.cache import ResultCache
@@ -209,9 +257,9 @@ def test_invalid_evidence_is_not_cached(monkeypatch, case, tmp_path):
 
 
 def test_opinion_without_search_is_not_externally_verified(monkeypatch):
-    body = response_body(fact_content(verdict="opinion", claims=[], sources=[]))
-    body["output"] = body["output"][1:]
-    monkeypatch.setattr(review, "_http_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)), **kw))
+    from app import free_review
+    hosted_provider(monkeypatch, fact_content(verdict="opinion", claims=[], sources=[]))
+    monkeypatch.setattr(free_review, "retrieve", lambda *a: pytest.fail("An opinion triggered source research"))
     result = review.fact_review(ReviewRequest(text="I love this"))
     assert result.verdict == "opinion" and not result.sources_checked
     assert result.verification_method == "no_external_evidence"
@@ -222,7 +270,7 @@ def test_failure_preserves_harm_and_does_not_fake_image_score(monkeypatch, provi
     def fail(**kw):
         calls.append(1)
         return httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503, text="private")), **kw)
-    monkeypatch.setattr(review, "_http_client", fail)
+    monkeypatch.setattr(openai_review_fallback, "_http_client", fail)
     for _ in range(2):
         result = review.review_item(ReviewRequest(text="text"))
         assert result.harm.engine == "heuristic" and result.error_code == "agent_failed" and result.fact_check is None

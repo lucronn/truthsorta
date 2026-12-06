@@ -11,10 +11,22 @@ class ProviderInputError(ServiceError):
         super().__init__("review_provider_ineligible")
 
 
+def _compact_schema(value):
+    # Pydantic repeats human-readable field names in title annotations. Keep
+    # property names (even a property named "title") and every validation rule.
+    if isinstance(value, dict):
+        return {key: _compact_schema(child) for key, child in value.items()
+                if not (key == "title" and isinstance(child, str))}
+    if isinstance(value, list):
+        return [_compact_schema(child) for child in value]
+    return value
+
+
 def request_body(instruction, payload, images, schema, name, tokens, cfg):
     if len(images) > cfg.max_images:
         raise ProviderInputError()
     content = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    schema = _compact_schema(schema)
     # Conservative estimate, not a tokenizer guarantee. Upstream limits remain
     # authoritative; an oversized prompt is skipped, never silently truncated.
     text_bytes = len((instruction + content + json.dumps(schema, separators=(",", ":"))).encode())

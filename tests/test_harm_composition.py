@@ -149,7 +149,7 @@ def test_existing_paid_results_backfill_without_new_provider_calls(provider, sou
     assert not updated.harm_composition.cached
     reused = review.review_item(body)
     assert reused.harm.cached and reused.harm_composition.cached
-    assert len(provider) == len(source_provider) == 1
+    assert len(provider) == 1 and len(source_provider) == 2
 
 
 def test_transient_flags_do_not_change_derived_identity():

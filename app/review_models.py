@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .images import validate_images
 from .models import HarmLevelName, HarmScore, LimitedText, ReviewHarmCategory, Verdict, StatusID
 from .comment_selection import RelatedComment
+from .contextual_rebuttal import ContextReport, ScopeTest
 
 
 class ReviewRequest(BaseModel):
@@ -61,6 +62,27 @@ class SourcedClaim(BaseModel):
     verdict: Verdict
     explanation: str = Field(min_length=1, max_length=500)
     source_urls: list[str] = Field(max_length=5)
+
+
+class RhetoricalPosture(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    act: Literal[
+        "deny_welcome", "collective_blame", "deny_equal_justice",
+        "targeted_contempt", "name_calling", "provoke_with_insults",
+        "contradict_record", "distort_record", "spread_false_report",
+        "reject_counsel", "claim_unchecked_power", "self_praise", "self_exaltation",
+        "demean_people_in_need", "withhold_basic_needs", "presume_guilt", "judge_without_listening",
+        "promote_violence", "meet_concrete_need", "offer_compassion", "show_mercy", "admit_fault",
+        "give_credit", "seek_peace", "offer_condolences", "take_safety_precaution",
+    ]
+    evidence_from: Literal["text", "image"]
+    excerpt: str = Field(min_length=1, max_length=400)
+    target: str | None = Field(max_length=200)
+    conduct: str = Field(min_length=1, max_length=240)
+    claim_index: int | None = Field(ge=0, le=7)
+
+
+Postures = Annotated[list[RhetoricalPosture], Field(max_length=3)]
 
 
 class HarmFinding(BaseModel):
@@ -169,6 +191,8 @@ class ClaimResearch(BaseModel):
     query: str = Field(min_length=3, max_length=200)
     status: Literal["concluded", "inconclusive", "incomplete"]
     sources_reviewed: int = Field(ge=0, le=12)
+    scope: ScopeTest | None = None
+    rebuttal: ContextReport | None = None
 
 
 class ReviewFallback(BaseModel):
@@ -219,11 +243,37 @@ class FactReview(ReviewContent):
     latency_ms: int = Field(ge=0)
     provider: str | None = None
     fact_check_status: Literal["checked", "no_verifiable_claim", "insufficient_evidence"] | None = None
-    evidence_quotes: list[EvidenceQuote] = Field(default_factory=list, max_length=40)
-    evidence_audit: list[EvidenceAudit] = Field(default_factory=list, max_length=12)
+    # Up to four independently cited contextual findings for each of eight assertions.
+    sources: list[Source] = Field(max_length=44)
+    evidence_quotes: list[EvidenceQuote] = Field(default_factory=list, max_length=72)
+    evidence_audit: list[EvidenceAudit] = Field(default_factory=list, max_length=44)
     claim_research: list[ClaimResearch] = Field(default_factory=list, max_length=8)
+    scope_tests: list[ScopeTest] = Field(default_factory=list, max_length=8)
     review_fallback: ReviewFallback | None = None
     screenshot_transcripts: ScreenshotTranscripts = Field(default_factory=list)
+    # None identifies a saved review made before postures were assessed.
+    rhetorical_postures: Postures | None = None
+
+    @model_validator(mode="after")
+    def contextual_citations(self):
+        for note in self.claim_research:
+            if note.rebuttal is None:
+                continue
+            if note.scope is None or note.scope.claim_index != note.claim_index or not note.scope.missing or note.claim_index >= len(self.claims):
+                raise ValueError("A contextual correction requires the corresponding scope test")
+            claim = self.claims[note.claim_index]
+            report = note.rebuttal
+            disputed = bool(report.counter_context)
+            if (claim.verdict != ("disputed" if disputed else "unverifiable")
+                    or note.status != ("concluded" if disputed else "inconclusive")
+                    or note.sources_reviewed != report.sources_reviewed
+                    or set(claim.source_urls) != {point.source_url for point in report.points}):
+                raise ValueError("The passage verdict must match its cited contextual findings")
+            quotes = {(q.source_url, q.quote) for q in self.evidence_quotes if q.claim_index == note.claim_index}
+            audits = {(a.url, a.content_sha256) for a in self.evidence_audit if a.kind == "page"}
+            if any((p.source_url, p.quote) not in quotes or (p.source_url, p.content_sha256) not in audits for p in report.points):
+                raise ValueError("Contextual evidence must link to a saved source passage")
+        return self
 
     def pending_research(self) -> dict[int, str]:
         inconclusive = {note.claim_index for note in self.claim_research if note.status == "inconclusive"}
@@ -318,6 +368,8 @@ class ChristianObservation(BaseModel):
     scripture: ScriptureReference
     application: str
     fact_source_url: str | None = None
+    conduct: str | None = None
+    primary: bool = False
 
 
 class ChristianAlignment(BaseModel):

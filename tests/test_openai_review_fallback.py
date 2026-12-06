@@ -13,7 +13,7 @@ from app.review_queue import ReviewQueue
 from app.review_registry import ReviewRegistry, input_key
 from app.review_quota import ReviewQuota
 from app.settings import get_openai_review_fallback, get_review_settings
-from test_reader import detailed_harm, fact_content, response_body
+from test_reader import detailed_harm, direct_scopes, fact_content, response_body
 
 URL = "https://www.nps.gov/whho/"
 QUOTE = "White House construction began in 1792 and was completed in 1800."
@@ -24,6 +24,7 @@ def openai_requests(monkeypatch):
     monkeypatch.setenv("REVIEW_OPENAI_FALLBACK", "1")
     monkeypatch.setenv("REVIEW_PROVIDER", "gemini_free")
     monkeypatch.setenv("REVIEW_GEMINI_API_KEY", "offline-gemini")
+    monkeypatch.setenv("REVIEW_OPENAI_RPM", "10")
     calls, options = [], {}
 
     def handle(request):
@@ -39,6 +40,11 @@ def openai_requests(monkeypatch):
             data = {"claims": ["White House construction started in 1792."],
                     "queries": ["White House dates NPS"], "no_verifiable_claim": False,
                     "needs_context": False, "coverage_note": ""}
+        elif name == "SavedScopes":
+            assert "tools" not in payload
+            claims = json.loads(payload["input"][0]["content"][0]["text"])["claims"]
+            data = {"scope_tests": [{**scope, "claim_index": c["claim_index"]}
+                                  for scope, c in zip(direct_scopes(claims), claims)]}
         elif name == "GroundedReview":
             data = {"summary": "Construction dates.", "verdict": "supported", "explanation": "The source records the start.",
                     "claims": [{"claim_index": 0, "verdict": "supported", "evidence_basis": "direct_support",
@@ -115,7 +121,7 @@ def test_research_changes_only_unresolved_claims_and_reuses_attempt(openai_reque
         assert ResultCache(store.path).read_many([key], FactReview, "sourced-review")[key].value == prior
     else:
         assert result is prior
-    assert fallback.supplement_review(body, prior) == result and len(calls) == 1
+    assert fallback.supplement_review(body, prior) == result and len(calls) == (1 if mode == "rate_limit" else 2)
 
 
 def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_requests):
@@ -139,7 +145,7 @@ def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_req
     assert result.claim_research[0].status == "inconclusive"
     assert result.content_harm == original.content_harm
     assert not result.pending_research()
-    assert not fallback.process_saved_gap(store) and len(calls) == 1
+    assert not fallback.process_saved_gap(store) and len(calls) == 2
 
 
 def test_saved_worker_revisits_a_partly_completed_follow_up(openai_requests):
@@ -164,7 +170,7 @@ def test_saved_worker_revisits_a_partly_completed_follow_up(openai_requests):
     second = store.lookup(body)[1].value
     assert second.claims[1] == first.claims[1]
     assert second.claim_research[-1].status == "inconclusive"
-    assert not second.pending_research() and len(calls) == 2
+    assert not second.pending_research() and len(calls) == 3
 
 
 def test_anonymous_requests_cannot_spend_fallback_budget(openai_requests):
@@ -203,7 +209,7 @@ def test_saved_gap_can_finish_after_quota_recovers(openai_requests):
         db.execute("UPDATE review_cooldown SET until=0 WHERE scope='openai_fallback'")
     assert fallback.process_saved_gap(store)
     assert store.lookup(body)[1].value.claims[1].verdict == "disputed"
-    assert not fallback.process_saved_gap(store) and len(calls) == 1
+    assert not fallback.process_saved_gap(store) and len(calls) == 2
 
 
 def test_openai_retry_uses_its_deadline_instead_of_the_free_reset(openai_requests):
@@ -239,7 +245,7 @@ def test_missing_openai_reviews_can_continue_after_twenty_requests(openai_reques
     unfinished = result.model_copy(update={"claims": [*result.claims, result.claims[0].model_copy(
         update={"verdict": "unverifiable", "claim": "The White House was completed in 1792.", "source_urls": []})]})
     assert fallback.supplement_review(body, unfinished).claims[1].verdict == "disputed"
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 def test_worker_reconsiders_prior_free_deadline_when_openai_is_enabled(openai_requests, monkeypatch):

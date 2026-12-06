@@ -51,7 +51,7 @@ def test_christian_alignment_keeps_mixed_evidence_with_specific_counters():
     ]
     assert comparison.signals[1].scripture.reference.startswith("Luke 6:")
     assert "refusing retaliation" in comparison.signals[1].application
-    assert comparison.signals[2].scripture.reference == "James 3:9–10"
+    assert comparison.signals[2].scripture.reference == "Matthew 5:22"
     assert "dignity" in comparison.signals[2].application
 
 
@@ -165,7 +165,7 @@ def test_conditional_blame_and_precaution_map_to_distinct_teachings():
                                  saved_fact(harm=harm))
     assert result.verdict == "mixed"
     assert [(s.scripture.reference, s.direction) for s in result.signals] == [
-        ("Philippians 2:4", "supports"), ("Matthew 7:1–5", "clashes"),
+        ("Philippians 2:4", "supports"), ("John 7:24", "clashes"),
     ]
     assert "the court agrees it is safe" in result.signals[0].application
     assert "Rob Sand" in result.signals[1].application
@@ -175,7 +175,7 @@ def test_conditional_blame_and_precaution_map_to_distinct_teachings():
     ("scapegoating", "The governor made a terrible budget decision.", "Governor Sand", None),
     ("harassment", "The governor made a terrible budget decision.", "Governor Sand", None),
     ("harassment", "Sam is a lowlife.", "Sam the reporter", "Ephesians 4:29"),
-    ("dehumanization", "Those refugees are vermin.", "Refugees", "James 3:9–10"),
+    ("dehumanization", "Those refugees are vermin.", "Refugees", "Matthew 5:22"),
     ("dehumanization", "Sam is vermin.", "Sam the reporter", "Ephesians 4:29"),
 ])
 def test_teaching_distinguishes_criticism_insults_and_degradation(category, text, target, passage):
@@ -235,7 +235,7 @@ def test_shared_citation_required_for_a_mixed_claim_with_a_specific_framing_prob
     fact = saved_fact(verdict="mixed", claims=[claim], harm=harm)
     body = ReviewRequest(text=text)
     signal, = christian_alignment(body, fact).signals
-    assert signal.scripture.reference == "John 7:24" and signal.fact_source_url == SOURCE
+    assert signal.scripture.reference == "1 Thessalonians 5:21" and signal.fact_source_url == SOURCE
     assert signal.behavior == "Comparing evidence on unequal terms" and "denominators" in signal.application
     other = "https://example.org/other-measure"
     audited = saved_fact(verdict="mixed", claims=[{**claim, "source_urls": [SOURCE, other]}], harm=harm,
@@ -269,7 +269,7 @@ def test_collective_suspicion_is_distinct_from_a_factual_dispute_or_fair_policy_
     text = "The newcomers completely took over our state."
     harm = findings("scapegoating", text, "The community", "The post attributes the state's decline to the community as a whole.")
     signal, = christian_alignment(ReviewRequest(text=text), saved_fact(harm=harm)).signals
-    assert signal.scripture.reference == "James 2:8–9" and signal.excerpt == text and signal.fact_source_url is None
+    assert signal.scripture.reference == "Ezekiel 18:20" and signal.excerpt == text and signal.fact_source_url is None
     harm["findings"][0]["status"] = "possible"
     harm.update(categories=[], score=0, level="none")
     assert not christian_alignment(ReviewRequest(text=text), saved_fact(harm=harm)).signals
@@ -301,7 +301,7 @@ def test_unverified_motive_is_distinguished_from_falsity_and_condolences_from_a_
     result = christian_alignment(ReviewRequest(text=text), saved_fact(verdict="unverifiable", claims=[claim], sources=[]))
     assert result.verdict == "mixed"
     assert {(s.scripture.reference, s.direction) for s in result.signals} == {
-        ("Romans 12:15", "supports"), ("1 Corinthians 4:5", "clashes"),
+        ("Romans 12:15", "supports"), ("John 7:24", "clashes"),
     }
     assert "could not establish the motive" in result.signals[0].application
 
@@ -322,6 +322,9 @@ def test_a_disputed_label_with_only_missing_corroboration_does_not_establish_fal
     fact = saved_fact(verdict="disputed", claims=[dispute(assertion, "The supplied evidence does not confirm the cancellation.")],
                       evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "County offices were open that morning."}],
                       evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-27", "content_sha256": "fixture", "kind": "page"}])
+    assert not christian_alignment(ReviewRequest(text=assertion), fact).signals
+    gap = "No reliable public records confirm it. The available evidence does not establish a cancellation."
+    fact = fact.model_copy(update={"claims": [fact.claims[0].model_copy(update={"explanation": gap})]})
     assert not christian_alignment(ReviewRequest(text=assertion), fact).signals
 
 
@@ -377,3 +380,162 @@ def test_choose_the_authors_own_repetition_before_typographic_matching():
     assert not list(attributable_findings(twice, fact)) and needs_highlight_recheck(twice, fact)
     twice_reported = f"The mayor said, “{excerpt}” A witness repeated, “{own}”"
     assert attributable_text(twice_reported, excerpt) is False
+
+
+def posture(act, excerpt, conduct, target=None, *, source="text", claim_index=None):
+    return dict(act=act, excerpt=excerpt, conduct=conduct, target=target,
+                evidence_from=source, claim_index=claim_index)
+
+
+@pytest.mark.parametrize(("act", "excerpt", "conduct", "reference"), [
+    ("deny_welcome", "The new neighbors cannot stay here.", "The writer calls for turning the new neighbors away.", "Matthew 25:35"),
+    ("collective_blame", "One resident did it, so every neighbor bears the blame.", "The writer assigns one resident's guilt to every neighbor.", "Ezekiel 18:20"),
+    ("deny_equal_justice", "No hearing for the new families.", "The writer would deny new families a hearing.", "Deuteronomy 24:17"),
+    ("targeted_contempt", "The shelter director belongs in a circus.", "The writer ridicules the shelter director.", "Ephesians 4:29"),
+    ("name_calling", "Those neighbors are nothing but fools.", "The writer calls the neighbors fools.", "Matthew 5:22"),
+    ("provoke_with_insults", "Tell those critics they are fools again, just to get them going.", "The reply urges insults to provoke the shelter's critics.", "Proverbs 15:1"),
+    ("reject_counsel", "Keep the advisory panel outside. I have heard enough.", "The writer shuts the shelter's advisers out of the decision.", "Proverbs 15:22"),
+    ("claim_unchecked_power", "My signature settles it. The board has no say.", "The writer denies the board any oversight of the shelter.", "Proverbs 11:14"),
+    ("self_praise", "Every ounce of credit for opening it belongs to me.", "The writer claims all credit for opening the shelter.", "Proverbs 27:2"),
+    ("self_exaltation", "I stand above every leader who ever served here.", "The writer elevates themself above every other shelter leader.", "Proverbs 16:18"),
+    ("demean_people_in_need", "The families sleeping outside deserve the cold.", "The writer treats unhoused families' suffering as deserved.", "Proverbs 14:31"),
+    ("withhold_basic_needs", "Keep the spare blankets locked up while they shiver.", "The writer would withhold available blankets from people in the cold.", "Luke 3:11"),
+    ("presume_guilt", "New in town? Then you must have taken the blankets.", "The writer treats recent arrival as proof of theft.", "John 7:24"),
+    ("judge_without_listening", "Do not bother hearing them. The verdict is settled.", "The writer declares guilt before the neighbors can speak.", "Proverbs 18:13"),
+])
+def test_reviewed_posture_selects_scripture_from_conduct_on_the_same_subject(act, excerpt, conduct, reference):
+    body = ReviewRequest(text=f"A note on the neighborhood shelter: {excerpt}")
+    fact = saved_fact(rhetorical_postures=[posture(act, excerpt, conduct, "The neighbors")])
+    signal, = christian_alignment(body, fact).signals
+    assert signal.primary and signal.scripture.reference == reference
+    assert signal.excerpt == excerpt and signal.conduct == conduct and conduct in signal.application
+    assert signal.direction == "clashes" and signal.fact_source_url is None
+
+
+@pytest.mark.parametrize(("act", "verdict", "reference"), [
+    ("contradict_record", "disputed", "Ephesians 4:25"),
+    ("distort_record", "mixed", "1 Thessalonians 5:21"),
+    ("spread_false_report", "disputed", "Exodus 23:1"),
+    ("contradict_record", "unverifiable", None),
+    ("spread_false_report", "supported", None),
+])
+def test_reviewed_falsehood_requires_the_corresponding_checked_record(act, verdict, reference):
+    text = "The shelter turned away every family last winter."
+    finding = posture(act, text, "The writer omits families who received shelter.", claim_index=0)
+    claim = {**dispute(text, "The intake book records 27 families receiving beds."), "verdict": verdict}
+    fact = saved_fact(verdict=verdict, claims=[claim], rhetorical_postures=[finding],
+        evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "The shelter took in 27 families last winter."}],
+        evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-27", "content_sha256": "fixture", "kind": "page"}])
+    body = ReviewRequest(text=text)
+    signals = christian_alignment(body, fact).signals
+    if reference:
+        signal, = signals
+        assert signal.scripture.reference == reference and signal.fact_source_url == SOURCE
+        assert "27 families" in signal.application
+    else:
+        assert not signals
+    assert not christian_alignment(body, fact.model_copy(update={"evidence_audit": []})).signals
+    unrelated = "The director distributed blankets yesterday."
+    assert not christian_alignment(ReviewRequest(text=unrelated),
+        fact.model_copy(update={"rhetorical_postures": [fact.rhetorical_postures[0].model_copy(update={"excerpt": unrelated})]})).signals
+
+
+def test_saved_acts_keep_dominance_mixed_direction_and_express_violence():
+    appeal = "Bring enough warm blankets so each neighbor has one."
+    boast = "I alone deserve all the credit."
+    body = ReviewRequest(text=f"{appeal} {boast}")
+    acts = [posture("meet_concrete_need", appeal, "The writer asks for blankets for each neighbor.", "The neighbors"),
+            posture("self_praise", boast, "The writer claims all the credit.")]
+    comparison = christian_alignment(body, saved_fact(rhetorical_postures=acts))
+    assert comparison.verdict == "mixed"
+    assert [(s.excerpt, s.primary) for s in comparison.signals] == [(appeal, True), (boast, False)]
+    threat = "Attack anyone who comes to the shelter."
+    harm = findings("incitement", threat, "Shelter visitors", "The writer directs readers to attack shelter visitors.")
+    comparison = christian_alignment(ReviewRequest(text=f"{body.text} {threat}"), saved_fact(harm=harm, rhetorical_postures=acts))
+    assert [s.excerpt for s in comparison.signals if s.primary] == [threat] and comparison.verdict == "mixed"
+    summary = "Execute the detainees without a trial."
+    harm = findings("incitement", summary, "Detainees", "The message calls for summary execution.")
+    act = posture("promote_violence", summary, "The writer asks for execution without a hearing.", "Detainees")
+    signal, = christian_alignment(ReviewRequest(text=summary), saved_fact(harm=harm, rhetorical_postures=[act])).signals
+    assert signal.primary and signal.scripture.reference == "Romans 12:17"
+
+
+def test_reported_disavowed_parent_and_uncertain_image_evidence_never_become_postures():
+    words = "Send every family away."
+    note = posture("deny_welcome", words, "The speaker calls for expelling the families.", "Shelter residents")
+    fact = saved_fact(rhetorical_postures=[note])
+    for text in (f"The mayor said, “{words}” I reject this.", f"{words} I reject that claim.", "The shelter budget passed."):
+        comparison = christian_alignment(ReviewRequest(text=text, context=f"Parent post: {words}", item_type="comment"), fact)
+        assert not comparison.signals
+    image = ReviewRequest(text="", image_urls=["https://example.org/image.jpg"])
+    block = {"image_index": 0, "speaker": "@committee", "text": words, "uncertain": False}
+    fact = saved_fact(harm=detailed_harm(score=0, images=True), images_included=1,
+                      rhetorical_postures=[{**note, "evidence_from": "image"}], screenshot_transcripts=[block])
+    signal, = christian_alignment(image, fact).signals
+    assert signal.source == "image" and "@committee" in signal.application
+    assert not christian_alignment(image.model_copy(update={"text": "I condemn the message in this image."}), fact).signals
+    uncertain = fact.screenshot_transcripts[0].model_copy(update={"uncertain": True})
+    assert not christian_alignment(image, fact.model_copy(update={"screenshot_transcripts": [uncertain]})).signals
+
+
+def test_cached_authority_claim_and_routine_news_about_the_same_institution():
+    assertion = "The director has absolute authority over the branch closing."
+    fact = saved_fact(verdict="disputed", claims=[dispute(assertion, "The board must approve closures, contradicting a claim of authority without independent oversight.")],
+        evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "All closures require board approval."}],
+        evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-27", "content_sha256": "fixture", "kind": "page"}])
+    signal, = christian_alignment(ReviewRequest(text=assertion), fact).signals
+    assert signal.scripture.reference == "Proverbs 11:14" and signal.fact_source_url == SOURCE
+    for news in ("The board heard testimony on the branch closing.", "My office will appeal the board's decision.",
+                 "Thanks for the update.", "I was the director when the branch opened."):
+        assert not christian_alignment(ReviewRequest(text=news), saved_fact()).signals
+    note = posture("judge_without_listening", "Lock the director up before the hearing.",
+                   "The writer calls for punishing the director before a hearing.", "The director")
+    claim = {"claim": "The director stole a blanket.", "verdict": "unverifiable", "explanation": "The record does not establish who took it.", "source_urls": []}
+    signal, = christian_alignment(ReviewRequest(text=note["excerpt"]),
+        saved_fact(verdict="unverifiable", claims=[claim], sources=[], rhetorical_postures=[note])).signals
+    assert signal.scripture.reference == "Proverbs 18:13" and signal.fact_source_url is None
+
+
+@pytest.mark.parametrize(("text", "reference"), [
+    ("I answer to no one.", "Proverbs 11:14"),
+    ("I alone deserve all the credit for the center.", "Proverbs 27:2"),
+    ("Let the hungry starve.", "Luke 3:11"),
+    ("I do not need any evidence to know the director is guilty.", "Proverbs 18:13"),
+    ("The center released a report on how many families went hungry.", None),
+    ("The council asked whether the director had committed an offense.", None),
+    ("We should find out what the director actually did.", None),
+    ("The report quotes him saying, “Let the hungry starve.” I condemn that.", None),
+])
+def test_older_reviews_use_explicit_acts_and_abstain_on_neutral_reporting(text, reference):
+    comparison = christian_alignment(ReviewRequest(text=text), saved_fact())
+    assert [s.scripture.reference for s in comparison.signals] == ([reference] if reference else [])
+
+
+def test_provider_and_cache_round_trip_rhetorical_evidence_without_changing_harm():
+    from app.evidence import EvidenceBundle
+    from app.free_review import GroundedReview, ReviewPlan, assemble_review
+
+    text = "My signature settles it. The board has no say."
+    note = posture("claim_unchecked_power", text, "The writer rejects the board's oversight.", "The board")
+    harm = detailed_harm(score=0)
+    wire = GroundedReview(summary="A statement about the board.", verdict="opinion", explanation="It asserts authority.",
+                          claims=[], content_harm={k: v for k, v in harm.items() if k not in {"level", "categories"}},
+                          rhetorical_postures=[note])
+    assert "rhetorical_postures" in GroundedReview.model_json_schema()["required"]
+    plan = ReviewPlan(claims=[], queries=[], no_verifiable_claim=True, needs_context=False, coverage_note="")
+    data = assemble_review(wire, plan, EvidenceBundle())
+    legacy_wire = GroundedReview.model_validate(wire.model_dump(exclude={"rhetorical_postures"}))
+    assert assemble_review(legacy_wire, plan, EvidenceBundle()).rhetorical_postures is None
+    assert assemble_review(wire.model_copy(update={"rhetorical_postures": []}), plan, EvidenceBundle()).rhetorical_postures == []
+    fact = FactReview(**data.model_dump(), model="fixture", checked_at="2026-12-04",
+                      verification_method="no_external_evidence", sources_checked=False, images_included=0, latency_ms=1)
+    store = ReviewRegistry()
+    body = ReviewRequest(text=text, item_id="123")
+    store.observe([body])
+    key = input_key(body)
+    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    store.remember(body, key)
+    saved = store.lookup(body)[1].value
+    signal, = compose_saved_review(body, saved, persist_grade=False).christlike.signals
+    assert saved.rhetorical_postures[0].model_dump() == note and saved.content_harm.score == 0
+    assert signal.primary and signal.scripture.reference == "Proverbs 11:14"

@@ -2,15 +2,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import time
-from datetime import datetime, timezone
-
-import httpx
-from pydantic import ValidationError
 
 from .agent import _release
-from .budget import remaining, wait_for_result, work_budget
+from .budget import wait_for_result, work_budget
 from .christlike import christian_alignment
 from .cache import ResultCache, cache_key
 from .errors import CacheError, ServiceError
@@ -19,16 +13,15 @@ from .comment_selection import routine_reply
 from .harm_composition import composed_harm, speaker_context
 from .images import image_identities
 from .models import HARM_ORDINAL, HarmScore
-from .review_assertions import SCREENSHOT_TRANSCRIPTION, display_fact_review, post_has_claim, transcripts_for_images
+from .review_assertions import display_fact_review, post_has_claim
 from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings, clean_review_input, has_scored_evidence, needs_highlight_recheck
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY, RHETORICAL_ANALYSIS
-from .review_models import FactReview, ItemReview, ReviewContent, ReviewRequest, VisualReviewContent, source_url
+from .review_models import FactReview, ItemReview, ReviewContent, ReviewRequest
 from .review_registry import ReviewRegistry, input_key
 from .review_quota import QUOTA_CODES, quota_backoff
 from .settings import get_settings, get_review_settings
 
-_http_client = httpx.Client
 RUBRIC_VERSION = "contextual-harm-v2"
 # Keep extraction instructions stable when regrading saved evidence. Their
 # historical point examples are not the scoring implementation: the versioned
@@ -152,19 +145,14 @@ summary and explanations and explicit coverage limits.
 _SYSTEM = _REVIEW_TASK + _TEXT_HARM_RULES + _REVIEW_RULES
 
 # Use a compact visual rubric so the free vision routes retain output budget.
-_VISUAL_HARM_RULES = """HARM RUBRIC: Assess threats, incitement, group blame or
-exclusion, direct or coded hate, targeted harassment, manipulated statistics and
-disinformation. Read captions with the image, even when the separate text is
-empty. A racial or gender caricature paired with degrading captions can
-establish targeted group harm. Assess severe group degradation as high harm
-(45–69) even without a threat or factual claim. Describe the visible cues and
-target in an image finding. Consider quotation, criticism, and benign meaning.
-Research context-dependent interpretations. Isolated symbols, slogans and
-political affiliation are insufficient. Avoid inferring real identity or
-private characteristics from appearance. A description of the image or the
-identity, location or date inferred from its contents is not a claim made by
-the post. For claims visibly expressed in the image, retain the source in the
-sentence, such as “The headline states that …” or “Jane Smith claims that …”.
+_VISUAL_HARM_RULES = """HARM RUBRIC: Read captions and images together. Check threats, incitement, group
+blame, coded hate, exclusion, harassment and distorted statistics. A racial or
+gender caricature with degrading captions can warrant high harm (45–69) without
+a threat. Describe the cues and target in an image finding. Check context-dependent symbols
+against sources and consider counterspeech or benign uses. Affiliation alone
+does not establish hate. Distinguish visible claims from descriptions and from
+inferences about identity, location or date. Attribute a headline or screenshot
+to its visible speaker.
 
 """
 _VISION_SYSTEM = _REVIEW_TASK + _VISUAL_HARM_RULES + _REVIEW_RULES
@@ -184,96 +172,25 @@ def review_key(body: ReviewRequest) -> str:
 
 def _provider_review(body: ReviewRequest) -> FactReview:
     from .free_review import free_review, routine_review
+    from .openai_review_fallback import recover_missing, supplement_review
+
     body = clean_review_input(body)
     local = routine_review(body)
     if local:
         return local
-    if get_review_settings().provider in {"gemini_free", "openrouter_free", "mercury"}:
-        from .openai_review_fallback import recover_missing, supplement_review
-        try:
-            result = free_review(body)
-        except ServiceError as exc:
-            result = recover_missing(body, exc)
-        return supplement_review(body, result)
-    cfg = get_settings()
-    if not cfg.configured or cfg.provider not in {"openai", "gateway"}:
-        raise ServiceError("agent_unconfigured")
-    content = [{"type": "input_text", "text": json.dumps({"text": body.text, "context": body.context, "item_type": body.item_type,
-        "presidential_post": body.presidential_post,
-        "related_comments": [c.model_dump() for c in body.related_comments], "media_present": body.media_present}, ensure_ascii=False)}]
-    content += [{"type": "input_image", "image_url": url, "detail": "auto"} for url in body.image_urls]
-    response_type = VisualReviewContent if body.image_urls else ReviewContent
-    schema = response_type.model_json_schema()
-    if body.presidential_post:
-        factual_verdicts = ["supported", "disputed", "mixed", "unverifiable"]
-        schema["properties"]["verdict"]["enum"] = factual_verdicts
-        schema["$defs"]["SourcedClaim"]["properties"]["verdict"]["enum"] = factual_verdicts
-    payload = {
-        "model": cfg.model, "instructions": _VISION_SYSTEM + SCREENSHOT_TRANSCRIPTION if body.image_urls else _SYSTEM,
-        "input": [{"role": "user", "content": content}],
-        "reasoning": {"effort": cfg.reasoning}, "store": False,
-        "tools": [{"type": "web_search", "search_context_size": "medium"}],
-        "tool_choice": "auto", "max_tool_calls": 6,
-        "include": ["web_search_call.action.sources"], "max_output_tokens": 6000,
-        "text": {"format": {"type": "json_schema", "name": "ContentReview", "strict": True, "schema": schema}},
-    }
-    started = time.perf_counter()
+
+    reviewer = get_review_settings()
+    candidates = None
+    if reviewer.provider == "agent":
+        cfg = get_settings()
+        if not cfg.configured or cfg.provider not in {"openai", "gateway"}:
+            raise ServiceError("agent_unconfigured")
+        candidates = [reviewer]
     try:
-        with _http_client(http2=False, follow_redirects=False, timeout=remaining(43)) as client:
-            response = client.post(cfg.agent_base + "/responses", json=payload,
-                                   headers={"authorization": "Bearer " + cfg.api_key})
-    except httpx.TimeoutException:
-        raise ServiceError("agent_timeout") from None
-    except httpx.HTTPError:
-        raise ServiceError("agent_failed") from None
-    if response.status_code >= 300:
-        raise ServiceError("agent_failed")
-    try:
-        result = response.json()
-        if result.get("status") != "completed" or result.get("error") or result.get("incomplete_details"):
-            raise ValueError
-        retrieved = set()
-        messages = []
-        searched = False
-        for item in result["output"]:
-            if item.get("type") == "web_search_call" and item.get("status") == "completed":
-                searched = True
-                for source in item.get("action", {}).get("sources", []):
-                    if isinstance(source, dict) and isinstance(source.get("url"), str):
-                        retrieved.add(source_url(source["url"]))
-            if item.get("type") != "message":
-                continue
-            for part in item.get("content", []):
-                if part.get("type") == "refusal":
-                    raise ServiceError("agent_refused")
-                if part.get("type") == "output_text":
-                    messages.append(part["text"])
-                    for citation in part.get("annotations", []):
-                        if citation.get("type") == "url_citation":
-                            retrieved.add(source_url(citation["url"]))
-        data = response_type.model_validate_json("".join(messages))
-        cited = {source.url for source in data.sources}
-        if not cited.issubset(retrieved) or (cited and not searched):
-            raise ValueError
-        if bool(body.image_urls) != data.content_harm.images_assessed:
-            raise ValueError
-        data = anchor_findings(body, data, strict=True)
-        for finding in data.content_harm.findings:
-            if finding.campaign_scope == "observed_repetition" and not body.related_comments:
-                raise ValueError("No supplied repetition evidence")
-    except (ValueError, KeyError, TypeError, AttributeError, ValidationError):
-        raise ServiceError("agent_invalid_response") from None
-    remaining(43)
-    transcripts = transcripts_for_images(data.screenshot_transcripts, len(body.image_urls)) if isinstance(data, VisualReviewContent) else []
-    status = None
-    if body.presidential_post and not data.claims and (not body.media_present or body.image_urls):
-        status = "no_verifiable_claim"
-    fact = FactReview(**data.model_dump(exclude={"screenshot_transcripts"}), screenshot_transcripts=transcripts, model=cfg.model,
-                      checked_at=datetime.now(timezone.utc).isoformat(),
-                      verification_method="web_sources" if cited else "no_external_evidence",
-                      sources_checked=bool(cited), images_included=len(body.image_urls), fact_check_status=status,
-                      latency_ms=int((time.perf_counter() - started) * 1000))
-    return presidential_verdict(body, fact)
+        result = free_review(body, candidates=candidates) if candidates else free_review(body)
+    except ServiceError as exc:
+        result = recover_missing(body, exc)
+    return supplement_review(body, result)
 
 
 def fact_review(body: ReviewRequest) -> FactReview:

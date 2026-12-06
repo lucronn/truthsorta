@@ -18,8 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .budget import remaining, wait_for_result
 from .cache import ResultCache, cache_key
 from .comment_selection import routine_reply
+from .contextual_rebuttal import SCOPE_RULES, VERIFICATION_QUERY, ScopeChecks, contextualize
 from .errors import CacheError, ServiceError
-from .evidence import EvidenceBundle, _excerpt, public_bytes, retrieve
+from .evidence import EvidenceBundle, _excerpt, public_bytes, retrieve, source_passages
 from .groq_review import ProviderInputError, rate_limit as groq_rate_limit, request_body as groq_request_body
 from .images import image_identities, validate_images
 from .harm import _LEVEL_THRESHOLDS
@@ -30,7 +31,7 @@ from .review_evidence import anchor_findings, clean_review_input
 from .review_guidance import IMPLICIT_CLAIM_PLANNING, MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY
 from .review_models import (
     ClaimResearch, DetailedHarm, EvidenceAudit, EvidenceQuote, FactReview, HarmFinding, ReviewContent,
-    ReviewRequest, ScreenshotTranscripts, SourcedClaim,
+    Postures, ReviewRequest, ScreenshotTranscripts, SourcedClaim,
 )
 from .review_quota import QUOTA_CODES, ReviewQuota, quota_backoff
 from .settings import ReviewSettings, get_review_candidates, get_review_settings, get_settings
@@ -62,9 +63,11 @@ verdicts. Distinguish the post date from today's date. For many claims combine
 related claims into queries and disclose incomplete coverage in coverage_note.
 Set no_verifiable_claim only if there are no checkable factual assertions, and
 needs_context when external research is necessary to interpret harmful language.
-Queries may be empty only when neither factual claims nor contextual research
-are needed. Do not turn a vague suspicion into a definite harmful finding.
-""" + IMPLICIT_CLAIM_PLANNING + PRESIDENTIAL_ACCOUNTABILITY
+When all factual claims have dedicated contextual searches, queries may be empty.
+If needs_context is true in a plan with such claims, use the general queries
+only to research the meaning of the rhetoric, symbols or coded terms.
+Do not turn a vague suspicion into a definite harmful finding.
+""" + IMPLICIT_CLAIM_PLANNING + PRESIDENTIAL_ACCOUNTABILITY + SCOPE_RULES
 _VISUAL_PLAN_RULES = """
 For visual items, read the captions as part of the image. A caricature and its
 captions can target a group through a racial or gender stereotype. Plan a
@@ -85,10 +88,13 @@ planned opinion or demand in an ordinary item. For a presidential post explain
 the planning error with no_evidence. Return each planned claim_index exactly
 once in the original order, including unresolved claims. Keep the summary
 under 200 characters. Assess observable harm even if retrieval failed.
+For claims missing a dimension in scope_tests return no_evidence, with no passage
+IDs. Their dedicated contextual assessment follows. Do not infer misinformation
+or disinformation findings based on an unassessed contextual claim.
 """
 
 
-class ReviewPlan(BaseModel):
+class ReviewPlan(ScopeChecks):
     model_config = ConfigDict(extra="forbid", strict=True)
     claims: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(max_length=8)
     queries: list[Annotated[str, Field(min_length=3, max_length=200)]] = Field(max_length=4)
@@ -98,7 +104,8 @@ class ReviewPlan(BaseModel):
 
     @model_validator(mode="after")
     def coherent(self):
-        if self.no_verifiable_claim != (not self.claims) or (self.claims or self.needs_context) and not self.queries:
+        contextual = {s.claim_index for s in self.scope_tests if s.missing}
+        if self.no_verifiable_claim != (not self.claims) or (len(self.claims) > len(contextual) or self.needs_context) and not self.queries:
             raise ValueError("Inconsistent claim plan")
         return self
 
@@ -111,7 +118,15 @@ def evidence_queries(plan: ReviewPlan) -> list[str]:
     # Claim searches cover assertions the planner may have left out of its
     # contextual queries. Limiting each query keeps dense posts bounded.
     queries = {}
-    for value in [*plan.claims, *plan.queries]:
+    contextual = {scope.claim_index for scope in plan.scope_tests if scope.missing}
+    direct = [claim for i, claim in enumerate(plan.claims) if i not in contextual]
+    extra = plan.queries
+    if contextual:
+        reserved = {text.casefold().strip(" .!?") for scope in plan.scope_tests if scope.missing
+                    for text in (plan.claims[scope.claim_index], scope.baseline_query, scope.counter_query)}
+        extra = [q for q in extra if plan.needs_context and q.casefold().strip(" .!?") not in reserved
+                 and not VERIFICATION_QUERY.match(q)]
+    for value in [*direct, *extra]:
         query = " ".join(value.split()).strip(" .!?")
         if len(query) > 200:
             query = query[:200].rsplit(" ", 1)[0] or query[:200]
@@ -121,7 +136,7 @@ def evidence_queries(plan: ReviewPlan) -> list[str]:
 
 
 def evidence_cache_key(identity, queries, *, human_lookup):
-    return cache_key("free-review-evidence", {"version": "claim-search-v1", "search": "auto",
+    return cache_key("free-review-evidence", {"version": "claim-search-v2", "search": "auto",
                      "human_lookup": human_lookup}, {"item": identity, "queries": queries})
 
 
@@ -141,6 +156,7 @@ def _bounded_evidence(bundle, queries=()):
 
 class EvidenceReview(ReviewContent):
     evidence_quotes: list[EvidenceQuote] = Field(max_length=40)
+    rhetorical_postures: Postures | None = None
 
 
 class GroundedClaim(BaseModel):
@@ -169,6 +185,15 @@ class GroundedReview(BaseModel):
     explanation: str = Field(min_length=1, max_length=600)
     claims: list[GroundedClaim] = Field(max_length=8)
     content_harm: GroundedHarm
+    rhetorical_postures: Postures = Field(default_factory=list)
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        # Fresh reviews must assess posture. Previously produced responses may
+        # omit the field and retain their original evidence on assembly.
+        schema = super().model_json_schema(**kwargs)
+        schema["required"].append("rhetorical_postures")
+        return schema
 
 
 def aggregate_verdict(claims, suggested):
@@ -188,17 +213,7 @@ def evidence_passages(evidence: EvidenceBundle) -> tuple[dict, dict]:
     """Stable IDs select original passages; models never transcribe quotations."""
     catalog, documents = {}, []
     for doc_index, doc in enumerate(evidence.documents):
-        rest, chunks = " ".join(doc.text.split()), []
-        while len(rest) > 350:
-            ends = [m.end() - 1 for m in re.finditer(r"[.!?]\s", rest[:350]) if m.end() >= 150]
-            cut = ends[-1] if ends else rest.rfind(" ", 0, 330)
-            cut = cut if cut >= 10 else 330
-            chunks.append(rest[:cut].strip())
-            rest = rest[cut:].strip()
-        if len(rest) >= 10:
-            chunks.append(rest)
-        elif rest and chunks and len(chunks[-1]) + len(rest) + 1 <= 350:
-            chunks[-1] += " " + rest
+        chunks = [chunk for chunk in source_passages(doc.text) if len(chunk) >= 10]
         passages = []
         for index, quote in enumerate(chunks):
             identity = f"S{doc_index + 1}P{index + 1}"
@@ -239,7 +254,7 @@ def assemble_review(wire: GroundedReview, plan: ReviewPlan, evidence: EvidenceBu
     harm["level"] = next(name for threshold, _, name in _LEVEL_THRESHOLDS if harm["score"] >= threshold)
     harm["categories"] = list(dict.fromkeys(f.category for f in wire.content_harm.findings if f.status == "identified"))
     try:
-        return EvidenceReview(**wire.model_dump(exclude={"claims", "content_harm", "verdict"}),
+        return EvidenceReview(**wire.model_dump(exclude={"claims", "content_harm", "verdict"}, exclude_unset=True),
                               verdict=aggregate_verdict(claims, wire.verdict), content_harm=harm,
                               claims=claims, evidence_quotes=quotes,
                               sources=[{"url": url, "title": documents[url].title} for url in sorted(cited)])
@@ -298,9 +313,12 @@ def _gemini_schema(schema: dict) -> dict:
 
 def _generate(instruction: str, payload: dict, images: list[dict], model: type[BaseModel], *, cap: float, tokens: int, schema: dict | None = None, cfg=None):
     cfg = cfg or get_review_settings(vision=bool(images))
-    if cfg.provider == "openai_fallback":
+    if cfg.provider in {"openai_fallback", "agent"}:
         from .openai_review_fallback import request_openai
-        value, _ = request_openai(instruction, payload, images, model, cfg=cfg, cap=cap, tokens=tokens, schema=schema)
+        options = {}
+        if cfg.provider == "agent":
+            options["endpoint"] = get_settings().agent_base + "/responses"
+        value, _ = request_openai(instruction, payload, images, model, cfg=cfg, cap=cap, tokens=tokens, schema=schema, **options)
         return value
     if not cfg.api_key:
         raise ServiceError("agent_unconfigured")
@@ -406,7 +424,7 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
         raise ServiceError("agent_invalid_response") from None
 
 
-def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewSettings | None = None):
+def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewSettings | None = None, cache_when=None):
     cfg = get_settings()
     store = ResultCache(cfg.cache_path)
     previous = store.read_many([key], model, kind).get(key)
@@ -439,6 +457,8 @@ def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewS
             raise ServiceError(claim.error_code or "agent_failed")
         try:
             value = compute()
+            if cache_when is not None and not cache_when(value):
+                return value
             if not store.complete(claim, value, kind):
                 raise CacheError("cache_busy")
             return value
@@ -494,7 +514,12 @@ def free_review(body: ReviewRequest, *, candidates=None, reuse=None) -> FactRevi
                 raise ProviderInputError()
             ReviewQuota(cfg).check()
             if images is None:
-                images = image_parts(body)
+                # The original hosted /review API accepts validated remote image URLs.
+                # Preserve that transport alongside locally fetched images for feed reviews.
+                if cfg.provider == "agent" and not body.item_id:
+                    images = [{"image_url": url} for url in body.image_urls]
+                else:
+                    images = image_parts(body)
             return _free_review(body, cfg, reuse or candidates, images, started)
         except ServiceError as exc:
             if exc.code not in QUOTA_CODES | {"agent_failed", "agent_timeout", "review_provider_ineligible"}:
@@ -537,7 +562,7 @@ def _free_review(body, cfg, candidates, images, started):
     queries = evidence_queries(plan)
     evidence_key = evidence_cache_key(identity, queries, human_lookup=bool(cfg.factcheck_key))
     evidence = _stage(evidence_key, "free-review-evidence", EvidenceBundle,
-                      lambda: available_evidence(queries), refresh=not body.use_cache)
+                      lambda: available_evidence(queries) if queries else EvidenceBundle(), refresh=not body.use_cache)
     evidence = _bounded_evidence(evidence, queries)
     evidence_payload, catalog = evidence_passages(evidence)
     system = _VISION_SYSTEM if images else _SYSTEM
@@ -552,6 +577,7 @@ def _free_review(body, cfg, candidates, images, started):
         schema["properties"]["verdict"]["enum"] = (
             ["supported", "disputed", "mixed", "unverifiable"] if plan.claims else ["unverifiable"]
         )
+        schema["$defs"]["GroundedClaim"]["properties"]["verdict"]["enum"] = ["supported", "disputed", "mixed", "unverifiable"]
     elif not plan.claims:
         schema["properties"]["verdict"]["enum"] = ["opinion", "satire"]
     prompt += f"\nRequired claim indexes: {list(range(len(plan.claims)))}. Return exactly {len(plan.claims)} claim assessments, one per index; never merge them."
@@ -566,8 +592,9 @@ def _free_review(body, cfg, candidates, images, started):
 
 def finish_review(data, plan, evidence, body, cfg, started):
     extra_docs, research = [], []
+    scopes = {s.claim_index:s for s in plan.scope_tests if s.missing}
     if cfg.provider != "openai_fallback":
-        data, extra_docs, research = _research_presidential_claims(data, evidence, body, cfg)
+        data, extra_docs, research = _research_presidential_claims(data, evidence, body, cfg, exclude=scopes)
     limitations = list(dict.fromkeys(data.content_harm.limitations + ([plan.coverage_note] if plan.coverage_note else []) + evidence.limitations))
     data.content_harm.limitations = limitations[:4]
     cited = {source.url for source in data.sources}
@@ -582,8 +609,8 @@ def finish_review(data, plan, evidence, body, cfg, started):
                       evidence_audit=[EvidenceAudit(url=doc.url, retrieved_at=doc.retrieved_at,
                           content_sha256=hashlib.sha256(doc.text.encode()).hexdigest(), kind=doc.kind)
                           for doc in {d.url: d for d in [*evidence.documents, *extra_docs]}.values() if doc.url in cited],
-                      claim_research=research)
-    return presidential_verdict(body, fact)
+                      claim_research=research, scope_tests=plan.scope_tests)
+    return presidential_verdict(body, contextualize(body, fact, scopes, cfg))
 
 
 class ClaimResearchResult(BaseModel):
@@ -601,12 +628,12 @@ settle the claim. Do not infer the provenance of an image or quote without evide
 """ + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
 
 
-def _research_presidential_claims(data, evidence, body, cfg):
+def _research_presidential_claims(data, evidence, body, cfg, *, exclude=()):
     # Observed feed items carry a canonical first-party author prefix. A reply
     # quoting the post or an anonymous request cannot trigger the extra budget.
     if not body.presidential_post:
         return data, [], []
-    pending = {i: claim.claim for i, claim in enumerate(data.claims) if claim.verdict == "unverifiable"}
+    pending = {i: claim.claim for i, claim in enumerate(data.claims) if claim.verdict == "unverifiable" and i not in exclude}
     if not pending:
         return data, [], []
 
