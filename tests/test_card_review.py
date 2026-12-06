@@ -47,6 +47,21 @@ def release_backoffs(store):
         db.execute("UPDATE jobs SET retry_at=0 WHERE owner IS NULL")
 
 
+def test_captionless_video_cannot_be_published_as_a_reviewed_claim_free_post():
+    body = original(text="", media_present=True, context="Author: @realDonaldTrump. ")
+    candidate = draft(verdict="no_verifiable_claim")
+    # Covers an older saved assessment and a new editorial revision removing its last claim.
+    assert not review.compose_saved_review(body, candidate, persist_grade=False).publishable
+    revised, _ = editor._apply(body, candidate, decision("revise", claims=[]), {})
+    assert revised.fact_check_status == "insufficient_evidence" and revised.verdict == "unverifiable"
+    caption = body.model_copy(update={"text": "Thank you for attending."})
+    assert review.compose_saved_review(caption, candidate, persist_grade=False).publishable
+    image = body.model_copy(update={"image_urls": ["https://example.org/photo.jpg"]})
+    assessed = candidate.model_copy(update={"images_included": 1,
+        "content_harm": candidate.content_harm.model_copy(update={"images_assessed": True})})
+    assert review.compose_saved_review(image, assessed, persist_grade=False).publishable
+
+
 def test_sol_corrects_quoted_harm_before_publication_and_read_is_free(monkeypatch):
     body = original(text='She wrote "hang the judge." I condemn that threat.', item_type="comment", post_id="10")
     initial = draft(summary="The commenter threatens a judge.")
