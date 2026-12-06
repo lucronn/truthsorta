@@ -121,7 +121,8 @@ test('ALL CAPS tags exclude the author’s name and attached signature', () => {
   expect(tags(`${words} @NEWS / www.example.test/HEADLINES`)).not.toContain('ALL CAPS Alert');
   expect(tags(`${words} TODAY! President DONALD J. TRUMP`)).toContain('ALL CAPS Alert');
   expect(tags('THE PRESIDENT WANTS LOWER PRICES.')).toContain('ALL CAPS Alert');
-  expect(tags('THANK YOU FOR YOUR ATTENTION TO THIS MATTER!')).toContain('ALL CAPS Alert');
+  expect(tags('THANK YOU FOR YOUR ATTENTION TO THIS MATTER!')).not.toContain('ALL CAPS Alert');
+  expect(tags('THE REPORT CALLED ATTENTION TO THIS MATTER.')).toContain('ALL CAPS Alert');
 });
 
 test('Home withholds pending work and opens the saved report from the reviewed post', async ({page}, info) => {

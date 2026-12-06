@@ -84,12 +84,14 @@ def test_names_and_formal_signatures_never_enter_word_or_uppercase_frequencies()
         "BIDEN and TARIFFS. Sincerely, Donald J. Trump, 47th President of the United States of America.",
         "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER! @realDonaldTrump",
         "BIDEN and TARIFFS. https://example.org/Donald/BIDEN @Donald.FRAUD",
+        "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER!",
+        "BIDEN and TARIFFS. SIGNED, #DONALDJTRUMP",
     ]
     for n, text in enumerate(posts):
         save(store, item(800 + n, text=text), score=0, verdict="supported")
     data = saved_editorial(store)
-    assert {p.label: p.count for p in data.word_usage.terms} == {"biden": 6, "tariffs": 6}
-    assert {p.label: p.count for p in data.weeks[0].uppercase_words} == {"BIDEN": 6, "TARIFFS": 6}
+    assert {p.label: p.count for p in data.word_usage.terms} == {"biden": 8, "tariffs": 8}
+    assert {p.label: p.count for p in data.weeks[0].uppercase_words} == {"BIDEN": 8, "TARIFFS": 8}
     assert saved_archive_post("800", store).item.content_text == posts[0]
 
 
