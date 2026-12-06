@@ -59,7 +59,19 @@ export interface ArchiveCallback { post_id: string; posted_at: string; relation:
 export interface PatternCount { label: string; count: number }
 export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
 export interface WordUsage { text_posts: number; terms: PatternCount[] }
-export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null }
+export interface ArchiveStats {
+  observed_posts: number;
+  reviewed_posts: number;
+  scored_posts: number;
+  median_harm: number | null;
+  harm_levels: Record<Level, number>;
+  posts_with_claims: number;
+  posts_with_disputed_claims: number;
+  claim_verdicts: Record<'supported' | 'mixed' | 'disputed' | 'unverifiable', number>;
+  oldest_post: string | null;
+  newest_post: string | null;
+}
+export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null; archive_stats?: ArchiveStats | null }
 export interface ArchivedPost { item: Post; review: Review }
 
 export type ArchiveFilter = 'claims' | 'high_harm';

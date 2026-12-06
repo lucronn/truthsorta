@@ -49,8 +49,9 @@ class ReviewBatchState(BaseModel):
 
 
 class ReviewQueue(ReviewRegistry):
-    def __init__(self, path=None):
-        super().__init__(path, lease_seconds=150)
+    def __init__(self, path=None, *, work_seconds=120, lock_timeout=0.5):
+        super().__init__(path, lease_seconds=work_seconds + 30, lock_timeout=lock_timeout)
+        self.work_seconds = work_seconds
         self._recovered = False
         with self._connection(write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS review_queue (
@@ -131,30 +132,40 @@ class ReviewQueue(ReviewRegistry):
             db.execute("INSERT OR REPLACE INTO review_worker_config VALUES('vision_pool',?)", (pool,))
         self._recovered = True
 
-    def run_once(self, *, prioritize_images: bool = False):
-        self.recover_quota_failures()
-        with work_budget(120):
+    def run_once(self, *, prioritize_images: bool = False, only_posts: tuple[str, ...] | None = None, editor=None):
+        if only_posts is None:
+            self.recover_quota_failures()
+        elif not only_posts:
+            return False
+        scope = "" if only_posts is None else """AND json_extract(q.input_json,'$.item_type')='post'
+            AND json_extract(q.input_json,'$.item_id') IN (SELECT value FROM json_each(?))"""
+        # Old drafts ready for final review can share a Sol call without
+        # waiting for unrelated source gathering in the same queue batch.
+        staged = "EXISTS(SELECT 1 FROM card_review_drafts d WHERE d.key=q.key)" if only_posts is not None else "0"
+        with work_budget(self.work_seconds):
             with self._connection() as db:
-                rows = db.execute("""SELECT q.* FROM review_queue q LEFT JOIN jobs j USING(key)
+                rows = db.execute(f"""SELECT q.*, {staged} AS staged FROM review_queue q LEFT JOIN jobs j USING(key)
                     WHERE q.state IN ('pending','active') AND (j.owner IS NULL OR j.lease_until<=?)
-                    AND coalesce(j.retry_at,0)<=?
-                    ORDER BY CASE
+                    AND coalesce(j.retry_at,0)<=? {scope}
+                    ORDER BY staged DESC, CASE
                         WHEN ? AND json_extract(q.input_json,'$.item_type')='comment'
                             AND json_array_length(q.input_json,'$.image_urls')>0 THEN 0
                         WHEN json_extract(q.input_json,'$.item_type')='post' THEN 1
                         ELSE 2 END,
-                    q.created_at LIMIT ?""", (time.time(), time.time(), prioritize_images, MAX_BATCH)).fetchall()
+                    q.created_at LIMIT ?""", (time.time(), time.time(), *((json.dumps(only_posts),) if only_posts is not None else ()),
+                                                prioritize_images, MAX_BATCH)).fetchall()
             bodies, size = {}, 0
             for row in rows:
                 body = ReviewRequest.model_validate_json(row["input_json"])
                 chars = len(body.model_dump_json())
                 # Image jobs are separate, keeping attribution unambiguous and
                 # preventing image downloads from delaying an entire text batch.
-                if bodies and (row["attempts"] > 0 or body.image_urls or next(iter(bodies.values())).image_urls or size + chars > MAX_CHARS):
+                if bodies and (row["staged"] != rows[0]["staged"] or
+                               not row["staged"] and (row["attempts"] > 0 or body.image_urls or next(iter(bodies.values())).image_urls or size + chars > MAX_CHARS)):
                     break
                 bodies[row["key"]] = body
                 size += chars
-                if row["attempts"] > 0:
+                if row["attempts"] > 0 and not row["staged"]:
                     # A failed large response retries as one item so one long
                     # or malformed output cannot repeatedly strand its peers.
                     break
@@ -232,7 +243,8 @@ class ReviewQueue(ReviewRegistry):
                 if drafts:
                     progress(list(drafts), "final_review")
                     with ThreadPoolExecutor(max_workers=3) as pool:
-                        futures = {pool.submit(copy_context().run, self.publish_card, owned[k], claims[k], v): k
+                        options = {"ask": editor.ask} if editor is not None else {}
+                        futures = {pool.submit(copy_context().run, self.publish_card, owned[k], claims[k], v, **options): k
                                    for k, v in drafts.items()}
                         for future in as_completed(futures):
                             key = futures[future]

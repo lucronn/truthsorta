@@ -5,7 +5,10 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
+import json
+from pathlib import Path
 import re
+from statistics import median
 import unicodedata
 from typing import Literal
 
@@ -13,11 +16,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .cache import SCHEMA_VERSION
 from .errors import ServiceError
-from .models import PostItem
+from .models import HARM_ORDINAL, HarmLevelName, PostItem
 from .review import compose_saved_review
-from .review_assertions import post_has_claim
+from .review_assertions import post_claim_indices, post_has_claim
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, publication_key
+from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, matches_item, publication_key
 
 
 class SavedPost(BaseModel):
@@ -62,10 +65,28 @@ class WordUsage(BaseModel):
     terms: list[Pattern]
 
 
+ClaimOutcome = Literal["supported", "mixed", "disputed", "unverifiable"]
+
+
+class ArchiveStats(BaseModel):
+    observed_posts: int = 0
+    reviewed_posts: int = 0
+    scored_posts: int = 0
+    median_harm: float | None = None
+    harm_levels: dict[HarmLevelName, int] = Field(default_factory=lambda: dict.fromkeys(HARM_ORDINAL, 0))
+    posts_with_claims: int = 0
+    posts_with_disputed_claims: int = 0
+    claim_verdicts: dict[ClaimOutcome, int] = Field(
+        default_factory=lambda: dict.fromkeys(("supported", "mixed", "disputed", "unverifiable"), 0))
+    oldest_post: datetime | None = None
+    newest_post: datetime | None = None
+
+
 class Editorial(BaseModel):
     weeks: list[Week]
     callbacks: dict[str, Callback]
     word_usage: WordUsage | None = None
+    archive_stats: ArchiveStats = Field(default_factory=ArchiveStats)
 
 
 # The labels group visible subject matter. They do not infer intent or coordination.
@@ -85,7 +106,11 @@ SCOPE_WORDS = frozenset("no not never neither without before after over under fe
 AUXILIARIES = frozenset("is are was were has have had will can could should must".split())
 NEGATION_QUALIFIERS = frozenset("only just merely necessarily always".split())
 COMMON = frozenset("the a an is are was were with in on of for from and or to by has had have that this it its as be".split())
-WORD_NOISE = re.compile(r"https?://\S+|www\.\S+|(?<!\w)@[\w.-]+", re.IGNORECASE)
+WORD_URL = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+WORD_MENTION = re.compile(r"(?<!\w)@[\w.-]+")
+_WORD_POLICY = json.loads(Path(__file__).with_name("editorial_word_policy.json").read_text())
+AUTHOR_SIGNATURE = re.compile(_WORD_POLICY["signature"], re.IGNORECASE)
+EXCLUDED_CAPS = frozenset(_WORD_POLICY["excluded_caps"])
 POST_WORDS = re.compile(r"(?<!\w)[^\W\d_]+(?:'[^\W\d_]+)*(?!\w)")
 WORD_FILLER = COMMON | frozenset("""
     about above across actually again all almost also always am among any anyone around back been before being
@@ -107,7 +132,7 @@ WORD_FILLER = COMMON | frozenset("""
 POLITICAL_TERMS = re.compile(
     r"illegals?|democrats?|dumocrats?|demoncrats?|radicals?|republicans?|leftists?|"
     r"liberals?|conservatives?|socialis[mt]s?|communis[mt]s?|maga|rinos?|gop|biden|obama|"
-    r"trump|clinton|harris|pelosi|schumer|congress|senate|congressional|impeach\w*|"
+    r"clinton|harris|pelosi|schumer|congress|senate|congressional|impeach\w*|"
     r"migrants?|asylum|refugees?|citizenship|amnesty|sanctuary|invasions?|cartels?|"
     r"welfare|benefits|obamacare|affordability|tax(?:es|ation)?|trade|deficit|"
     r"recession|salaries|wages|manufacturing|fentanyl|opioids?|overdoses?|"
@@ -163,16 +188,18 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
                 fact = FactReview.model_validate_json(cached["payload"], strict=True) if (
                     cached and cached["schema_version"] == SCHEMA_VERSION
                 ) else None
+                if fact and not matches_item(body, fact):
+                    fact = None
                 if feed_filter == "claims" and (not fact or not post_has_claim(body, fact)):
                     continue
                 review = compose_saved_review(body, fact, persist_grade=False) if fact else None
             except (ValidationError, ValueError, TypeError):
                 review = None
-            yield item, review
+            yield item, review, body
 
 
 def saved_archive_post(item_id: str, store: ReviewRegistry | None = None) -> SavedPost:
-    for item, review in _records(store or ReviewRegistry(), item_id):
+    for item, review, _ in _records(store or ReviewRegistry(), item_id):
         if review and review.publishable:
             return SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review)
     raise ServiceError("post_not_found")
@@ -181,7 +208,7 @@ def saved_archive_post(item_id: str, store: ReviewRegistry | None = None) -> Sav
 def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None = None,
                          store: ReviewRegistry | None = None) -> SavedFeed:
     items = []
-    for item, review in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
+    for item, review, _ in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
         if not review or not review.publishable:
             continue
         if feed_filter == "high_harm" and (not review.has_scored_evidence or review.harm.level not in {"high", "critical"}):
@@ -200,8 +227,15 @@ def _post_date(item: PostItem) -> datetime | None:
         return None
 
 
+def _word_text(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).replace("’", "'")
+    text = WORD_MENTION.sub(lambda m: "realDonaldTrump" if m[0].rstrip(".").casefold() == "@realdonaldtrump" else " ",
+                            WORD_URL.sub(" ", text))
+    return AUTHOR_SIGNATURE.sub(" ", text)
+
+
 def _words(text: str) -> Counter:
-    return Counter(word for word in CAPS.findall(LINK.sub(" ", text)) if word not in {"USA", "USD", "FBI", "ICE", "GDP", "NATO"})
+    return Counter(word for word in CAPS.findall(_word_text(text)) if word not in EXCLUDED_CAPS)
 
 
 def _themes(item: PostItem, fact: FactReview) -> Counter:
@@ -219,7 +253,7 @@ def _word_usage(texts: Iterable[str]) -> WordUsage:
     counts, name_posts = Counter(), Counter()
     text_posts = 0
     for text in texts:
-        text = WORD_NOISE.sub(" ", unicodedata.normalize("NFKC", text)).replace("’", "'")
+        text = _word_text(text)
         words = list(POST_WORDS.finditer(text))
         text_posts += bool(words)
         names, previous_end = set(), 0
@@ -287,14 +321,37 @@ def _similar_claim(newer: tuple[str, ...], earlier: tuple[str, ...]) -> bool:
 
 def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
     dated = []
-    for item, review in _records(store or ReviewRegistry()):
+    archive = ArchiveStats()
+    archive_scores = []
+    for item, review, body in _records(store or ReviewRegistry()):
         posted = _post_date(item)
-        if posted:
-            dated.append((posted, item, review))
+        if not posted:
+            continue
+        dated.append((posted, item, review))
+        if not review or not review.publishable:
+            continue
+        archive.reviewed_posts += 1
+        if review.has_scored_evidence:
+            archive_scores.append(review.harm.score)
+            archive.harm_levels[review.harm.level] += 1
+        if review.has_post_claim:
+            fact = review.fact_check
+            outcomes = [fact.claims[i].verdict for i in post_claim_indices(body, fact)
+                        if fact.claims[i].verdict == "unverifiable" or
+                        (fact.sources_checked and fact.verification_method == "web_sources" and fact.claims[i].source_urls)]
+            archive.posts_with_claims += bool(outcomes)
+            archive.posts_with_disputed_claims += "disputed" in outcomes
+            for outcome in outcomes:
+                archive.claim_verdicts[outcome] += 1
     if not dated:
         return Editorial(weeks=[], callbacks={})
 
-    latest = max(entry[0] for entry in dated).date()
+    archive.observed_posts = len(dated)
+    archive.scored_posts = len(archive_scores)
+    archive.median_harm = median(archive_scores) if archive_scores else None
+    archive.oldest_post = min(entry[0] for entry in dated)
+    archive.newest_post = max(entry[0] for entry in dated)
+    latest = archive.newest_post.date()
     monday = latest - timedelta(days=latest.weekday())
     weeks = {monday - timedelta(weeks=i): [] for i in range(8)}
     seen: dict[tuple[str, ...], dict[tuple[bool, str | None], tuple[datetime, str]]] = {}
@@ -355,4 +412,4 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
                            average_harm=round(sum(scores) / len(scores), 1) if scores else None,
                            themes=_patterns(themes), uppercase_words=_patterns(words)))
     usage = _word_usage(item.content_text for items in weeks.values() for item, _ in items)
-    return Editorial(weeks=result, callbacks=callbacks, word_usage=usage)
+    return Editorial(weeks=result, callbacks=callbacks, word_usage=usage, archive_stats=archive)
