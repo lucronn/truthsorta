@@ -37,3 +37,25 @@ def isolated_environment(monkeypatch, tmp_path):
     yield
     if "app.settings" in sys.modules:
         sys.modules["app.settings"].get_settings.cache_clear()
+
+
+def seed_historical_result(store, claim, value, kind):
+    """Install a pre-editor archive fixture through the underlying SQLite cache."""
+    from app.cache import ResultCache
+    return ResultCache.complete(store, claim, value, kind)
+
+
+@pytest.fixture(autouse=True)
+def offline_card_editor(monkeypatch):
+    from app import card_review
+    from app.evidence import EvidenceBundle
+    blank = dict(queries=[], checked_limits=[], summary=None, explanation=None, claims=None, content_harm=None,
+                 rhetorical_postures=None, screenshot_transcripts=None)
+    def approve(payload, images):
+        gaps = payload.get("gaps_to_research", {})
+        if gaps and not payload.get("research_complete"):
+            return card_review.EditorialDecision(action="research", **{**blank, "queries": ["Fixture archive records"]})
+        limits = [dict(claim_index=int(i), query_index=0, reviewed_passages=[]) for i in gaps]
+        return card_review.EditorialDecision(action="approve", **{**blank, "checked_limits": limits})
+    monkeypatch.setattr(card_review, "_ask", approve)
+    monkeypatch.setattr(card_review, "_research_sources", lambda q: EvidenceBundle())

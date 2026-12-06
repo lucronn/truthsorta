@@ -137,20 +137,30 @@ class ReviewSettings:
     max_images: int = 4
 
 
-def get_openai_review_fallback() -> ReviewSettings | None:
-    if os.environ.get("REVIEW_OPENAI_FALLBACK", "").strip() != "1":
-        return None
+def _openai_review_config(model: str) -> ReviewSettings | None:
     key = os.environ.get("REVIEW_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
     if not key and get_settings().provider == "openai":
         key = get_settings().api_key
     if not key or not key.strip():
         return None
-    model = os.environ.get("REVIEW_OPENAI_MODEL", "gpt-6.1-terra").strip()
     if model not in {"gpt-6.1-terra", "gpt-6.2-sol"}:
         raise ServiceError("configuration_error")
     return ReviewSettings("openai_fallback", model, key.strip(), os.environ.get("FACTCHECK_API_KEY", "").strip(),
                           _number("REVIEW_OPENAI_DAILY_LIMIT", 0, 0, 100, integer=True),
-                          _number("REVIEW_OPENAI_RPM", 3, 1, 10, integer=True))
+                          _number("REVIEW_OPENAI_RPM", 30, 1, 120, integer=True))
+
+
+def get_openai_review_fallback() -> ReviewSettings | None:
+    if os.environ.get("REVIEW_OPENAI_FALLBACK", "").strip() != "1":
+        return None
+    return _openai_review_config(os.environ.get("REVIEW_OPENAI_MODEL", "gpt-6.1-terra").strip())
+
+
+def get_card_reviewer() -> ReviewSettings:
+    cfg = _openai_review_config("gpt-6.2-sol")
+    if cfg is None:
+        raise ServiceError("agent_unconfigured")
+    return cfg
 
 
 def get_review_candidates(*, vision: bool = False) -> list[ReviewSettings]:
@@ -198,7 +208,10 @@ def get_review_settings(*, vision: bool = False) -> ReviewSettings:
     if provider not in {"agent", "gemini_free", "openrouter_free"} or (provider != "agent" and model not in allowed):
         raise ServiceError("configuration_error")
     if provider == "agent":
-        model = get_settings().model
+        agent = get_settings()
+        return ReviewSettings("agent", agent.model, agent.api_key, os.environ.get("FACTCHECK_API_KEY", "").strip(),
+                              _number("REVIEW_OPENAI_DAILY_LIMIT", 0, 0, 100, integer=True),
+                              _number("REVIEW_REQUESTS_PER_MINUTE", 30, 1, 120, integer=True))
     key_name = "REVIEW_OPENROUTER_API_KEY" if provider == "openrouter_free" else "REVIEW_GEMINI_API_KEY"
     return ReviewSettings(provider, model, os.environ.get(key_name, "").strip(),
                           os.environ.get("FACTCHECK_API_KEY", "").strip(),

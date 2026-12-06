@@ -13,7 +13,7 @@ from app.review_models import ReviewRequest, FactReview
 from app.review_quota import ReviewQuota, QuotaError
 from app.review_registry import input_key
 from app.settings import get_settings, get_review_settings
-from test_reader import fact_content, detailed_harm, SOURCE
+from test_reader import fact_content, detailed_harm, direct_scopes, SOURCE
 
 QUOTE = "Apollo 11 landed on the Moon on July 20, 1969."
 
@@ -30,7 +30,7 @@ def free_provider(monkeypatch):
         payload = json.loads(request.content)
         calls.append(payload)
         properties = payload["generationConfig"]["responseJsonSchema"]["properties"]
-        data = {**plan, **({"screenshot_transcripts": plan.get("screenshot_transcripts", [])}
+        data = {"scope_tests":direct_scopes(plan["claims"]), **plan, **({"screenshot_transcripts": plan.get("screenshot_transcripts", [])}
                          if "screenshot_transcripts" in properties else {})} if "queries" in properties else {
             **{k: v for k, v in result.items() if k not in {"claims", "sources", "evidence_quotes"}},
             "content_harm": {k: v for k, v in result["content_harm"].items() if k not in {"level", "categories"}},
@@ -244,7 +244,7 @@ def test_compressed_provider_response_is_decoded_once(free_provider, monkeypatch
 
 @pytest.mark.parametrize("indexes", [[1], [0, 0], []])
 def test_grounded_claim_indexes_must_exactly_cover_plan(indexes):
-    plan = free_review.ReviewPlan(claims=["One claim."], queries=["one claim"], no_verifiable_claim=False,
+    plan = free_review.ReviewPlan(claims=["One claim."], scope_tests=direct_scopes(["One claim."]), queries=["one claim"], no_verifiable_claim=False,
                                  needs_context=False, coverage_note="")
     content = fact_content()
     content["content_harm"] = {k: v for k, v in content["content_harm"].items() if k not in {"level", "categories"}}
@@ -288,8 +288,8 @@ def test_contextual_documentation_cannot_make_a_claim_false(free_provider):
 @pytest.mark.parametrize(("mode", "verdict", "status"), [
     ("contradiction", "disputed", "concluded"),
     ("unrelated", "unverifiable", "inconclusive"),
-    ("bad_citation", "unverifiable", "incomplete"),
-    ("unavailable", "unverifiable", "incomplete"),
+    ("bad_citation", "unverifiable", "inconclusive"),
+    ("unavailable", "unverifiable", "inconclusive"),
 ])
 def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypatch, mode, verdict, status):
     _, searches, data, plan = free_provider
@@ -331,6 +331,9 @@ def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypa
     assert len(searches) == 2
     assert fact.claims[0].verdict == verdict
     assert fact.claim_research[0].status == status
+    if mode in {"bad_citation", "unavailable"}:
+        # Only the independent editor's completed search can close the interrupted upstream check.
+        assert fact.final_review and fact.claim_research[0].query == "Fixture archive records"
     assert bool(fact.evidence_quotes) == (mode == "contradiction")
     if mode == "contradiction":
         assert fact.evidence_quotes[0].quote == quote
@@ -363,7 +366,7 @@ def test_image_only_degrading_meme_has_high_harm_without_factual_claims(free_pro
     assert result.fact_check.content_harm.findings[0].target == "Black women"
     assert result.fact_check.content_harm.findings[0].evidence_from == "image"
     assert result.fact_check.content_harm.images_assessed and not result.fact_check.sources_checked
-    assert searches == [[]]
+    assert searches == []
     assert "A no-claim plan still requires a visual harm review." in calls[0]["systemInstruction"]["parts"][0]["text"]
     assert "target in an image finding" in calls[1]["systemInstruction"]["parts"][0]["text"]
     assert "PRESIDENTIAL POSTS" in calls[1]["systemInstruction"]["parts"][0]["text"]

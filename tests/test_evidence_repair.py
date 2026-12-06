@@ -4,6 +4,7 @@ import runpy
 
 import pytest
 
+from conftest import seed_historical_result
 from app.errors import ServiceError
 from app.parse import html_to_text
 from app.review import saved_review
@@ -55,7 +56,7 @@ def test_real_case_shape_is_repaired_without_overwriting_saved_evidence():
                         context="Author: @fixture. Parent post: Example\u200b.")
     fact = incident()
     key = input_key(raw)
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     store.remember(raw, key)
     # Recreate existing persisted input from before the ingestion fix.
     with store._connection(write=True) as db:

@@ -29,6 +29,15 @@ def input_key(body: ReviewRequest) -> str:
     return cache_key("review-input", {"version": 1}, inputs(body))
 
 
+def publication_key(body: ReviewRequest, digest=None) -> str:
+    digest = digest or input_key(body)
+    return cache_key("card-publication", {}, [body.item_id, digest]) if body.item_id else digest
+
+
+def matches_item(body, fact):
+    return fact.final_review is None or fact.final_review.item_id == body.item_id
+
+
 def observed_input(item: PostItem, parent: PostItem | None = None) -> ReviewRequest:
     context = (f"Author: @{item.account.acct}. " if item.account.acct else "")
     context += f"Posted: {item.created_at}. " if item.created_at else ""
@@ -83,6 +92,8 @@ class ReviewRegistry(ResultCache):
                 completed_at REAL NOT NULL, PRIMARY KEY(result_key,generation))""")
             db.execute("""CREATE TABLE IF NOT EXISTS item_display (
                 item_id TEXT PRIMARY KEY, input_key TEXT NOT NULL, payload TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS card_review_drafts (
+                key TEXT PRIMARY KEY, base_generation INTEGER NOT NULL, payload TEXT NOT NULL)""")
 
     def observe(self, bodies: list[ReviewRequest], items: list[PostItem] | None = None) -> None:
         displays = {item.id: item for item in (items or [])}
@@ -189,20 +200,33 @@ class ReviewRegistry(ResultCache):
 
     def lookup(self, body: ReviewRequest) -> tuple[str, StoredResult] | None:
         digest = input_key(body)
+        scoped = publication_key(body, digest)
         with self._connection() as db:
             bound = db.execute("SELECT * FROM item_reviews WHERE item_id=?", (body.item_id,)).fetchone() if body.item_id else None
             if bound and bound["input_key"] != digest:
                 if body.use_cache or body.regrade_only:
                     raise ServiceError("review_content_changed")
                 return None
-            alias = db.execute("SELECT result_key FROM review_aliases WHERE input_key=?", (digest,)).fetchone()
+            alias = db.execute("""SELECT result_key FROM review_aliases WHERE input_key IN (?,?)
+                ORDER BY input_key=? DESC LIMIT 1""", (scoped, digest, scoped)).fetchone()
         key = bound["result_key"] if bound else alias[0] if alias else None
         if not key:
             return None
         row = self.read_many([key], FactReview, "sourced-review").get(key)
         if row is None:
             raise CacheError("cache_invalid")
-        return key, row
+        return (key, row) if matches_item(body, row.value) else None
+
+    def job_key(self, body):
+        digest = input_key(body)
+        if body.item_id:
+            # Let a queue entry from before item-scoped keys finish under its existing lease.
+            with self._connection() as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='review_queue'").fetchone() and db.execute(
+                    "SELECT 1 FROM review_queue WHERE key=? AND json_extract(input_json,'$.item_id')=?",
+                    (digest, body.item_id)).fetchone():
+                    return digest
+        return publication_key(body, digest)
 
     def remember(self, body: ReviewRequest, key: str, *, refresh=False) -> None:
         with self._connection(write=True) as db:
@@ -213,30 +237,74 @@ class ReviewRegistry(ResultCache):
                        (key, row["generation"], row["payload"], row["completed_at"]))
             digest = input_key(body)
             suffix = "DO UPDATE SET result_key=excluded.result_key" if refresh else "DO NOTHING"
-            db.execute("INSERT INTO review_aliases VALUES(?,?) ON CONFLICT(input_key) " + suffix, (digest, key))
+            alias = publication_key(body, digest) if json.loads(row["payload"]).get("final_review") else digest
+            db.execute("INSERT INTO review_aliases VALUES(?,?) ON CONFLICT(input_key) " + suffix, (alias, key))
             if body.item_id:
                 suffix = ("DO UPDATE SET input_key=excluded.input_key,result_key=excluded.result_key,input_json=excluded.input_json"
                           if refresh else "DO NOTHING")
                 db.execute("INSERT INTO item_reviews VALUES(?,?,?,?) ON CONFLICT(item_id) " + suffix,
                            (body.item_id, digest, key, body.model_dump_json()))
 
-    def complete(self, claim, value, kind):
+    def pending_draft(self, claim):
+        with self._connection() as db:
+            row = db.execute("""SELECT d.payload FROM card_review_drafts d LEFT JOIN results r USING(key)
+                WHERE d.key=? AND d.base_generation=coalesce(r.generation,0)""", (claim.key,)).fetchone()
+        return FactReview.model_validate_json(row[0]) if row else None
+
+    def stage_draft(self, claim, draft):
+        with self._connection(write=True) as db:
+            saved = db.execute("""INSERT INTO card_review_drafts(key,base_generation,payload)
+                SELECT j.key,coalesce(r.generation,0),? FROM jobs j LEFT JOIN results r USING(key)
+                WHERE j.key=? AND j.owner=? AND j.generation=? AND j.lease_until>?
+                ON CONFLICT(key) DO UPDATE SET base_generation=excluded.base_generation,payload=excluded.payload""",
+                (draft.model_dump_json(), claim.key, claim.owner, claim.generation, time.time())).rowcount
+        if not saved:
+            raise CacheError("cache_busy")
+
+    def publish_card(self, body, claim, draft):
+        from .card_review import finalize_card
+        final = finalize_card(body, draft, self)
+        if not self.complete(claim, final, "sourced-review", body=body):
+            raise CacheError("cache_busy")
+        return final
+
+    def complete(self, claim, value, kind, *, body=None):
         # Archive the old generation before ResultCache atomically advances it.
         # Every previous value is already archived by remember; this also covers
         # legacy values first encountered by an explicit refresh.
         if kind == "sourced-review":
+            from .card_review import valid_final_review
+            from .free_review import routine_review
+            excluded = (body is not None and body.item_type == "comment" and value.provider == "local"
+                        and routine_review(body) is not None)
+            if not excluded and (body is None or not valid_final_review(body, value)):
+                raise ServiceError("agent_invalid_response")
             with self._connection(write=True) as db:
                 db.execute("""INSERT OR IGNORE INTO review_history
                     SELECT key,generation,payload,completed_at FROM results WHERE key=? AND kind=?""", (claim.key, kind))
-        return super().complete(claim, value, kind)
+        saved = super().complete(claim, value, kind)
+        if saved and kind == "sourced-review":
+            with self._connection(write=True) as db:
+                db.execute("DELETE FROM card_review_drafts WHERE key=? AND base_generation<?", (claim.key, claim.generation))
+        return saved
 
     def publish_supplement(self, body, expected_key, expected_generation, value: FactReview) -> bool:
         """Attach a separate research revision only if the observed item is current."""
+        from .card_review import finalize_card, content_hash
+        try:
+            found = self.lookup(body)
+        except ServiceError as exc:
+            if exc.code == "review_content_changed":
+                return False
+            raise
+        if found is None or found[0] != expected_key or found[1].generation != expected_generation:
+            return False
+        value = finalize_card(body, value, self)
         digest = input_key(body)
         payload = value.model_dump_json()
         key = cache_key("supplemented-review", {"version": 1},
                         {"item_id": body.item_id, "prior_key": expected_key, "prior_generation": expected_generation,
-                         "fallback": value.review_fallback.model_dump(mode="json") if value.review_fallback else None})
+                         "content": content_hash(value)})
         now = time.time()
         with self._connection(write=True) as db:
             live = db.execute("""SELECT i.input_key, i.result_key, o.input_json, r.generation, r.payload, r.completed_at
@@ -251,6 +319,7 @@ class ReviewRegistry(ResultCache):
             db.execute("INSERT INTO results VALUES(?,?,?,?,?,?)", (key, "sourced-review", payload, 1, now, SCHEMA_VERSION))
             db.execute("INSERT INTO review_history VALUES(?,?,?,?)", (key, 1, payload, now))
             db.execute("UPDATE item_reviews SET result_key=? WHERE item_id=?", (key, body.item_id))
+            db.execute("INSERT OR REPLACE INTO review_aliases VALUES(?,?)", (publication_key(body, digest), key))
         return True
 
     def saved_input(self, item_id: str, *, current=False) -> ReviewRequest:

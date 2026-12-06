@@ -17,7 +17,7 @@ from .models import PostItem
 from .review import compose_saved_review
 from .review_assertions import post_has_claim
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item
+from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, publication_key
 
 
 class SavedPost(BaseModel):
@@ -153,9 +153,12 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
             if row["result_key"]:
                 cached = row if row["bound_input"] == digest else None
             else:
+                scoped = publication_key(body, digest)
                 cached = db.execute("""SELECT payload,schema_version FROM results WHERE kind='sourced-review'
-                    AND key=coalesce((SELECT result_key FROM review_aliases WHERE input_key=?),?)""",
-                    (digest, digest)).fetchone()
+                    AND key IN (coalesce((SELECT result_key FROM review_aliases WHERE input_key=?),?),
+                                coalesce((SELECT result_key FROM review_aliases WHERE input_key=?),?))
+                    ORDER BY key=coalesce((SELECT result_key FROM review_aliases WHERE input_key=?),?) DESC LIMIT 1""",
+                    (scoped, scoped, digest, digest, scoped, scoped)).fetchone()
             try:
                 fact = FactReview.model_validate_json(cached["payload"], strict=True) if (
                     cached and cached["schema_version"] == SCHEMA_VERSION

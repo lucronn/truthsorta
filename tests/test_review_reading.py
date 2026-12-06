@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main, review
+from conftest import seed_historical_result
 from app.review_assertions import post_has_claim
 from app.review_models import FactReview
 from app.review_registry import ReviewRegistry, input_key, observed_input
@@ -37,7 +38,7 @@ def test_all_reader_routes_use_current_claim_evidence_without_changing_the_cache
             {"claim_index": 1, "status": "inconclusive", "query": "Construction timeline", "sources_reviewed": 0},
         ])
     key = input_key(body) if binding == "committed" else "fixture-check"
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     if binding != "committed":
         store.remember(body, key)
     if binding == "alias":
@@ -59,7 +60,8 @@ def test_all_reader_routes_use_current_claim_evidence_without_changing_the_cache
     ]
     for record in records:
         assert record["fact_check"]["summary"] == finding
-        assert "1 supported" in record["fact_check"]["explanation"] and "1 unverified" in record["fact_check"]["explanation"]
+        assert "1 supported" in record["fact_check"]["explanation"]
+        assert "1 with insufficient public data" in record["fact_check"]["explanation"]
         assert record["fact_check"]["checked_at"] == fact.checked_at
         assert record["harm_composition"]["evidence_status"] == "gaps"
         assert record["content_harm"]["score"] == fact.content_harm.score
@@ -142,7 +144,7 @@ def test_claims_filter_recognizes_an_audited_policy_graphic_without_inventing_a_
     payload["claim_research"] = [{"claim_index": 1, "query": "Transport costs", "status": "inconclusive", "sources_reviewed": 1}]
     complete = FactReview.model_validate(payload)
     key = input_key(body)
-    assert store.complete(store.claim_many([key])[key], complete, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], complete, "sourced-review")
     feed = TestClient(main.create_app()).get("/editorial/feed?filter=claims").json()
     result = feed["items"][0]["review"]
     assert result["has_post_claim"] and result["fact_check"]["screenshot_transcripts"] == []

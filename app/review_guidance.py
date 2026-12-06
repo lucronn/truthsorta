@@ -49,6 +49,17 @@ to describe the specific communicative act, its subject, or visible wording.
 For an ambiguous image or quote, describe what was actually visible and
 which attribution or context is missing. Never supply a verdict or score
 merely to fill an empty assessment.
+
+For rhetorical_postures assess what the speaker actually does to or for whom,
+across the whole item. Put the dominant act first. Include a distinct secondary
+act when it changes the reading, including constructive conduct. Use [] for
+routine news, ordinary criticism or no clear match. Topic, keywords and score
+do not determine posture. Quote attributable words in context, or certain image
+text or an identified image finding. Preserve quotation, speaker and stance.
+Name the affected target and explain the conduct in one brief sentence. A false
+report or distortion requires the corresponding claim_index and a documented
+mismatch. Missing proof is insufficient. Use null for inapplicable fields.
+Never infer faith, intent or character. Keep scoring independent.
 """
 
 MISLEADING_CONTEXT_CHECK = """

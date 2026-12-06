@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from app import free_review, openai_review_fallback as fallback
+from conftest import seed_historical_result
 from app.cache import ResultCache
 from app.evidence import EvidenceBundle, EvidenceDocument
 from app.errors import ServiceError
@@ -13,10 +14,18 @@ from app.review_queue import ReviewQueue
 from app.review_registry import ReviewRegistry, input_key
 from app.review_quota import ReviewQuota
 from app.settings import get_openai_review_fallback, get_review_settings
-from test_reader import detailed_harm, fact_content, response_body
+from test_reader import detailed_harm, direct_scopes, fact_content, response_body
 
 URL = "https://www.nps.gov/whho/"
 QUOTE = "White House construction began in 1792 and was completed in 1800."
+
+
+def sourced_prior():
+    data = fact_content()
+    url = data["sources"][0]["url"]
+    data.update(evidence_quotes=[dict(claim_index=0, source_url=url, quote="The archived source supports the original claim.")],
+                evidence_audit=[dict(url=url, kind="page", retrieved_at="2026-11-27", content_sha256="b" * 64)])
+    return data
 
 
 @pytest.fixture
@@ -24,6 +33,7 @@ def openai_requests(monkeypatch):
     monkeypatch.setenv("REVIEW_OPENAI_FALLBACK", "1")
     monkeypatch.setenv("REVIEW_PROVIDER", "gemini_free")
     monkeypatch.setenv("REVIEW_GEMINI_API_KEY", "offline-gemini")
+    monkeypatch.setenv("REVIEW_OPENAI_RPM", "10")
     calls, options = [], {}
 
     def handle(request):
@@ -39,6 +49,11 @@ def openai_requests(monkeypatch):
             data = {"claims": ["White House construction started in 1792."],
                     "queries": ["White House dates NPS"], "no_verifiable_claim": False,
                     "needs_context": False, "coverage_note": ""}
+        elif name == "SavedScopes":
+            assert "tools" not in payload
+            claims = json.loads(payload["input"][0]["content"][0]["text"])["claims"]
+            data = {"scope_tests": [{**scope, "claim_index": c["claim_index"]}
+                                  for scope, c in zip(direct_scopes(claims), claims)]}
         elif name == "GroundedReview":
             data = {"summary": "Construction dates.", "verdict": "supported", "explanation": "The source records the start.",
                     "claims": [{"claim_index": 0, "verdict": "supported", "evidence_basis": "direct_support",
@@ -95,14 +110,14 @@ def test_research_changes_only_unresolved_claims_and_reuses_attempt(openai_reque
         options[mode] = True
     store = ReviewRegistry()
     body = observe(store)
-    data = fact_content()
+    data = sourced_prior()
     data["claims"].append({"claim": "The White House was completed in 1792.", "verdict": "unverifiable",
                            "explanation": "The prior search left this unresolved.", "source_urls": []})
     prior = FactReview(**data, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
                       verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12)
     key = input_key(body)
     claim = store.claim_many([key])[key]
-    assert store.complete(claim, prior, "sourced-review")
+    assert seed_historical_result(store, claim, prior, "sourced-review")
     store.remember(body, key)
     result = fallback.supplement_review(body, prior)
     assert result.content_harm == prior.content_harm and result.claims[0] == prior.claims[0]
@@ -111,11 +126,12 @@ def test_research_changes_only_unresolved_claims_and_reuses_attempt(openai_reque
         assert result.review_fallback.resolved_claim_indices == [1]
         assert store.publish_supplement(body, key, 1, result)
         assert not store.publish_supplement(body, key, 1, result)
-        assert store.lookup(body)[1].value == result
+        published = store.lookup(body)[1].value
+        assert published.final_review and published.model_copy(update={"final_review": None}) == result
         assert ResultCache(store.path).read_many([key], FactReview, "sourced-review")[key].value == prior
     else:
         assert result is prior
-    assert fallback.supplement_review(body, prior) == result and len(calls) == 1
+    assert fallback.supplement_review(body, prior) == result and len(calls) == (1 if mode == "rate_limit" else 2)
 
 
 def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_requests):
@@ -123,14 +139,14 @@ def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_req
     options["inconclusive"] = True
     store = ReviewRegistry()
     body = observe(store)
-    payload = fact_content()
+    payload = sourced_prior()
     payload["claims"].append({"claim": "An uncertain construction claim.", "verdict": "unverifiable",
                               "explanation": "The prior search was interrupted.", "source_urls": []})
     original = FactReview(**payload, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
                           verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12,
                           claim_research=[{"claim_index": 1, "status": "incomplete", "query": "Search the NPS record", "sources_reviewed": 0}])
     key = input_key(body)
-    assert store.complete(store.claim_many([key])[key], original, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], original, "sourced-review")
     store.remember(body, key)
 
     assert fallback.process_saved_gap(store)
@@ -139,32 +155,29 @@ def test_completed_inconclusive_follow_up_replaces_interrupted_status(openai_req
     assert result.claim_research[0].status == "inconclusive"
     assert result.content_harm == original.content_harm
     assert not result.pending_research()
-    assert not fallback.process_saved_gap(store) and len(calls) == 1
+    assert not fallback.process_saved_gap(store) and len(calls) == 2
 
 
 def test_saved_worker_revisits_a_partly_completed_follow_up(openai_requests):
     calls, options = openai_requests
     store = ReviewRegistry()
     body = observe(store)
-    data = fact_content()
+    data = sourced_prior()
     data["claims"].extend({"claim": wording, "verdict": "unverifiable",
                            "explanation": "Prior check interrupted.", "source_urls": []}
                           for wording in ("The White House was completed in 1792.", "The original floor plans are public."))
     prior = FactReview(**data, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
                        verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12)
     key = input_key(body)
-    assert store.complete(store.claim_many([key])[key], prior, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], prior, "sourced-review")
     store.remember(body, key)
 
     assert fallback.process_saved_gap(store)
     first = store.lookup(body)[1].value
-    assert first.claims[1].verdict == "disputed" and list(first.pending_research()) == [2]
-    options.update(claim_index=2, inconclusive=True)
-    assert fallback.process_saved_gap(store)
-    second = store.lookup(body)[1].value
-    assert second.claims[1] == first.claims[1]
-    assert second.claim_research[-1].status == "inconclusive"
-    assert not second.pending_research() and len(calls) == 2
+    assert first.claims[1].verdict == "disputed" and not first.pending_research()
+    assert first.claim_research[-1].status == "inconclusive"
+    assert first.claim_research[-1].claim_index == 2 and first.final_review
+    assert not fallback.process_saved_gap(store)
 
 
 def test_anonymous_requests_cannot_spend_fallback_budget(openai_requests):
@@ -188,13 +201,13 @@ def test_saved_gap_can_finish_after_quota_recovers(openai_requests):
     calls, _ = openai_requests
     store = ReviewRegistry()
     body = observe(store)
-    data = fact_content()
+    data = sourced_prior()
     data["claims"].append({"claim": "The White House was completed in 1792.", "verdict": "unverifiable",
                            "explanation": "No evidence yet.", "source_urls": []})
     original = FactReview(**data, provider="mercury", model="mercury-3", checked_at="2026-11-27T00:00:00Z",
                           verification_method="web_sources", sources_checked=True, images_included=0, latency_ms=12)
     key = input_key(body)
-    assert store.complete(store.claim_many([key])[key], original, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], original, "sourced-review")
     store.remember(body, key)
     ReviewQuota(get_openai_review_fallback()).block(30)
     assert not fallback.process_saved_gap(store)
@@ -203,7 +216,7 @@ def test_saved_gap_can_finish_after_quota_recovers(openai_requests):
         db.execute("UPDATE review_cooldown SET until=0 WHERE scope='openai_fallback'")
     assert fallback.process_saved_gap(store)
     assert store.lookup(body)[1].value.claims[1].verdict == "disputed"
-    assert not fallback.process_saved_gap(store) and len(calls) == 1
+    assert not fallback.process_saved_gap(store) and len(calls) == 2
 
 
 def test_openai_retry_uses_its_deadline_instead_of_the_free_reset(openai_requests):
@@ -239,7 +252,7 @@ def test_missing_openai_reviews_can_continue_after_twenty_requests(openai_reques
     unfinished = result.model_copy(update={"claims": [*result.claims, result.claims[0].model_copy(
         update={"verdict": "unverifiable", "claim": "The White House was completed in 1792.", "source_urls": []})]})
     assert fallback.supplement_review(body, unfinished).claims[1].verdict == "disputed"
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 def test_worker_reconsiders_prior_free_deadline_when_openai_is_enabled(openai_requests, monkeypatch):

@@ -7,10 +7,16 @@ from datetime import datetime, timezone
 from itertools import zip_longest
 import http.client
 import ipaddress
+import math
 import re
+import shutil
 import socket
 import ssl
+import subprocess
+import sys
+import tempfile
 import time
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -86,8 +92,7 @@ def _connection(url, host, port, address, timeout):
 def public_bytes(url: str, *, image=False) -> tuple[str, str, bytes]:
     """Do not reuse ambient cookies, proxies or credentials on public fetches."""
     deadline = time.monotonic() + remaining(7)
-    limit = 2 * 1024 * 1024 if image else 512 * 1024
-    allowed = {"image/png", "image/jpeg", "image/webp"} if image else {"text/html", "application/xhtml+xml", "text/plain"}
+    allowed = {"image/png", "image/jpeg", "image/webp"} if image else {"text/html", "application/xhtml+xml", "text/plain", "application/pdf"}
     for _ in range(4):
         url, host, port, addresses = public_target(url)
         timeout = min(remaining(4), deadline - time.monotonic())
@@ -112,6 +117,11 @@ def public_bytes(url: str, *, image=False) -> tuple[str, str, bytes]:
             encoding = response.getheader("Content-Encoding", "identity").lower()
             if response.status != 200 or mime not in allowed or encoding not in {"", "identity"}:
                 raise ServiceError("evidence_unavailable")
+            limit = 512 * 1024
+            if mime == "application/pdf":
+                limit = 12 * 1024 * 1024
+            elif image or (host.endswith(".gov") and mime in {"text/html", "application/xhtml+xml"}):
+                limit = 2 * 1024 * 1024
             length = response.getheader("Content-Length")
             if length and (not length.isdecimal() or int(length) > limit):
                 raise ServiceError("evidence_unavailable")
@@ -136,44 +146,96 @@ def public_bytes(url: str, *, image=False) -> tuple[str, str, bytes]:
     raise ServiceError("evidence_unavailable")
 
 
+def source_passages(text: str, width: int = 350) -> list[str]:
+    """Split into contiguous source passages. A blank line can separate nonadjacent excerpts."""
+    chunks = []
+    for block in text.split("\n\n"):
+        words = " ".join(block.split())
+        start = 0
+        while len(words) - start > width:
+            window = words[start:start + width]
+            ends = [m.end() - 1 for m in re.finditer(r"[.!?]\s", window) if m.end() >= width // 2]
+            cut = ends[-1] if ends else window.rfind(" ", 0, width - 10)
+            cut = cut if cut >= 10 else width - 10
+            chunks.append(words[start:start + cut].strip())
+            start += cut
+            while start < len(words) and words[start].isspace():
+                start += 1
+        if words[start:]:
+            chunks.append(words[start:])
+    return chunks
+
+
+def rank_passages(parts: list[str], queries) -> list[int]:
+    """Favor specific query terms and measurable data over agency boilerplate."""
+    def terms(text):
+        return {re.sub(r"(?:als?|ing|ed|s)$", "", word)
+                for word in re.findall(r"[a-z0-9]{3,}", text.lower())}
+
+    terms_by_query = [terms(q) for q in queries]
+    words = [terms(p) for p in parts]
+    weights = {w: math.log1p(len(parts) / (1 + sum(w in p for p in words)))
+               for q in terms_by_query for w in q}
+    numerical = any(re.search(r"statistic|rate\b|removals?|deport|total|percent|benchmark|figures?", q, re.I) for q in queries)
+    def relevance(i):
+        overlap = max((sum(weights[w] for w in q & words[i]) for q in terms_by_query), default=0)
+        has_figure = bool(re.search(r"\b(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?\s*(?:%|percent))", parts[i], re.I))
+        return overlap * (1.7 if numerical and has_figure else 1)
+    return sorted(range(len(parts)), key=relevance, reverse=True)
+
+
 def _excerpt(text: str, queries: list[str], limit: int = 9000) -> str:
-    lines = [" ".join(line.split()) for line in text.splitlines() if line.strip()]
-    if len("\n".join(lines)) <= limit:
-        return "\n".join(lines)
-    # Long plain-text paragraphs must remain eligible instead of being dropped.
-    paragraphs = []
-    for line in lines:
-        while len(line) >= limit:
-            cut = line.rfind(" ", 0, limit - 1)
-            cut = cut if cut > 0 else limit - 1
-            paragraphs.append(line[:cut])
-            line = line[cut:].lstrip()
-        if line:
-            paragraphs.append(line)
-    query_terms = [set(re.findall(r"[a-z0-9]{3,}", q.lower())) for q in queries]
-
-    def relevance(index):
-        words = set(re.findall(r"[a-z0-9]{3,}", paragraphs[index].lower()))
-        return max((len(terms & words) for terms in query_terms), default=0)
-
-    ranked = sorted(range(len(paragraphs)), key=relevance, reverse=True)
+    blocks = ["\n".join(" ".join(line.split()) for line in block.splitlines() if line.strip())
+              for block in text.split("\n\n")]
+    normalized = "\n\n".join(block for block in blocks if block)
+    if len(normalized) <= limit:
+        return normalized
+    parts = source_passages(text, max(20, min(350, limit)))
     keep, size = [], 0
-    for index in ranked:
-        length = len(paragraphs[index]) + 1
-        if size + length > limit:
-            continue
-        keep.append(index)
-        size += length
-    return "\n".join(paragraphs[i] for i in sorted(keep))
+    for index in rank_passages(parts, queries):
+        length = len(parts[index]) + 2
+        if size + length <= limit:
+            keep.append(index)
+            size += length
+    return "\n\n".join(parts[i] for i in sorted(keep))
+
+
+def _pdf_text(data: bytes) -> str:
+    if not data.startswith(b"%PDF-"):
+        raise ServiceError("evidence_unavailable")
+    # Both readers run with the same limits and only receive local file paths.
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.pdf"
+            output = Path(directory) / "source.txt"
+            source.write_bytes(data)
+            poppler = shutil.which("pdftotext")
+            command = ([poppler, "-q", "-enc", "UTF-8", str(source), str(output)] if poppler else
+                       ["mutool", "draw", "-q", "-F", "txt", "-o", str(output), str(source)])
+            memory_limit = "ulimit -v 524288 && " if sys.platform.startswith("linux") else ""
+            subprocess.run(["/bin/sh", "-c", memory_limit + 'ulimit -t 4 && ulimit -f 4096 && exec "$@"',
+                            "pdf-reader", *command],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True, timeout=remaining(5))
+            if output.stat().st_size > 2 * 1024 * 1024:
+                raise ServiceError("evidence_unavailable")
+            return output.read_text(encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        raise ServiceError("evidence_unavailable") from None
 
 
 def fetch_document(url: str, title: str, queries: list[str]) -> EvidenceDocument:
     final_url, mime, data = public_bytes(url)
-    if mime == "text/plain":
+    if mime == "application/pdf":
+        text = _pdf_text(data)
+    elif mime == "text/plain":
         text = data.decode("utf-8", errors="replace")
     else:
         try:
             root = html.fromstring(data, parser=html.HTMLParser(no_network=True))
+            document_title = " ".join(root.xpath("string(//title)").split())
+            if document_title and title in {url, urlsplit(url).hostname, urlsplit(final_url).hostname}:
+                title = document_title
             for node in root.xpath("//script|//style|//noscript|//svg|//nav|//header|//footer|//form"):
                 node.drop_tree()
             main = root.xpath("//article|//main")
@@ -230,7 +292,7 @@ def _priority(url: str) -> int:
     return 2
 
 
-def retrieve(queries: list[str]) -> EvidenceBundle:
+def retrieve(queries: list[str], *, allow_empty: bool = False) -> EvidenceBundle:
     if not queries:
         return EvidenceBundle()
     queries = list(dict.fromkeys(queries))[:12]
@@ -272,6 +334,8 @@ def retrieve(queries: list[str]) -> EvidenceBundle:
     for url, document in factchecks.items():
         documents.setdefault(url, document)
     if not documents:
+        if allow_empty and not limitations:
+            return EvidenceBundle()
         raise ServiceError("evidence_unavailable")
     limitations.append("Source coverage is bounded; retrieved page excerpts may omit relevant material. Check the original links.")
     return EvidenceBundle(documents=list(documents.values())[:12], limitations=list(dict.fromkeys(limitations))[:4])

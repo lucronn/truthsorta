@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main, review
+from conftest import seed_historical_result
 from app.cache import ResultCache
 from app.errors import ServiceError
 from app.models import PostItem
@@ -35,7 +36,7 @@ def test_id_survives_provider_change_and_read_only_lookup(monkeypatch, source_pr
     saved = TestClient(main.create_app()).get("/reviews/101").json()
     assert first.fact_check.checked_at == second.fact_check.checked_at == saved["fact_check"]["checked_at"]
     assert second.fact_check.cached and second.fact_check.model == "gpt-6.1-terra"
-    assert len(source_provider) == 1
+    assert len(source_provider) == 2
 
 
 def test_spoof_and_unknown_ids_do_not_consume_quota(source_provider):
@@ -69,11 +70,11 @@ def test_changed_content_requires_explicit_refresh_and_retains_history(source_pr
     first = review.review_item(observed())
     changed = observed("changed claim")
     blocked = review.review_item(changed)
-    assert blocked.error_code == "review_content_changed" and len(source_provider) == 1
+    assert blocked.error_code == "review_content_changed" and len(source_provider) == 2
     assert review.saved_review("101", historical=True).fact_check.checked_at == first.fact_check.checked_at
     assert TestClient(main.create_app()).get("/reviews/101").status_code == 409
     fresh = review.review_item(changed.model_copy(update={"use_cache": False}))
-    assert fresh.fact_check and len(source_provider) == 2
+    assert fresh.fact_check and len(source_provider) == 4
     assert review.review_item(changed).fact_check.cached
     with sqlite3.connect(get_settings().cache_path) as db:
         assert db.execute("SELECT COUNT(*) FROM review_history").fetchone()[0] == 2
@@ -93,10 +94,10 @@ def test_concurrent_ids_share_work_and_missing_lookup_is_read_only(source_provid
     body = observed()
     with ThreadPoolExecutor(max_workers=4) as pool:
         result = list(pool.map(lambda _: review.review_item(body), range(4)))
-    assert len(source_provider) == 1 and all(r.fact_check for r in result)
+    assert len(source_provider) == 2 and all(r.fact_check for r in result)
     api = TestClient(main.create_app())
     assert api.get("/reviews/999").status_code == 409
-    assert len(source_provider) == 1
+    assert len(source_provider) == 2
 
 
 def test_legacy_import_preserves_original_rows_and_is_idempotent(tmp_path, source_provider):
@@ -104,7 +105,7 @@ def test_legacy_import_preserves_original_rows_and_is_idempotent(tmp_path, sourc
     fact = review._provider_review(body)
     store = ResultCache(get_settings().cache_path)
     key = review.review_key(body)
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     path = tmp_path / "feed.json"
     path.write_text(json.dumps({"posts": [{"id": "101", "content_text": "claim", "content_html": "claim", "created_at": "2026-11-26T10:00:00Z",
                                           "account": {"acct": "realDonaldTrump"}, "media_attachments": []}]}))
@@ -117,4 +118,4 @@ def test_legacy_import_preserves_original_rows_and_is_idempotent(tmp_path, sourc
     assert module.import_snapshot(path)["matched"] == 1
     with sqlite3.connect(get_settings().cache_path) as db:
         assert db.execute("SELECT * FROM results").fetchall() == before
-    assert review.review_item(body).fact_check.cached and len(source_provider) == 1
+    assert review.review_item(body).fact_check.cached and len(source_provider) == 2

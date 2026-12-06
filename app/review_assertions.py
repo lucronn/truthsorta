@@ -41,12 +41,51 @@ def clean_assertion(text: str) -> str:
     return sentence
 
 
+_SEARCH_PREFIX = r"\b(?:the )?(?:follow[- ]up|first|initial|prior) search "
+_STOCK_LIMIT = re.compile(
+    r"(?:evidence (?:is |remains )?inconclusive|(?:the )?(?:available |reviewed |public |saved )*"
+    r"(?:evidence|sources|records) (?:did not|do(?:es)? not|could not|cannot|failed to) "
+    r"(?:establish|settle|verify|resolve|confirm|identify evidence (?:that|to) (?:settles?|verif(?:y|ies)|confirms?)) (?:this|the) "
+    r"(?:assertion|claim)|(?:the )?(?:follow[- ]up|first|initial|prior) search left this unresolved)[.!?]?", re.I
+)
+
+
+def _public_assessment(text: str) -> str:
+    text = re.sub(r"\b(?:search(?: query)?|query(?: [AB])?|baseline_query|counter_query)\s*:[^\n]*", "", text, flags=re.I)
+    clean = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.strip()):
+        if re.search(r"\b(?:agent_(?:timeout|failed|invalid_response)|evidence_unavailable|review_quota_exhausted)\b", sentence, re.I):
+            continue
+        sentence = re.sub(_SEARCH_PREFIX + r"found no ", "The reviewed records contain no ", sentence, flags=re.I)
+        sentence = re.sub(_SEARCH_PREFIX + r"(?:did not|failed to) (?:find|identify|locate) ",
+                          "The reviewed records did not identify ", sentence, flags=re.I)
+        sentence = re.sub(_SEARCH_PREFIX + r"(?:did not|failed to) ", "The reviewed records do not ", sentence, flags=re.I)
+        if _STOCK_LIMIT.fullmatch(sentence) or re.fullmatch(
+            r"The reviewed records contain no evidence (?:that|to) (?:settles?|verif(?:y|ies)|confirms?) (?:this|the) (?:assertion|claim)[.!?]?", sentence, re.I
+        ):
+            continue
+        if sentence and sentence not in clean:
+            clean.append(sentence)
+    return " ".join(clean)
+
+
 def display_fact_review(fact: FactReview) -> FactReview:
+    research = {note.claim_index: note for note in fact.claim_research}
     claims = []
-    for claim in fact.claims:
+    for i, claim in enumerate(fact.claims):
         assertion = clean_assertion(claim.claim) or "The extracted assertion is unavailable."
-        claims.append(claim if assertion == claim.claim else claim.model_copy(update={"claim": assertion}))
-    updates = {"claims": claims}
+        explanation = _public_assessment(claim.explanation)
+        if not explanation:
+            note = research.get(i)
+            if note and note.rebuttal:
+                explanation = note.rebuttal.framing
+            elif claim.verdict == "unverifiable":
+                explanation = "Insufficient public data." if note and note.status == "inconclusive" else "Awaiting source verification."
+            else:
+                explanation = "See the passage assessment."
+        claims.append(claim.model_copy(update={"claim": assertion, "explanation": explanation}))
+    updates = {"claims": claims, "summary":_public_assessment(fact.summary) or "See the passage assessments.",
+               "explanation":_public_assessment(fact.explanation) or "See the passage assessments."}
     # The narrative was written before follow-up research. Once a claim has
     # been resolved, lead with the current source record on every read surface.
     # This display projection happens after grading and never changes its input.
@@ -59,11 +98,20 @@ def display_fact_review(fact: FactReview) -> FactReview:
                    if claim.verdict in priority and claim.source_urls]
         if checked:
             updates["summary"] = min(checked, key=lambda row: row[:3])[3].explanation
-            counts = [(sum(c.verdict == verdict for c in claims), label) for verdict, label in
-                      (("supported", "supported"), ("mixed", "mixed"), ("disputed", "disputed"),
-                       ("unverifiable", "unverified"))]
+            counts = {}
+            for i, claim in enumerate(claims):
+                label = claim.verdict
+                if label == "unverifiable":
+                    note = research.get(i)
+                    if note and note.rebuttal and note.rebuttal.baseline:
+                        label = "with a documented baseline"
+                    elif note and note.status == "inconclusive":
+                        label = "with insufficient public data"
+                    else:
+                        label = "awaiting source verification"
+                counts[label] = counts.get(label, 0) + 1
             updates["explanation"] = "The current claim checks found " + ", ".join(
-                f"{count} {label}" for count, label in counts if count) + "."
+                f"{count} {label}" for label, count in counts.items()) + "."
     return fact.model_copy(update=updates)
 
 

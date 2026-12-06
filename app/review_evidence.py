@@ -3,7 +3,7 @@ import re
 
 from .errors import ServiceError
 from .review_assertions import post_has_claim
-from .review_models import FactReview, HarmFinding, ReviewRequest
+from .review_models import FactReview, HarmFinding, ReviewRequest, RhetoricalPosture
 from .text import anchored_evidence_ranges, clean_text, disambiguate_evidence_ranges, evidence_ranges
 
 
@@ -17,7 +17,7 @@ QUOTED_TEXT = re.compile(
     r"(?<!\w)'(?:[^'\n]|'(?=\w))+'(?!\w)"
 )
 REPORTING_PREFIX = re.compile(
-    r"(?!(?:i|we)\b)(?:[\w@.-]+[ \t]+){1,8}(?:said|says?|wrote|posted|quoted|reported|claimed|alleged)\b[ \t,:]*", re.I,
+    r"(?!(?:i|we)\b)(?:[\w@.-]+[ \t]+){1,8}(?:said|says|(?<!no )(?<!a )say|wrote|posted|quoted|reported|claimed|alleged)\b[ \t,:]*", re.I,
 )
 QUOTE_REJECTION = r"(?:i|we)\s+(?:(?:strongly|plainly|explicitly)\s+)?(?:condemn|reject|denounce|oppose|disavow|disagree with)"
 REJECTION_PREFIX = re.compile(QUOTE_REJECTION + r"(?:\s+(?:the\s+)?(?:words|quote|statement|language|threat))?\s*[:,]?\s*", re.I)
@@ -210,17 +210,42 @@ def attributable_text(text: str, excerpt: str) -> bool | None:
     return bool(spans) if spans is not None else None
 
 
+def _assessed_shared_image(body: ReviewRequest, fact: FactReview, text: str) -> bool:
+    caption = QUOTED_TEXT.sub(" ", text)
+    rejects_image = IMAGE_REJECTION.search(caption) or REJECTED_CLAIM.fullmatch(caption.strip(" .!?\r\n\t"))
+    return bool(body.image_urls and fact.images_included and fact.content_harm.images_assessed and not rejects_image)
+
+
+def attributable_posture(posture: RhetoricalPosture, body: ReviewRequest, fact: FactReview,
+                        findings: list[HarmFinding]) -> str | None:
+    """Return the original words or an independently retained visible image finding."""
+    original = clean_text(body.text)
+    if posture.evidence_from == "text":
+        spans = _attributed_spans(original, posture.excerpt, _quotations(original))
+        return original[slice(*spans[0])] if spans else None
+    if not _assessed_shared_image(body, fact, original):
+        return None
+    for block in fact.screenshot_transcripts:
+        if block.uncertain or block.image_index >= fact.images_included:
+            continue
+        words = clean_text(block.text)
+        spans = _attributed_spans(words, posture.excerpt, _quotations(words))
+        if spans:
+            return words[slice(*spans[0])]
+    return next((f.excerpt for f in findings if f.evidence_from == "image"
+                 and f.excerpt.casefold() == posture.excerpt.casefold()), None)
+
+
 def attributable_findings(body: ReviewRequest, fact: FactReview):
     """Identified findings grounded in the item and attributable to its wording or shared image."""
     original = clean_text(body.text)
-    caption = QUOTED_TEXT.sub(" ", original)
-    rejects_image = IMAGE_REJECTION.search(caption) or REJECTED_CLAIM.fullmatch(caption.strip(" .!?\r\n\t"))
+    shared_image = _assessed_shared_image(body, fact, original)
     quoted = _quotations(original)
     for finding in fact.content_harm.findings:
         if finding.status != "identified":
             continue
         if finding.evidence_from == "image":
-            if body.image_urls and fact.images_included and fact.content_harm.images_assessed and not rejects_image:
+            if shared_image:
                 yield finding
             continue
         spans = _attributed_spans(original, finding.excerpt, quoted)
@@ -260,7 +285,7 @@ def attributable_assertion(assertion: str, body: ReviewRequest, fact: FactReview
     )
 
 
-def image_finding_speaker(finding: HarmFinding, fact: FactReview) -> str | None:
+def image_finding_speaker(finding: HarmFinding | RhetoricalPosture, fact: FactReview) -> str | None:
     if finding.evidence_from != "image":
         return None
     speakers = {block.speaker for block in fact.screenshot_transcripts if block.image_index < fact.images_included

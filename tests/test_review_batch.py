@@ -8,15 +8,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import free_review, review_batch, review_queue, main
+from conftest import seed_historical_result
 from app.errors import ServiceError
 from app.evidence import EvidenceBundle, EvidenceDocument
 from app.review_models import ReviewRequest, FactReview
 from app.review_queue import ReviewQueue
-from app.review_registry import input_key
+from app.review_registry import publication_key
 from app.settings import get_review_settings
 from test_free_review import free_provider
 from test_images import PNG_URL
-from test_reader import detailed_harm
+from test_reader import detailed_harm, direct_scopes
 
 
 @pytest.fixture
@@ -46,7 +47,8 @@ def batch_provider(monkeypatch):
         for index, item in enumerate(payload["items"]):
             if planning:
                 value = {"claims": ["Apollo 11 landed in 1969."], "queries": ([f"query {index}-{i}" for i in range(4)] if options.get("distinct_queries") else ["NASA Apollo 11 date"]),
-                         "no_verifiable_claim": False, "needs_context": False, "coverage_note": ""}
+                         "no_verifiable_claim": False, "needs_context": False, "coverage_note": "",
+                         "scope_tests": direct_scopes(["Apollo 11 landed in 1969."]), **options.get("contextual", {})}
             else:
                 value = {"summary": "A historical statement.", "verdict": "supported", "explanation": "NASA records the date.",
                          "claims": [{"claim_index": 0, "verdict": "supported", "evidence_basis": "direct_support",
@@ -133,7 +135,7 @@ def test_partial_batch_commits_valid_neighbors(batch_provider, mode):
     assert [s.status for s in states].count("pending") == 1
     assert next(s for s in states if s.status == "pending").phase == "retrying"
     assert len(calls) == 2
-    assert sum(bool(store.read_many([input_key(b)], FactReview, "sourced-review")) for b in bodies) == 2
+    assert sum(bool(store.read_many([publication_key(b)], FactReview, "sourced-review")) for b in bodies) == 2
 
 
 def test_invalid_harm_excerpt_retries_without_saving_the_comment(batch_provider):
@@ -147,7 +149,7 @@ def test_invalid_harm_excerpt_retries_without_saving_the_comment(batch_provider)
     state = store.snapshot(["2"]).items["2"]
     assert (state.status, state.phase, state.error_code) == ("pending", "retrying", "agent_invalid_response")
     assert store.lookup(body) is None
-    assert not store.read_many([input_key(body)], FactReview, "sourced-review")
+    assert not store.read_many([publication_key(body)], FactReview, "sourced-review")
 
 
 def test_restart_and_expired_lease_recovery(batch_provider):
@@ -155,7 +157,7 @@ def test_restart_and_expired_lease_recovery(batch_provider):
     bodies = observed(store, 2)
     ids = [b.item_id for b in bodies]
     store.snapshot(ids, submit=True)
-    abandoned = store.claim_many([input_key(bodies[0])])[input_key(bodies[0])]
+    abandoned = store.claim_many([publication_key(bodies[0])])[publication_key(bodies[0])]
     replacement = ReviewQueue()
     replacement.run_once()
     assert len(batch_provider[0]) == 2
@@ -164,7 +166,7 @@ def test_restart_and_expired_lease_recovery(batch_provider):
     replacement.run_once()
     assert all(s.status == "done" for s in replacement.snapshot(ids).items.values())
     value = replacement.lookup(bodies[0])[1].value
-    assert not store.complete(abandoned, value, "sourced-review")
+    assert not seed_historical_result(store, abandoned, value, "sourced-review")
 
 
 def test_saved_result_not_blocked_by_new_work_and_polling_read_only(batch_provider, monkeypatch):

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from app import review
+from conftest import seed_historical_result
 from app.cache import ResultCache
 from app.harm_composition import compose_harm, composed_harm, composition_key, speaker_context
 from app.review_models import FactReview, ReviewRequest
@@ -88,7 +89,7 @@ def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeyp
     store = ResultCache(get_settings().cache_path)
     key = review.review_key(body)
     claim = store.claim_many([key])[key]
-    assert store.complete(claim, evidence, "sourced-review")
+    assert seed_historical_result(store, claim, evidence, "sourced-review")
     original = store.read_many([key], FactReview, "sourced-review")[key]
     def forbidden(*args, **kwargs):
         raise AssertionError("A regrade must not analyze anything again")

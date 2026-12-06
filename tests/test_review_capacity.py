@@ -44,7 +44,8 @@ def vision_pool(monkeypatch):
             assert "provider" not in data
             schema = data["response_format"]["json_schema"]["schema"]
         if "queries" in schema["properties"]:
-            value = dict(claims=["Apollo 11 landed in 1969."], queries=["NASA Apollo date"],
+            from test_reader import direct_scopes
+            value = dict(claims=["Apollo 11 landed in 1969."], queries=["NASA Apollo date"], scope_tests=direct_scopes(["Apollo 11 landed in 1969."]),
                          no_verifiable_claim=False, needs_context=False, coverage_note="")
             if "screenshot_transcripts" in schema["properties"]:
                 value["screenshot_transcripts"] = []

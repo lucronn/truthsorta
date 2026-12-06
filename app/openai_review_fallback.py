@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import hashlib
 import json
+import re
 import time
 from typing import Literal
 
@@ -12,6 +13,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .budget import remaining
+from .contextual_rebuttal import VAGUE_COMPARISON, classify_saved, contextualize, legacy_candidates
 from .cache import cache_key
 from .errors import CacheError, ServiceError
 from .evidence import fetch_document
@@ -20,33 +22,39 @@ from .review_models import ClaimResearch, EvidenceAudit, EvidenceQuote, FactRevi
 from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES, QuotaError, ReviewQuota
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY
 from .review_registry import input_key
-from .settings import get_openai_review_fallback, get_review_candidates
+from .settings import get_openai_review_fallback, get_review_candidates, get_review_settings, get_settings
 
 _http_client = httpx.Client
 FALLBACK_ERRORS = QUOTA_CODES | {"agent_failed", "agent_timeout", "agent_invalid_response", "agent_refused",
                                 "agent_unconfigured", "review_provider_ineligible"}
 
 
-def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False):
+def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
+                   endpoint="https://api.openai.com/v1/responses", fast=False):
     """Use the same durable quota for structured reviews and web searches."""
     timeout = remaining(cap)
     content = [{"type": "input_text", "text": json.dumps(payload, ensure_ascii=False)}]
     for image in images:
-        part = image["inlineData"]
-        content.append({"type": "input_image", "detail": "auto",
-                        "image_url": f"data:{part['mimeType']};base64,{part['data']}"})
+        url = image.get("image_url")
+        if url is None:
+            part = image["inlineData"]
+            url = f"data:{part['mimeType']};base64,{part['data']}"
+        content.append({"type": "input_image", "detail": "auto", "image_url": url})
     body = {"model": cfg.model, "instructions": instructions, "input": [{"role": "user", "content": content}],
-            "reasoning": {"effort": "low"}, "store": False, "max_output_tokens": tokens,
+            "reasoning": {"effort": get_settings().reasoning if cfg.provider == "agent" else "low"},
+            "store": False, "max_output_tokens": tokens,
             "text": {"format": {"type": "json_schema", "name": model.__name__, "strict": True,
                                 "schema": schema or model.model_json_schema()}}}
     if search:
         body.update(tools=[{"type": "web_search", "search_context_size": "medium"}], tool_choice="required",
                     max_tool_calls=4, include=["web_search_call.action.sources"])
+    if fast:
+        body.update(service_tier="priority", reasoning={"effort": "medium"})
     quota = ReviewQuota(cfg)
     quota.reserve()
     try:
         with _http_client(http2=False, follow_redirects=False, trust_env=False, timeout=timeout) as client:
-            response = client.post("https://api.openai.com/v1/responses", json=body,
+            response = client.post(endpoint, json=body,
                                    headers={"authorization": "Bearer " + cfg.api_key})
     except httpx.TimeoutException:
         raise ServiceError("agent_timeout") from None
@@ -62,6 +70,9 @@ def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, sc
     try:
         response_json = response.json()
         if response_json["status"] != "completed" or response_json.get("error") or response_json.get("incomplete_details"):
+            raise ValueError
+        if fast and (response_json.get("service_tier") not in {"fast", "priority"} or not re.fullmatch(
+                re.escape(cfg.model) + r"(?:-\d{4}-\d{2}-\d{2})?", response_json.get("model") or "")):
             raise ValueError
         retrieved, texts, searched = set(), [], False
         for item in response_json["output"]:
@@ -195,11 +206,17 @@ def _research_key(body, pending, cfg):
                      {"item": input_key(body), "claims": list(pending.items())})
 
 
+def saved_context_provider():
+    primary = get_review_settings()
+    return primary if primary.provider != "agent" and primary.api_key else None
+
+
 def process_saved_gap(store) -> bool:
     """Revisit a recent cached gap in the background while its original stays readable."""
     from .budget import work_budget
 
-    cfg = get_openai_review_fallback()
+    fallback = get_openai_review_fallback()
+    cfg = fallback or saved_context_provider()
     if cfg is None:
         return False
     try:
@@ -207,6 +224,7 @@ def process_saved_gap(store) -> bool:
     except ServiceError:
         return False
     with store._connection() as db:
+        db.create_function("vague_comparison", 1, lambda text: bool(VAGUE_COMPARISON.search(text or "")))
         ids = [row[0] for row in db.execute("""SELECT i.item_id FROM item_reviews i
             JOIN observed_items o USING(item_id) JOIN results r ON r.key=i.result_key
             WHERE r.kind='sourced-review' AND coalesce(json_extract(r.payload,'$.provider'),'') != 'local'
@@ -215,9 +233,13 @@ def process_saved_gap(store) -> bool:
                     OR (json_extract(o.input_json,'$.item_type')='post'
                         AND lower(json_extract(o.input_json,'$.context')) LIKE 'author: @realdonaldtrump. %'
                         AND json_extract(c.value,'$.verdict') IN ('opinion','satire')))
-                AND NOT EXISTS (SELECT 1 FROM json_each(r.payload,'$.claim_research') a
-                    WHERE json_extract(a.value,'$.claim_index')=c.key AND json_extract(a.value,'$.status')='inconclusive'))
+                AND (NOT EXISTS (SELECT 1 FROM json_each(r.payload,'$.claim_research') a
+                    WHERE json_extract(a.value,'$.claim_index')=c.key AND json_extract(a.value,'$.status')='inconclusive')
+                    OR NOT EXISTS (SELECT 1 FROM json_each(r.payload,'$.scope_tests') s
+                        WHERE json_extract(s.value,'$.claim_index')=c.key)))
             ORDER BY json_extract(i.input_json,'$.item_type')='post' DESC,
+                     EXISTS (SELECT 1 FROM json_each(r.payload,'$.claims') c
+                         WHERE json_extract(c.value,'$.verdict')='unverifiable' AND vague_comparison(json_extract(c.value,'$.claim'))) DESC,
                      length(i.item_id) DESC,i.item_id DESC""")]
     for item_id in ids:
         try:
@@ -227,7 +249,11 @@ def process_saved_gap(store) -> bool:
                 continue
             key, previous = found
             pending = presidential_verdict(body, previous.value).pending_research()
-            if not pending:
+            if not pending and not legacy_candidates(previous.value):
+                continue
+            if not fallback and not legacy_candidates(previous.value) and not any(
+                n.claim_index in pending and n.scope and n.scope.missing for n in previous.value.claim_research
+            ):
                 continue
             research_key = _research_key(body, pending, cfg)
             with store._connection() as db:
@@ -236,25 +262,45 @@ def process_saved_gap(store) -> bool:
             if job and max(job) > time.time():
                 continue
             with work_budget(60):
-                result = supplement_review(body, previous.value)
+                result = supplement_review(body, previous.value, contextual_only=not fallback)
                 if result is not previous.value:
                     return store.publish_supplement(body, key, previous.generation, result)
-            if not cached:
+            if not cached and not legacy_candidates(previous.value):
                 return False
         except ServiceError:
             continue
     return False
 
 
-def supplement_review(body, fact: FactReview) -> FactReview:
+def supplement_review(body, fact: FactReview, *, contextual_only=False) -> FactReview:
     from .free_review import _stage, aggregate_verdict
     if not body.item_id or fact.provider == "local":
         return fact
-    cfg = get_openai_review_fallback()
+    cfg = get_openai_review_fallback() or (saved_context_provider() if contextual_only else None)
     original = fact
     fact = presidential_verdict(body, fact)
-    pending = fact.pending_research()
-    if not cfg or not pending:
+    if not cfg:
+        return original
+    candidates = legacy_candidates(fact)
+    if candidates:
+        try:
+            fact = classify_saved(body, fact, candidates, cfg)
+            if contextual_only or any(n.claim_index in candidates and n.rebuttal for n in fact.claim_research) or not fact.pending_research():
+                original = fact
+        except ServiceError:
+            # These assertions cannot be passed on to a literal search.
+            pass
+    direct = {s.claim_index for s in fact.scope_tests if not s.missing}
+    pending = {i:c for i,c in fact.pending_research().items() if i not in candidates or i in direct}
+    scopes = {n.claim_index:n.scope for n in fact.claim_research if n.claim_index in pending and n.scope and n.scope.missing}
+    if scopes:
+        revised = contextualize(body, fact, scopes, cfg)
+        if revised != fact:
+            original = fact = revised
+        pending = {i:claim for i,claim in pending.items() if i not in scopes}
+        if not pending:
+            return original
+    if contextual_only or not pending:
         return original
     key = _research_key(body, pending, cfg)
     try:
@@ -272,7 +318,7 @@ def supplement_review(body, fact: FactReview) -> FactReview:
         # A later citation must not overwrite the audit of an earlier excerpt.
         if url in audits and audits[url].content_sha256 != result.audit.content_sha256:
             continue
-        if i not in pending or i in resolved or len(quotes) == 40 or len(sources) == 12 and url not in sources:
+        if i not in pending or i in resolved or len(quotes) >= 72 or len(sources) >= 44 and url not in sources:
             continue
         claims[i] = SourcedClaim(claim=pending[i], verdict=result.verdict, explanation=result.explanation, source_urls=[url])
         quotes.append(result.quote)
@@ -283,7 +329,7 @@ def supplement_review(body, fact: FactReview) -> FactReview:
     inconclusive = [i for i in research.inconclusive if i in pending and i not in resolved]
     for i in inconclusive:
         claims[i] = claims[i].model_copy(update={
-            "explanation": "The follow-up search did not find evidence that settles this assertion.",
+            "explanation": "The available evidence does not establish this assertion.",
             "source_urls": [],
         })
         search_notes[i] = ClaimResearch(claim_index=i, query=f"Verify {pending[i]}"[:200], status="inconclusive", sources_reviewed=0)
