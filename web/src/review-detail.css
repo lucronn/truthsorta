@@ -89,6 +89,15 @@
 .review-engagement dt { color: var(--muted); }
 .review-engagement dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
 
+.card-ratings {
+  display: grid;
+  justify-items: end;
+  min-width: 0;
+  max-width: 100%;
+}
+.capture-card .card-ratings .card-fact-trigger { justify-self: end; }
+.harm-detail > .factuality-label { display: block; margin-block: .5rem; }
+
 .rank-score-group {
   display: inline-flex;
   align-items: center;
