@@ -50,7 +50,7 @@ def test_scoped_worker_only_reviews_its_posts_and_reuses_committed_results(batch
 def test_collected_posts_share_the_normal_final_publication_gate(batch_provider, monkeypatch):
     store = ReviewQueue()
     posts = [ReviewRequest(item_id=i, text="Apollo 11 landed in 1969.", context="Author: @realDonaldTrump. ")
-             for i in ("841", "842")]
+             for i in ("841", "842", "843", "844", "845", "846")]
     ids = tuple(p.item_id for p in posts)
     store.observe(posts)
     submit_posts(store, list(ids))
@@ -67,8 +67,8 @@ def test_collected_posts_share_the_normal_final_publication_gate(batch_provider,
         assert store.run_once(only_posts=ids, editor=editor)
     finally:
         editor.close()
-    state = History(before="900", cursor=None, target=2, ids=list(ids))
-    assert inventory(store, state) == ({"reviewed": 2}, [])
+    state = History(before="900", cursor=None, target=len(ids), ids=list(ids))
+    assert inventory(store, state) == ({"reviewed": len(ids)}, [])
     assert len(groups) == 1 and set(groups[0]) == set(ids)
 
 

@@ -257,7 +257,10 @@ class ReviewQueue(ReviewRegistry):
                         batch_review(upstream, collect, progress)
                 if drafts:
                     progress(list(drafts), "final_review")
-                    with ThreadPoolExecutor(max_workers=3) as pool:
+                    # The archive editor bounds its own HTTP concurrency and can
+                    # fit an entire ready group into one card-isolated request.
+                    parallel = len(drafts) if editor is not None and only_posts is not None else 3
+                    with ThreadPoolExecutor(max_workers=parallel) as pool:
                         options = {"ask": editor.ask} if editor is not None else {}
                         futures = {pool.submit(copy_context().run, self.publish_card, owned[k], claims[k], v, **options): k
                                    for k, v in drafts.items()}
