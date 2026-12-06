@@ -36,6 +36,16 @@ Polling never initiates retries; the durable workers do. As with all provider in
 and committing it can repeat uncommitted work; this is not an exactly-once billing
 guarantee. The Vercel facade forwards both routes to the persistent relay.
 
+## Final editorial review
+
+Every new model-produced card and every research revision passes through GPT-6.2 Sol using OpenAI fast processing. Sol receives the original post or reply, attachments, the draft, the available source passages and a preview of the derived harm and scripture assessments. It can correct attribution, add or remove assertions, revise harm findings, and correct screenshot text. The application derives the final score and teaching from the approved findings.
+
+Sol can request targeted source searches. A new factual verdict must cite a passage that the server retrieved. Closing an unresolved assertion requires a completed search. If retrieval or Sol fails, a private draft remains available for retry. Readers can still access the previous published revision.
+
+The saved fact check retains the upstream provider and model. Its `final_review` records Sol's model, fast tier, decision time and changed fields. Reading a saved card or recalculating its grade uses the existing review. Historical cards retain their original provenance until revised. Routine comments excluded locally never enter editorial review.
+
+Sol uses the existing server-side OpenAI review key, independently of the upstream provider or the optional fallback switch. Fast processing and any additional OpenAI web searches are billable. The reviewer and paid research share `REVIEW_OPENAI_RPM` and any configured `REVIEW_OPENAI_DAILY_LIMIT`. [OpenAI fast processing](https://developers.openai.com/api/docs/guides/priority-processing/)
+
 ## OpenAI fallback
 
 Set `REVIEW_OPENAI_FALLBACK=1` on the relay to use GPT-6.1 Terra when existing
@@ -47,8 +57,8 @@ sourced verdicts only when the quoted text can be read from a retrieved public
 page. The review retains the original content score and already resolved
 claims, with separate fallback metadata for the new research.
 
-The shared allowance defaults to 20 Responses calls per UTC day and three per
-minute. A full review can require a plan and synthesis; a claim research call
+The shared local allowance defaults to 30 Responses calls per minute. A daily limit applies
+when configured. A full review can require a plan and synthesis. A claim research call
 can use up to four web search tool calls. These requests can incur OpenAI
 charges. Anonymous requests and routine replies cannot use the paid fallback.
 Completed results and targeted attempts are cached. The background worker also

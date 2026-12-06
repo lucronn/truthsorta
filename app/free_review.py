@@ -424,9 +424,9 @@ def _generate(instruction: str, payload: dict, images: list[dict], model: type[B
         raise ServiceError("agent_invalid_response") from None
 
 
-def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewSettings | None = None, cache_when=None):
+def _stage(key, kind, model, compute, *, refresh=False, openai_overflow: ReviewSettings | None = None, cache_when=None, store=None):
     cfg = get_settings()
-    store = ResultCache(cfg.cache_path)
+    store = store or ResultCache(cfg.cache_path)
     previous = store.read_many([key], model, kind).get(key)
     if previous and not refresh:
         return previous.value

@@ -18,7 +18,7 @@ from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings, clean_review_input, has_scored_evidence, needs_highlight_recheck
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY, RHETORICAL_ANALYSIS
 from .review_models import FactReview, ItemReview, ReviewContent, ReviewRequest
-from .review_registry import ReviewRegistry, input_key
+from .review_registry import ReviewRegistry, input_key, matches_item, publication_key
 from .review_quota import QUOTA_CODES, quota_backoff
 from .settings import get_settings, get_review_settings
 
@@ -198,17 +198,11 @@ def fact_review(body: ReviewRequest) -> FactReview:
     with work_budget():
         store = ReviewRegistry(cfg.cache_path, lease_seconds=cfg.lease_seconds)
         body = store.canonical(body)
-        found = store.lookup(body)
-        if not found:
-            legacy_key = review_key(body)
-            legacy = store.read_many([legacy_key], FactReview, "sourced-review").get(legacy_key)
-            if legacy:
-                store.remember(body, legacy_key)
-                found = legacy_key, legacy
+        found = lookup_saved_fact(store, body)
         if found and (body.use_cache or body.regrade_only):
             store.remember(body, found[0])
             return presidential_verdict(body, _cached_fact(found[1].value))
-        key = input_key(body)
+        key = store.job_key(body)
         previous = store.read_many([key], FactReview, "sourced-review").get(key)
         if previous and (body.use_cache or body.regrade_only):
             store.remember(body, key)
@@ -232,9 +226,11 @@ def fact_review(body: ReviewRequest) -> FactReview:
                     raise quota_backoff(store, key, claim.error_code)
                 raise ServiceError(claim.error_code or "agent_failed")
             try:
-                result = _provider_review(body)
-                if not store.complete(claim, result, "sourced-review"):
-                    raise CacheError("cache_busy")
+                draft = store.pending_draft(claim)
+                if draft is None:
+                    draft = _provider_review(body)
+                    store.stage_draft(claim, draft)
+                result = store.publish_card(body, claim, draft)
                 store.remember(body, key, refresh=not body.use_cache)
                 return result
             except CacheError:
@@ -312,15 +308,17 @@ def lookup_saved_fact(store, body: ReviewRequest):
     found = store.lookup(body)
     if found:
         return found
-    for key in (input_key(body), review_key(body)):
+    for key in dict.fromkeys((publication_key(body), input_key(body), review_key(body))):
         row = store.read_many([key], FactReview, "sourced-review").get(key)
-        if row:
+        if row and matches_item(body, row.value):
             return key, row
     return None
 
 
 def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade: bool = True, grade_store=None) -> ItemReview:
     """Render a saved result, including aliases whose item binding is not written yet."""
+    if not matches_item(body, fact):
+        raise ValueError("Editorial decision belongs to a different item")
     fact = anchor_findings(body, correct_review_attribution(body, presidential_verdict(body, _cached_fact(fact))))
     if fact.provider == "local" and body.item_type == "comment":
         return ItemReview(harm_scope="text", disposition="skipped", fact_check_status="no_verifiable_claim",

@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from conftest import seed_historical_result
 from app.editorial import saved_archive_post, saved_editorial
 from app.main import create_app
 from app.review_registry import ReviewRegistry, observed_input
@@ -171,7 +172,7 @@ def test_claims_feed_distinguishes_visual_descriptions_from_assertions():
                 "image_index": 0, "speaker": "@fixture", "text": claim + "\n[unclear]", "uncertain": True,
             }] if post_id == "700" else [])
         key = f"fixture:image:{post_id}"
-        assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+        assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
         store.remember(body, key)
 
     api = TestClient(create_app())

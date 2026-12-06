@@ -288,8 +288,8 @@ def test_contextual_documentation_cannot_make_a_claim_false(free_provider):
 @pytest.mark.parametrize(("mode", "verdict", "status"), [
     ("contradiction", "disputed", "concluded"),
     ("unrelated", "unverifiable", "inconclusive"),
-    ("bad_citation", "unverifiable", "incomplete"),
-    ("unavailable", "unverifiable", "incomplete"),
+    ("bad_citation", "unverifiable", "inconclusive"),
+    ("unavailable", "unverifiable", "inconclusive"),
 ])
 def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypatch, mode, verdict, status):
     _, searches, data, plan = free_provider
@@ -331,6 +331,9 @@ def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypa
     assert len(searches) == 2
     assert fact.claims[0].verdict == verdict
     assert fact.claim_research[0].status == status
+    if mode in {"bad_citation", "unavailable"}:
+        # Only the independent editor's completed search can close the interrupted upstream check.
+        assert fact.final_review and fact.claim_research[0].query == "Fixture archive records"
     assert bool(fact.evidence_quotes) == (mode == "contradiction")
     if mode == "contradiction":
         assert fact.evidence_quotes[0].quote == quote

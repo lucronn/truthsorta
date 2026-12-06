@@ -137,20 +137,30 @@ class ReviewSettings:
     max_images: int = 4
 
 
-def get_openai_review_fallback() -> ReviewSettings | None:
-    if os.environ.get("REVIEW_OPENAI_FALLBACK", "").strip() != "1":
-        return None
+def _openai_review_config(model: str) -> ReviewSettings | None:
     key = os.environ.get("REVIEW_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
     if not key and get_settings().provider == "openai":
         key = get_settings().api_key
     if not key or not key.strip():
         return None
-    model = os.environ.get("REVIEW_OPENAI_MODEL", "gpt-6.1-terra").strip()
     if model not in {"gpt-6.1-terra", "gpt-6.2-sol"}:
         raise ServiceError("configuration_error")
     return ReviewSettings("openai_fallback", model, key.strip(), os.environ.get("FACTCHECK_API_KEY", "").strip(),
                           _number("REVIEW_OPENAI_DAILY_LIMIT", 0, 0, 100, integer=True),
-                          _number("REVIEW_OPENAI_RPM", 3, 1, 10, integer=True))
+                          _number("REVIEW_OPENAI_RPM", 30, 1, 120, integer=True))
+
+
+def get_openai_review_fallback() -> ReviewSettings | None:
+    if os.environ.get("REVIEW_OPENAI_FALLBACK", "").strip() != "1":
+        return None
+    return _openai_review_config(os.environ.get("REVIEW_OPENAI_MODEL", "gpt-6.1-terra").strip())
+
+
+def get_card_reviewer() -> ReviewSettings:
+    cfg = _openai_review_config("gpt-6.2-sol")
+    if cfg is None:
+        raise ServiceError("agent_unconfigured")
+    return cfg
 
 
 def get_review_candidates(*, vision: bool = False) -> list[ReviewSettings]:

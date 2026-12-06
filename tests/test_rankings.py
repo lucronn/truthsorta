@@ -4,6 +4,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app import main
+from conftest import seed_historical_result
 from app.models import PostItem
 from app.rankings import saved_rankings
 from app.review_models import FactReview
@@ -34,7 +35,7 @@ def save(store, post, parent=None, score=12, verdict="disputed", metadata=True, 
         claim_research=[{"claim_index": 0, "status": research, "query": "Public records", "sources_reviewed": 1}]
         if verdict == "unverifiable" else [])
     key = "fixture:" + post.id
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     store.remember(body, key)
     return body
 

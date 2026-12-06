@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import hashlib
 import json
+import re
 import time
 from typing import Literal
 
@@ -29,7 +30,7 @@ FALLBACK_ERRORS = QUOTA_CODES | {"agent_failed", "agent_timeout", "agent_invalid
 
 
 def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
-                   endpoint="https://api.openai.com/v1/responses"):
+                   endpoint="https://api.openai.com/v1/responses", fast=False):
     """Use the same durable quota for structured reviews and web searches."""
     timeout = remaining(cap)
     content = [{"type": "input_text", "text": json.dumps(payload, ensure_ascii=False)}]
@@ -47,6 +48,8 @@ def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, sc
     if search:
         body.update(tools=[{"type": "web_search", "search_context_size": "medium"}], tool_choice="required",
                     max_tool_calls=4, include=["web_search_call.action.sources"])
+    if fast:
+        body.update(service_tier="priority", reasoning={"effort": "medium"})
     quota = ReviewQuota(cfg)
     quota.reserve()
     try:
@@ -67,6 +70,9 @@ def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, sc
     try:
         response_json = response.json()
         if response_json["status"] != "completed" or response_json.get("error") or response_json.get("incomplete_details"):
+            raise ValueError
+        if fast and (response_json.get("service_tier") not in {"fast", "priority"} or not re.fullmatch(
+                re.escape(cfg.model) + r"(?:-\d{4}-\d{2}-\d{2})?", response_json.get("model") or "")):
             raise ValueError
         retrieved, texts, searched = set(), [], False
         for item in response_json["output"]:

@@ -228,6 +228,20 @@ class ScreenshotTranscript(BaseModel):
 ScreenshotTranscripts = Annotated[list[ScreenshotTranscript], Field(max_length=8)]
 
 
+class FinalCardReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: Literal["gpt-6.2-sol"]
+    service_tier: Literal["fast"]
+    policy: str
+    item_id: StatusID | None = None
+    checked_at: str
+    outcome: Literal["approved", "revised"]
+    changed_fields: list[str]
+    subject_hash: str
+    draft_hash: str
+    result_hash: str
+
+
 class VisualReviewContent(ReviewContent):
     screenshot_transcripts: ScreenshotTranscripts
 
@@ -250,6 +264,7 @@ class FactReview(ReviewContent):
     claim_research: list[ClaimResearch] = Field(default_factory=list, max_length=8)
     scope_tests: list[ScopeTest] = Field(default_factory=list, max_length=8)
     review_fallback: ReviewFallback | None = None
+    final_review: FinalCardReview | None = None
     screenshot_transcripts: ScreenshotTranscripts = Field(default_factory=list)
     # None identifies a saved review made before postures were assessed.
     rhetorical_postures: Postures | None = None

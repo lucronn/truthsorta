@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main, review
+from conftest import seed_historical_result
 from app.cache import ResultCache
 from app.errors import ServiceError
 from app.models import PostItem
@@ -104,7 +105,7 @@ def test_legacy_import_preserves_original_rows_and_is_idempotent(tmp_path, sourc
     fact = review._provider_review(body)
     store = ResultCache(get_settings().cache_path)
     key = review.review_key(body)
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     path = tmp_path / "feed.json"
     path.write_text(json.dumps({"posts": [{"id": "101", "content_text": "claim", "content_html": "claim", "created_at": "2026-11-26T10:00:00Z",
                                           "account": {"acct": "realDonaldTrump"}, "media_attachments": []}]}))

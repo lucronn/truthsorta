@@ -4,6 +4,8 @@ from __future__ import annotations
 import threading
 import time
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,7 +16,7 @@ from .models import StatusID
 from .review import compose_saved_review, lookup_saved_fact
 from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key
+from .review_registry import ReviewRegistry
 from .review_quota import OPENAI_QUOTA_CODES, QUOTA_CODES
 from .settings import get_settings, get_openai_review_fallback, get_review_candidates, get_review_settings
 
@@ -66,7 +68,7 @@ class ReviewQueue(ReviewRegistry):
                 # Reuse bindings across provider changes and recover completed
                 # results even if a process stopped before writing the binding.
                 found = lookup_saved_fact(self, body)
-                key = input_key(body)
+                key = self.job_key(body)
                 if found:
                     if submit:
                         self.remember(body, found[0])
@@ -177,6 +179,7 @@ class ReviewQueue(ReviewRegistry):
                         db.execute("UPDATE review_queue SET state=?,phase=?,error_code=? WHERE key=? AND state='pending'",
                                    ("pending" if quota else "error", wait_phase(claim.error_code) if quota else "failed", claim.error_code, key))
             finished = set()
+            drafts = {}
 
             def progress(keys, phase):
                 with self._connection(write=True) as db:
@@ -185,49 +188,72 @@ class ReviewQueue(ReviewRegistry):
                             (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
                                    (phase, key, key, claims[key].owner, claims[key].generation, time.time()))
 
-            def complete(key, value):
+            def fail_item(key, value, *, editorial=False):
                 if key in finished:
                     return
                 claim = claims[key]
-                if isinstance(value, ServiceError):
-                    # Fence queue failure before releasing the shared claim.
-                    with self._connection(write=True) as db:
-                        attempts = db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0]
-                        quota = value.code in QUOTA_CODES
-                        retry = quota or value.code in RECOVERABLE and attempts < MAX_ATTEMPTS
-                        phase = wait_phase(value.code) if quota else "retrying" if retry else "failed"
-                        db.execute("""UPDATE review_queue SET state=?,phase=?,error_code=?,attempts=max(0,attempts-?) WHERE key=? AND EXISTS
-                            (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
-                                   ("pending" if retry else "error", phase, value.code, int(quota),
-                                    key, key, claim.owner, claim.generation, time.time()))
-                    self.fail(claim, value.code, retry_delay=max(getattr(value, "retry_after", 0), get_settings().retry_delay))
-                elif self.complete(claim, value, "sourced-review"):
-                    self.remember(owned[key], key)
-                    with self._connection(write=True) as db:
-                        db.execute("UPDATE review_queue SET state='done',phase='done',error_code=NULL WHERE key=?", (key,))
+                with self._connection(write=True) as db:
+                    attempts = db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0]
+                    quota = value.code in QUOTA_CODES
+                    retry = editorial or quota or value.code in RECOVERABLE and attempts < MAX_ATTEMPTS
+                    phase = wait_phase(value.code) if quota else "retrying" if retry else "failed"
+                    db.execute("""UPDATE review_queue SET state=?,phase=?,error_code=?,attempts=max(0,attempts-?) WHERE key=? AND EXISTS
+                        (SELECT 1 FROM jobs WHERE key=? AND owner=? AND generation=? AND lease_until>?)""",
+                               ("pending" if retry else "error", phase, value.code, int(quota or editorial),
+                                key, key, claim.owner, claim.generation, time.time()))
+                self.fail(claim, value.code, retry_delay=max(getattr(value, "retry_after", 0), get_settings().retry_delay,
+                                                            30 if editorial else 0))
                 finished.add(key)
 
+            def collect(key, value):
+                if isinstance(value, ServiceError):
+                    fail_item(key, value)
+                else:
+                    self.stage_draft(claims[key], value)
+                    drafts[key] = value
+
             try:
-                if owned:
-                    progress(list(owned), "planning")
+                for key in owned:
+                    saved = self.pending_draft(claims[key])
+                    if saved is not None:
+                        drafts[key] = saved
+                upstream = {key: body for key, body in owned.items() if key not in drafts}
+                if upstream:
+                    progress(list(upstream), "planning")
                     primary = get_review_settings()
                     alternative = get_review_settings(vision=True) if primary.provider == "mercury" else None
                     with self._connection() as db:
-                        attempts = [db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0] for key in owned]
+                        attempts = [db.execute("SELECT attempts FROM review_queue WHERE key=?", (key,)).fetchone()[0] for key in upstream]
                     if (alternative and alternative.api_key and all(n >= MAX_ATTEMPTS for n in attempts)
-                            and all(not body.image_urls for body in owned.values())):
-                        batch_review(owned, complete, progress, cfg=alternative)
+                            and all(not body.image_urls for body in upstream.values())):
+                        batch_review(upstream, collect, progress, cfg=alternative)
                     else:
-                        batch_review(owned, complete, progress)
+                        batch_review(upstream, collect, progress)
+                if drafts:
+                    progress(list(drafts), "final_review")
+                    with ThreadPoolExecutor(max_workers=3) as pool:
+                        futures = {pool.submit(copy_context().run, self.publish_card, owned[k], claims[k], v): k
+                                   for k, v in drafts.items()}
+                        for future in as_completed(futures):
+                            key = futures[future]
+                            try:
+                                future.result()
+                            except ServiceError as exc:
+                                fail_item(key, exc, editorial=True)
+                                continue
+                            self.remember(owned[key], key)
+                            with self._connection(write=True) as db:
+                                db.execute("UPDATE review_queue SET state='done',phase='done',error_code=NULL WHERE key=?", (key,))
+                            finished.add(key)
             except Exception as exc:
                 error = exc if isinstance(exc, ServiceError) else ServiceError("agent_failed")
                 for key in owned:
                     if key not in finished:
-                        complete(key, error)
+                        fail_item(key, error, editorial=key in drafts)
             finally:
                 for key in owned:
                     if key not in finished:
-                        complete(key, ServiceError("agent_invalid_response"))
+                        fail_item(key, ServiceError("agent_invalid_response"), editorial=key in drafts)
                     self.release(claims[key])
             return True
 

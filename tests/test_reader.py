@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import agent, main, openai_review_fallback, review
+from conftest import seed_historical_result
 from app.errors import ServiceError
 from app.review_models import FactReview, ReviewRequest
 from app.review_registry import ReviewRegistry, input_key
@@ -136,7 +137,7 @@ def test_saved_presidential_verdict_keeps_harm_and_original_record(monkeypatch, 
     store.observe([body])
     key = input_key(body)
     claim = store.claim_many([key])[key]
-    assert store.complete(claim, value, "sourced-review")
+    assert seed_historical_result(store, claim, value, "sourced-review")
     store.remember(body, key)
     monkeypatch.setattr(review, "_provider_review", lambda _: pytest.fail("Saved review made a provider request"))
 

@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT))
 
 from pydantic import ValidationError
 
-from app.cache import SCHEMA_VERSION, cache_key
+from app.cache import SCHEMA_VERSION
+from app.errors import ServiceError
 from app.christlike import christian_alignment
 from app.review_corrections import correct_review_attribution, repair_checked_anchor
 from app.review_evidence import VIOLENCE, anchor_findings, clean_review_input, needs_highlight_recheck
@@ -30,6 +31,7 @@ def move_alias(db, before, after):
 def repair(store: ReviewRegistry, *, apply: bool = False, only: str | None = None) -> dict:
     counts = Counter()
     retry = []
+    revisions = []
     with store._connection(write=apply) as db:
         rows = db.execute("""SELECT o.item_id, o.input_json AS observed, b.input_json AS saved,
             b.input_key AS bound_key, b.result_key, d.input_key AS display_key, d.payload AS display
@@ -102,17 +104,7 @@ def repair(store: ReviewRegistry, *, apply: bool = False, only: str | None = Non
             if repaired != fact:
                 counts["reanchored_reviews"] += 1
                 if apply:
-                    payload = repaired.model_dump_json()
-                    revision = cache_key("anchored-review", {"version": 1},
-                                         {"prior": key, "generation": stored["generation"], "payload": payload})
-                    db.execute("INSERT OR IGNORE INTO results VALUES(?,?,?,?,?,?)",
-                               (revision, "sourced-review", payload, 1, stored["completed_at"], SCHEMA_VERSION))
-                    db.execute("INSERT OR IGNORE INTO review_history VALUES(?,?,?,?)",
-                               (key, stored["generation"], stored["payload"], stored["completed_at"]))
-                    db.execute("UPDATE item_reviews SET result_key=? WHERE item_id=? AND result_key=?",
-                               (revision, item_id, key))
-                    db.execute("UPDATE review_aliases SET result_key=? WHERE input_key=? AND result_key=?",
-                               (revision, digest, key))
+                    revisions.append((body, key, stored["generation"], repaired, saved is None))
             rendered = correct_review_attribution(saved or observed, repaired)
             if digest == observed_key and needs_highlight_recheck(body, rendered):
                 retry.append(item_id)
@@ -120,6 +112,15 @@ def repair(store: ReviewRegistry, *, apply: bool = False, only: str | None = Non
                 teaching = christian_alignment(body, rendered)
                 if any(s.behavior == "Promoting violence or intimidation" for s in teaching.signals):
                     counts["grounded_violence_comparisons"] += 1
+    # The editor may need network access. Release the maintenance transaction first.
+    for body, key, generation, repaired, unbound in revisions:
+        try:
+            if unbound:
+                store.remember(body, key)
+            published = store.publish_supplement(body, key, generation, repaired)
+            counts["published_revisions" if published else "superseded_revisions"] += 1
+        except ServiceError:
+            counts["deferred_revisions"] += 1
     return {"mode": "apply" if apply else "audit", **counts, "needs_recheck": retry}
 
 
@@ -134,6 +135,9 @@ def main():
         parser.error("The selected cache does not exist.")
     if args.retry_unmatched and not args.apply:
         parser.error("--retry-unmatched requires --apply.")
+    if args.apply:
+        from app.settings import load_environment
+        load_environment()
     store = ReviewRegistry(args.cache)
     report = repair(store, apply=args.apply, only=args.item_id)
     if args.retry_unmatched and report["needs_recheck"]:

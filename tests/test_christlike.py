@@ -1,5 +1,6 @@
 import pytest
 
+from conftest import seed_historical_result
 from app.christlike import christian_alignment
 from app.review import compose_saved_review
 from app.review_assertions import clean_assertion
@@ -23,7 +24,7 @@ def test_christian_alignment_uses_saved_evidence_and_has_no_number():
     store.observe([body])
     key = input_key(body)
     fact = saved_fact()
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     store.remember(body, key)
 
     result = compose_saved_review(body, fact, persist_grade=False)
@@ -533,7 +534,7 @@ def test_provider_and_cache_round_trip_rhetorical_evidence_without_changing_harm
     body = ReviewRequest(text=text, item_id="123")
     store.observe([body])
     key = input_key(body)
-    assert store.complete(store.claim_many([key])[key], fact, "sourced-review")
+    assert seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     store.remember(body, key)
     saved = store.lookup(body)[1].value
     signal, = compose_saved_review(body, saved, persist_grade=False).christlike.signals

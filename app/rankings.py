@@ -12,7 +12,7 @@ from .comment_selection import routine_reply
 from .models import PostItem
 from .review import compose_saved_review
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item
+from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, publication_key
 
 
 class CommenterPattern(BaseModel):
@@ -112,12 +112,12 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
                 item = legacy_public_item(body)
                 if row["display_json"] and row["display_input"] == digest:
                     item = PostItem.model_validate_json(row["display_json"])
-                key = row["result_key"] or aliases.get(digest, digest)
+                scoped = publication_key(body, digest)
+                candidates = (row["result_key"],) if row["result_key"] else (aliases.get(scoped, scoped), aliases.get(digest, digest))
                 if row["bound_input"] and row["bound_input"] != digest:
-                    key = None
-                if key:
-                    keys.add(key)
-                observed[row["item_id"]] = (body, item, key)
+                    candidates = ()
+                keys.update(candidates)
+                observed[row["item_id"]] = (body, item, candidates)
             except (ValidationError, ValueError, TypeError):
                 result.coverage.excluded_reviews += 1
         results = {}
@@ -134,14 +134,14 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
     result.coverage.oldest_post = dates[0] if dates else None
     result.coverage.newest_post = dates[-1] if dates else None
     posts, comments = [], []
-    for body, item, key in observed.values():
+    for body, item, candidates in observed.values():
         is_post = body.item_type == "post"
         parent = None if is_post else trump_posts.get(body.post_id)
         if (is_post and item.id not in trump_posts) or (not is_post and parent is None):
             continue
         field = "posts_observed" if is_post else "comments_observed"
         setattr(result.coverage, field, getattr(result.coverage, field) + 1)
-        cached = results.get(key)
+        cached = next((results[key] for key in candidates if key in results), None)
         if not cached or cached["schema_version"] != SCHEMA_VERSION:
             result.coverage.excluded_reviews += 1
             continue

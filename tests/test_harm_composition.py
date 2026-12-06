@@ -176,12 +176,20 @@ def test_derived_concurrency_only_computes_once(monkeypatch):
     assert all(r.harm.score == 32 for r in results)
 
 
+def reviewed_fixture(verdict="disputed", **fields):
+    from app.review_models import EvidenceAudit, EvidenceQuote
+    result = fact(verdict, **fields)
+    result.evidence_audit = [EvidenceAudit(url=SOURCE, kind="page", retrieved_at=result.checked_at, content_sha256="a"*64)]
+    result.evidence_quotes = [EvidenceQuote(claim_index=0, source_url=SOURCE, quote="Archived evidence for this claim.")]
+    return result
+
+
 @pytest.mark.parametrize("images", [False, True])
 def test_review_combines_text_or_image_score_and_refreshes_only_sources(provider, monkeypatch, images):
     calls = []
     def source(body):
         calls.append(body)
-        result = fact("disputed" if len(calls) == 1 else "supported", images_included=int(images))
+        result = reviewed_fixture("disputed" if len(calls) == 1 else "supported", images_included=int(images))
         if images:
             result.content_harm.images_assessed = True
         return result
@@ -191,7 +199,7 @@ def test_review_combines_text_or_image_score_and_refreshes_only_sources(provider
     first = api.post("/review", json=payload)
     assert first.status_code == 200, first.text
     data = first.json()
-    assert data["harm"]["score"] == 32 and data["content_harm"]["score"] == 12
+    assert data["harm"]["score"] == 34 and data["content_harm"]["score"] == 12
     assert data["harm_composition"]["claim_indices"] == [0]
     repeat = api.post("/review", json=payload).json()
     assert repeat["harm"]["cached"] and repeat["fact_check"]["cached"]
@@ -201,7 +209,7 @@ def test_review_combines_text_or_image_score_and_refreshes_only_sources(provider
 
 
 def test_failed_refresh_preserves_saved_components(provider, monkeypatch):
-    monkeypatch.setattr(review, "_provider_review", lambda body: fact())
+    monkeypatch.setattr(review, "_provider_review", lambda body: reviewed_fixture())
     body = ReviewRequest(text="saved disputed claim")
     saved = review.review_item(body)
     def unavailable(body):
@@ -211,7 +219,7 @@ def test_failed_refresh_preserves_saved_components(provider, monkeypatch):
     assert failed.error_code == "agent_failed" and failed.disposition == "unavailable"
     assert failed.harm_composition.status == "unavailable" and not failed.harm.cached
     again = review.review_item(body)
-    assert again.harm.score == saved.harm.score == 32
+    assert again.harm.score == saved.harm.score == 34
     assert again.harm.cached and again.fact_check.checked_at == saved.fact_check.checked_at
     assert len(provider) == 0
 
