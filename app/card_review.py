@@ -315,7 +315,7 @@ def _research_sources(queries, *, on_usage=None):
     return EvidenceBundle(documents=docs)
 
 
-def _inspect(body, draft, store, ask=None, load_images=None, research=None):
+def _inspect(body, draft, store, ask=None, load_images=None, research=None, amendment=None, amendment_check=None):
     from .free_review import image_parts
     from .review import compose_saved_review
     incoming_hash = content_hash(draft)
@@ -326,6 +326,8 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
                "draft": draft.model_dump(exclude=_VOLATILE),
                "card": card.model_dump(include={"harm", "harm_composition", "christlike", "has_post_claim",
                                                "has_scored_evidence", "highlight_recheck_required"})}
+    if amendment is not None:
+        payload["claim_research_amendment"] = amendment
     ask = ask or _ask
     images = (load_images or image_parts)(body) if body.item_id else [{"image_url": url} for url in body.image_urls]
     catalog = _catalog(draft, EvidenceBundle(), [])
@@ -386,6 +388,12 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
                         status="inconclusive", sources_reviewed=len({catalog[p].source.url for p in limit.reviewed_passages}))
                 result = result.model_copy(update={"claim_research": list(notes.values())})
                 changed = sorted(set(changed) | {"claim_research"})
+            signed = result.model_copy(update={"final_review": FinalCardReview(model=MODEL, service_tier="fast",
+                policy=POLICY, item_id=body.item_id, checked_at=_now(), outcome="revised" if changed else "approved",
+                changed_fields=changed, subject_hash=subject_hash(body), draft_hash=incoming_hash,
+                result_hash=content_hash(result))})
+            if amendment_check and not amendment_check(signed):
+                raise ValueError("Keep every original assertion verbatim. Preserve settled verdicts, source URLs, quotes and audits. Every new factual verdict needs a directly cited passage.")
         except (ValueError, ServiceError) as exc:
             if repaired:
                 raise ServiceError("agent_invalid_response") from None
@@ -393,20 +401,22 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
             payload["validation_feedback"] = (str(exc.errors()[0]["msg"]) if isinstance(exc, ValidationError) else str(exc))[:300]
             repaired = True
             continue
-        return result.model_copy(update={"final_review": FinalCardReview(model=MODEL, service_tier="fast",
-            policy=POLICY, item_id=body.item_id, checked_at=_now(), outcome="revised" if changed else "approved", changed_fields=changed,
-            subject_hash=subject_hash(body), draft_hash=incoming_hash, result_hash=content_hash(result))})
+        return signed
 
 
-def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=None, load_images=None, research=None) -> FactReview:
+def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=None, load_images=None, research=None,
+                  amendment=None, amendment_check=None) -> FactReview:
     if draft.provider == "local" and body.item_type == "comment" and routine_review(body) is not None:
         return draft  # This exact routine phrase is filtered before any card is produced.
-    if valid_final_review(body, draft):
+    if valid_final_review(body, draft) and (amendment_check is None or amendment_check(draft)):
         return draft
-    key = cache_key("sol-final-review", {"policy": POLICY, "model": MODEL},
+    policy = {"policy": POLICY, "model": MODEL}
+    if amendment is not None:
+        policy["amendment"] = amendment
+    key = cache_key("sol-final-review", policy,
                     {"subject": subject_hash(body), "draft": content_hash(draft)})
     result = _stage(key, "sol-final-review", FactReview,
-                    lambda: _inspect(body, draft, store, ask, load_images, research), store=store)
-    if not valid_final_review(body, result):
+                    lambda: _inspect(body, draft, store, ask, load_images, research, amendment, amendment_check), store=store)
+    if not valid_final_review(body, result) or (amendment_check is not None and not amendment_check(result)):
         raise ServiceError("agent_invalid_response")
     return result

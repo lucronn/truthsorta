@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule TruthSorta saved public claim recovery
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=45s
+Persistent=true
+Unit=truthsorta-claim-recovery.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=TruthSorta saved public claim recovery
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/truth-trump-feed
+ExecStart=%h/truth-trump-feed/.venv/bin/python -m app.claim_recovery_run run --state-dir %h/truth-trump-feed/data/claim-recovery --limit 25 --workers 4
+TimeoutStartSec=7200
+TimeoutStopSec=120
+Nice=10
+UMask=0077
