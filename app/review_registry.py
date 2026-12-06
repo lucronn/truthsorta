@@ -288,9 +288,9 @@ class ReviewRegistry(ResultCache):
                 db.execute("DELETE FROM card_review_drafts WHERE key=? AND base_generation<?", (claim.key, claim.generation))
         return saved
 
-    def publish_supplement(self, body, expected_key, expected_generation, value: FactReview) -> bool:
+    def publish_supplement(self, body, expected_key, expected_generation, value: FactReview, *, archived=False) -> bool:
         """Attach a separate research revision only if the observed item is current."""
-        from .card_review import finalize_card, content_hash
+        from .card_review import finalize_card, content_hash, subject_hash, valid_final_review
         try:
             found = self.lookup(body)
         except ServiceError as exc:
@@ -298,6 +298,8 @@ class ReviewRegistry(ResultCache):
                 return False
             raise
         if found is None or found[0] != expected_key or found[1].generation != expected_generation:
+            return False
+        if archived and (not valid_final_review(body, value) or value.final_review.draft_hash != content_hash(found[1].value)):
             return False
         value = finalize_card(body, value, self)
         digest = input_key(body)
@@ -307,12 +309,14 @@ class ReviewRegistry(ResultCache):
                          "content": content_hash(value)})
         now = time.time()
         with self._connection(write=True) as db:
-            live = db.execute("""SELECT i.input_key, i.result_key, o.input_json, r.generation, r.payload, r.completed_at
+            live = db.execute("""SELECT i.input_key, i.result_key, i.input_json AS saved_input, o.input_json, r.generation, r.payload, r.completed_at
                 FROM item_reviews i JOIN observed_items o USING(item_id)
                 JOIN results r ON r.key=i.result_key WHERE i.item_id=?""", (body.item_id,)).fetchone()
             if (not live or live["input_key"] != digest or live["result_key"] != expected_key
                     or live["generation"] != expected_generation
-                    or input_key(ReviewRequest.model_validate_json(live["input_json"])) != digest):
+                    or input_key(ReviewRequest.model_validate_json(live["saved_input"] if archived else live["input_json"])) != digest):
+                return False
+            if archived and subject_hash(ReviewRequest.model_validate_json(live["saved_input"])) != value.final_review.subject_hash:
                 return False
             db.execute("INSERT OR IGNORE INTO review_history VALUES(?,?,?,?)",
                        (expected_key, expected_generation, live["payload"], live["completed_at"]))

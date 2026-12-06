@@ -255,9 +255,9 @@ def _apply(body, draft, decision, catalog):
     return result, changed
 
 
-def _sol_request(instructions, payload, images, schema, **options):
+def _sol_request(instructions, payload, images, response_model, **options):
     try:
-        return request_openai(instructions, payload, images, schema, cfg=get_card_reviewer(), fast=True, **options)
+        return request_openai(instructions, payload, images, response_model, cfg=get_card_reviewer(), fast=True, **options)
     except QuotaError as exc:
         raise QuotaError(OPENAI_QUOTA_CODES.get(exc.code, exc.code), exc.retry_after) from None
 
@@ -272,7 +272,7 @@ class SearchSources(BaseModel):
     urls: list[str] = Field(max_length=6)
 
 
-def _research_sources(queries):
+def _research_sources(queries, *, on_usage=None):
     try:
         bundle = retrieve(queries, allow_empty=True)
         if bundle.documents:
@@ -283,7 +283,7 @@ def _research_sources(queries):
     selection, retrieved = _sol_request(
         "Run the supplied searches and select authoritative pages that directly address the questions. "
         "Return URLs present in your web search results. Return an empty list if no relevant source exists.",
-        {"queries": queries}, [], SearchSources, search=True, cap=40, tokens=1500)
+        {"queries": queries}, [], SearchSources, search=True, cap=40, tokens=1500, on_usage=on_usage)
     if not set(selection.urls) <= retrieved:
         raise ServiceError("agent_invalid_response")
     docs = []
@@ -300,7 +300,7 @@ def _research_sources(queries):
     return EvidenceBundle(documents=docs)
 
 
-def _inspect(body, draft, store):
+def _inspect(body, draft, store, ask=None, load_images=None, research=None):
     from .free_review import image_parts
     from .review import compose_saved_review
     incoming_hash = content_hash(draft)
@@ -311,7 +311,8 @@ def _inspect(body, draft, store):
                "draft": draft.model_dump(exclude=_VOLATILE),
                "card": card.model_dump(include={"harm", "harm_composition", "christlike", "has_post_claim",
                                                "has_scored_evidence", "highlight_recheck_required"})}
-    images = image_parts(body) if body.item_id else [{"image_url": url} for url in body.image_urls]
+    ask = ask or _ask
+    images = (load_images or image_parts)(body) if body.item_id else [{"image_url": url} for url in body.image_urls]
     catalog = _catalog(draft, EvidenceBundle(), [])
     queries = []
     repaired = requested_research = False
@@ -329,12 +330,15 @@ def _inspect(body, draft, store):
     while True:
         payload["source_passages"] = {k: {"url": p.source.url, "title": p.source.title, "text": p.text} for k, p in catalog.items()}
         step_key = cache_key("sol-research-decision", {"policy": POLICY}, {"subject": subject_hash(body), "request": payload})
-        decision = _stage(step_key, "sol-research-decision", EditorialDecision, lambda: _ask(payload, images),
+        decision = _stage(step_key, "sol-research-decision", EditorialDecision, lambda: ask(payload, images),
                           cache_when=needs_followup, store=store)
         if decision.action == "research" and not queries:
             queries = list(dict.fromkeys(decision.queries))
-            key = cache_key("card-source-search", {"version": POLICY}, {"subject": subject_hash(body), "queries": queries})
-            bundle = _stage(key, "card-source-search", EvidenceBundle, lambda: _research_sources(queries), store=store)
+            if research:
+                bundle = research(queries)
+            else:
+                key = cache_key("card-source-search", {"version": POLICY}, {"subject": subject_hash(body), "queries": queries})
+                bundle = _stage(key, "card-source-search", EvidenceBundle, lambda: _research_sources(queries), store=store)
             catalog = _catalog(draft, bundle, queries)
             payload["research_complete"] = {"queries": queries, "documents": len(bundle.documents),
                                             "instruction": "Make the final decision from these sources and the original."}
@@ -374,14 +378,15 @@ def _inspect(body, draft, store):
             subject_hash=subject_hash(body), draft_hash=incoming_hash, result_hash=content_hash(result))})
 
 
-def finalize_card(body: ReviewRequest, draft: FactReview, store=None) -> FactReview:
+def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=None, load_images=None, research=None) -> FactReview:
     if draft.provider == "local" and body.item_type == "comment" and routine_review(body) is not None:
         return draft  # This exact routine phrase is filtered before any card is produced.
     if valid_final_review(body, draft):
         return draft
     key = cache_key("sol-final-review", {"policy": POLICY, "model": MODEL},
                     {"subject": subject_hash(body), "draft": content_hash(draft)})
-    result = _stage(key, "sol-final-review", FactReview, lambda: _inspect(body, draft, store), store=store)
+    result = _stage(key, "sol-final-review", FactReview,
+                    lambda: _inspect(body, draft, store, ask, load_images, research), store=store)
     if not valid_final_review(body, result):
         raise ServiceError("agent_invalid_response")
     return result

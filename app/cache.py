@@ -46,9 +46,10 @@ class Claim:
 
 
 class ResultCache:
-    def __init__(self, path: Path | str, *, lease_seconds: float = 90):
+    def __init__(self, path: Path | str, *, lease_seconds: float = 90, lock_timeout: float = 0.5):
         self.path = Path(path)
         self.lease_seconds = lease_seconds
+        self.lock_timeout = lock_timeout
         try:
             if str(path) == ":memory:" or self.path.is_symlink():
                 raise OSError
@@ -105,7 +106,7 @@ class ResultCache:
         connection = None
         try:
             try:
-                timeout = remaining(0.5)
+                timeout = remaining(self.lock_timeout)
             except ServiceError:
                 # Committing completed work must remain possible after the
                 # outbound-work budget expires. Lock waiting is still bounded.
