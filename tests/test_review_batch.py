@@ -2,6 +2,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 
 import httpx
 import pytest
@@ -83,6 +84,20 @@ def observed(store, count=8):
     bodies = [ReviewRequest(item_id=str(i + 1), post_id=str(i + 1), text=f"Apollo 11 landed in 1969. Item {i}.") for i in range(count)]
     store.observe(bodies)
     return bodies
+
+
+def test_mercury_plan_schema_enforces_direct_or_two_context_queries(batch_provider):
+    calls, _, _ = batch_provider
+    review_batch._batch_generate(free_review._PLAN, {"a": {"item": {"text": "A dated claim."}}},
+                                 free_review.ReviewPlan, tokens=4400, cfg=get_review_settings())
+    definition = calls[0]["response_format"]["json_schema"]["schema"]["$defs"]["ScopeTest"]
+    for kinds in product(("null", "string"), repeat=3):
+        dimensions = dict(zip(("metric", "group", "timeframe"), kinds))
+        routes = [branch["properties"] for branch in definition["anyOf"]
+                  if all(branch["properties"][field].get("type", kind) == kind for field, kind in dimensions.items())]
+        assert len(routes) == 1
+        query_kind = "string" if "null" in kinds else "null"
+        assert [routes[0][name]["type"] for name in ("baseline_query", "counter_query")] == [query_kind, query_kind]
 
 
 def test_eight_reviews_share_searches_and_reuse_completed_results(batch_provider):

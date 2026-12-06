@@ -27,9 +27,35 @@ class BatchEnvelope(BaseModel):
     items: list[dict] = Field(max_length=MAX_BATCH * 2)
 
 
+def _scope_routes(definition):
+    """Constrain search fields to the first missing dimension, or the direct route."""
+    properties = definition["properties"]
+    dimensions = ("metric", "group", "timeframe")
+
+    def typed(field, kind):
+        return next(branch for branch in properties[field]["anyOf"] if branch["type"] == kind)
+
+    choices = []
+    for missing in (None, *dimensions):
+        fields = properties.copy()
+        for field in dimensions:
+            fields[field] = typed(field, "null" if field == missing else "string")
+            if field == missing:
+                break  # Later dimensions can still be either specified or missing.
+        for field in ("baseline_query", "counter_query"):
+            fields[field] = typed(field, "string" if missing else "null")
+        choices.append({**definition, "properties": fields})
+    return {"anyOf": choices}
+
+
 def _batch_generate(prompt, payload, model, *, tokens, cfg=None):
     schema = model.model_json_schema()
     defs = schema.pop("$defs", {})
+    if model is ReviewPlan and cfg and cfg.provider == "mercury":
+        defs["ScopeTest"] = _scope_routes(defs["ScopeTest"])
+        prompt += ("\nFor each claim choose the scope first. When metric, group and timeframe are all specified, "
+                   "set both contextual queries to JSON null. When any dimension is absent, leave it null and "
+                   "supply both distinct searches. Keep a pledge distinct from a claim about a completed act.")
     wrapper = {"type": "object", "additionalProperties": False, "required": ["items"],
                "properties": {"items": {"type": "array", "minItems": len(payload), "maxItems": len(payload),
                    "items": {"type": "object", "additionalProperties": False, "required": ["key", "result"],
