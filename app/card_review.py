@@ -356,7 +356,11 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
                 continue
             limits = {n.claim_index: n for n in decision.checked_limits}
             if len(limits) != len(decision.checked_limits) or set(limits) != set(pending):
-                raise ValueError("Each outstanding claim needs a verified conclusion or an executed search in checked_limits")
+                payload["outstanding_after_edits"] = pending
+                supplied = [limit.claim_index for limit in decision.checked_limits]
+                raise ValueError(f"After your edits, checked_limits needs one entry for each of {sorted(pending)}. "
+                                 f"You supplied {supplied}. Omit claims that already have a completed search note. "
+                                 "Use the final claim order and an executed query for each outstanding claim.")
             if limits:
                 notes = {n.claim_index: n for n in result.claim_research}
                 for i, limit in limits.items():
@@ -370,6 +374,7 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
         except (ValueError, ServiceError) as exc:
             if repaired:
                 raise ServiceError("agent_invalid_response") from None
+            payload["candidate_edits"] = decision.model_dump(exclude_none=True)
             payload["validation_feedback"] = (str(exc.errors()[0]["msg"]) if isinstance(exc, ValidationError) else str(exc))[:300]
             repaired = True
             continue

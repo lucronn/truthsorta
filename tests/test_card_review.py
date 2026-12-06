@@ -119,6 +119,30 @@ def test_final_editor_researches_gap_and_saves_an_actual_source_passage(monkeypa
     assert final.final_review.draft_hash == editor.content_hash(first)
 
 
+def test_editor_repairs_search_notes_using_the_claim_order_after_its_edits():
+    body, first = original(), draft()
+    slot = claim_edit("unverifiable", ids=())
+    seen = []
+
+    def decide(payload, images):
+        if "research_complete" not in payload:
+            return decision("research", queries=["Elm Bridge opening council minutes"])
+        if "validation_feedback" in payload:
+            seen.append(payload["validation_feedback"])
+            assert payload["outstanding_after_edits"] == {0: "Elm Bridge opened in 2015."}
+            assert payload["candidate_edits"]["checked_limits"][0]["claim_index"] == 1
+            index = 0
+        else:
+            index = 1
+        return decision("revise", claims=[slot],
+                        checked_limits=[dict(claim_index=index, query_index=0, reviewed_passages=[])])
+
+    final = editor.finalize_card(body, first, ReviewRegistry(), ask=decide, research=lambda _: EvidenceBundle())
+    assert seen and "each of [0]" in seen[0] and "supplied [1]" in seen[0]
+    assert editor.valid_final_review(body, final)
+    assert not final.pending_research() and final.claim_research[0].query == "Elm Bridge opening council minutes"
+
+
 @pytest.mark.parametrize("invalid", [
     claim_edit(ids=("invented",)), claim_edit(excerpt="The town approved a new tax."),
     claim_edit(ids=()),
