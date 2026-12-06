@@ -29,18 +29,23 @@ FALLBACK_ERRORS = QUOTA_CODES | {"agent_failed", "agent_timeout", "agent_invalid
                                 "agent_unconfigured", "review_provider_ineligible"}
 
 
-def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
-                   endpoint="https://api.openai.com/v1/responses", fast=False):
-    """Use the same durable quota for structured reviews and web searches."""
-    timeout = remaining(cap)
-    content = [{"type": "input_text", "text": json.dumps(payload, ensure_ascii=False)}]
+def _input_message(payload, images):
+    content = [{"type": "input_text", "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}]
     for image in images:
         url = image.get("image_url")
         if url is None:
             part = image["inlineData"]
             url = f"data:{part['mimeType']};base64,{part['data']}"
         content.append({"type": "input_image", "detail": "auto", "image_url": url})
-    body = {"model": cfg.model, "instructions": instructions, "input": [{"role": "user", "content": content}],
+    return {"role": "user", "content": content}
+
+
+def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
+                   endpoint="https://api.openai.com/v1/responses", fast=False, groups=(), on_usage=None):
+    """Use the same durable quota for structured reviews and web searches."""
+    timeout = remaining(cap)
+    messages = [_input_message(payload, images), *(_input_message(item, media) for item, media in groups)]
+    body = {"model": cfg.model, "instructions": instructions, "input": messages,
             "reasoning": {"effort": get_settings().reasoning if cfg.provider == "agent" else "low"},
             "store": False, "max_output_tokens": tokens,
             "text": {"format": {"type": "json_schema", "name": model.__name__, "strict": True,
@@ -69,6 +74,8 @@ def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, sc
         raise ServiceError("agent_failed")
     try:
         response_json = response.json()
+        if on_usage and isinstance(response_json.get("usage"), dict):
+            on_usage(response_json["usage"])
         if response_json["status"] != "completed" or response_json.get("error") or response_json.get("incomplete_details"):
             raise ValueError
         if fast and (response_json.get("service_tier") not in {"fast", "priority"} or not re.fullmatch(

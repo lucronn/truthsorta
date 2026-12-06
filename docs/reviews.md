@@ -46,6 +46,12 @@ The saved fact check retains the upstream provider and model. Its `final_review`
 
 Sol uses the existing server-side OpenAI review key, independently of the upstream provider or the optional fallback switch. Fast processing and any additional OpenAI web searches are billable. The reviewer and paid research share `REVIEW_OPENAI_RPM` and any configured `REVIEW_OPENAI_DAILY_LIMIT`. [OpenAI fast processing](https://developers.openai.com/api/docs/guides/priority-processing/)
 
+## Reviewing the existing archive
+
+On the production host, `./scripts/backfill-sol-reviews.zsh install` starts the resumable user service. Use `./scripts/backfill-sol-reviews.zsh status` to see the saved cohort, published receipts, pending work, retry reasons and observed token usage. For a bounded run, use `./scripts/backfill-sol-reviews.zsh run --limit 16` before starting the service.
+
+The runner reads saved posts and replies. Up to 16 cards share an editorial prompt and schema. Each card has its own images, passages and validated decision. Replies can share their parent text, and identical research queries reuse retrieved documents. Cards already signed by Sol take no additional editorial calls. The previous review stays readable until the new revision commits. The feed warmer runs independently.
+
 ## OpenAI fallback
 
 Set `REVIEW_OPENAI_FALLBACK=1` on the relay to use GPT-6.1 Terra when existing
