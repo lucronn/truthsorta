@@ -143,6 +143,27 @@
 .rank-teaching p:last-child { color: var(--muted); }
 .rank-scripture-row a { color: var(--link); font-size: .8125rem; text-decoration: underline; text-underline-offset: 2px; }
 
+.community-rating { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block: 3px; }
+.community-rating-heading { display: grid; gap: 2px; line-height: 1.35; }
+.community-rating-heading strong { color: var(--ink); font-size: .8125rem; }
+.community-rating-heading span, .community-rating-feedback { color: var(--muted); font-size: .75rem; }
+.community-rating-options { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.community-rating-options button {
+  display: inline-flex; justify-content: center; align-items: baseline; gap: 5px;
+  min-width: 44px; min-height: 44px; padding: 0 8px; align-content: center; flex-wrap: wrap;
+  border: 1px solid var(--line-strong); border-radius: 7px;
+  background: var(--surface); color: var(--ink); font-size: .8125rem; font-weight: 600;
+}
+.community-rating-options button span { font-size: .75rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.community-rating-options button:hover { background: var(--hover); }
+.community-rating-options button[aria-pressed="true"] {
+  background: var(--selected); color: var(--link); border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor;
+}
+.community-rating-options button[aria-pressed="true"] span { color: inherit; }
+.community-rating-options button[aria-disabled="true"] { cursor: wait; }
+.community-rating-feedback { flex-basis: 100%; }
+.community-rating-feedback .text-button { margin-inline-start: 8px; min-height: 44px; }
+
 .capture-card .rank-card-footer { gap: 0 14px; justify-content: flex-start; }
 .capture-card .rank-card-footer > a:hover { text-decoration: underline; }
 .capture-card .rank-card-footer .text-button,

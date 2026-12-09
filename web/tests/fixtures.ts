@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Harm, Level, Post, Review, Verdict } from '../src/types';
+import type { CommunityLevel, Harm, Post, Review, Verdict } from '../src/types';
 
 const author = { id: '107780257626128497', acct: 'realDonaldTrump', display_name: 'Donald J. Trump', verified: true };
 export const posts = [
@@ -36,7 +36,8 @@ export function review(text: string, images = 0, override?: Verdict): Review {
       claim_research: verdict === 'unverifiable' ? [{claim_index: 0, status: 'inconclusive', query: 'Public records', sources_reviewed: 1}] : [] } };
 }
 export async function mockAPI(page: Page, options: { partial?: boolean; imageReply?: boolean; failFeed?: boolean; failReviews?: boolean; delay?: number; verdict?: Verdict; mixedComments?: boolean; unverified?: boolean; failRegrade?: boolean; savedReads?: boolean; quota?: boolean; quotaWaiting?: boolean; savedFirstOnly?: boolean; lookupFailures?: number; retrying?: boolean; savedReviews?: Record<string, Review> } = {}) {
-  const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0, guessReads: 0, guessSubmissions: [] as {postID: string; browser_id: string; level: Level}[], ids: [] as string[] };
+  const stats = { batchCalls: 0, pollCalls: 0, active: 0, maxActive: 0, reviews: [] as string[], feedCalls: 0, commentCalls: 0, regradeCalls: 0, freshCalls: 0, savedReads: 0,
+    ratingLookups: [] as string[][], ratingSubmissions: [] as {itemID: string; browser_id: string; level: CommunityLevel}[], ids: [] as string[] };
   const makeReview = async (body: any): Promise<Review> => {
       stats.ids.push(body.item_id);
       const unavailable = {rubric_version: 'contextual-harm-v2', disposition: 'unavailable' as const, disposition_reason: 'A complete fixture review is unavailable.'};
@@ -88,7 +89,13 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
     context: `Author: @${item.account.acct}. Posted: ${item.created_at}. ${parent ? `Parent post: ${parent.content_text}` : ''}`});
   posts.forEach(p => remember(p));
   await page.route('https://fixtures.invalid/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420"><rect width="800" height="420" fill="#ddd9ef"/><circle cx="630" cy="100" r="46" fill="#f2e8d6"/><path d="M0 400 210 125 430 400M280 420 560 175 850 420" fill="#ada5cb"/><path d="m143 215 67-90 75 97-70-30z" fill="#f7f5fb"/><text x="36" y="45" font-family="sans-serif" font-size="17" fill="#736a91">LAYOUT FIXTURE · NOT A REAL POST</text></svg>' }));
-  const guesses = new Map<string, Map<string, Level>>();
+  const ratings = new Map<string, Map<string, CommunityLevel>>();
+  function ratingSummary(id: string, browser?: string) {
+    const votes = ratings.get(id);
+    const counts = {none: 0, low: 0, moderate: 0, high: 0};
+    votes?.forEach(level => counts[level]++);
+    return {counts, total: votes?.size ?? 0, your_rating: browser && votes?.get(browser) || null};
+  }
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/reviews/batch' || url.pathname === '/api/reviews/lookup') {
@@ -141,22 +148,19 @@ export async function mockAPI(page: Page, options: { partial?: boolean; imageRep
       }
       return route.fulfill({status: 409, json: {detail: {code: 'cached_review_missing'}}});
     }
-    const postID = url.pathname.match(/^\/api\/editorial\/posts\/(\d+)\/guesses$/)?.[1];
-    if (postID) {
-      const pending = guesses.get(postID) || new Map<string, Level>();
-      let your_guess: Level | undefined;
-      if (route.request().method() === 'POST') {
-        const submission = route.request().postDataJSON() as {browser_id: string; level: Level};
-        stats.guessSubmissions.push({postID, ...submission});
-        your_guess = pending.get(submission.browser_id) || submission.level;
-        pending.set(submission.browser_id, your_guess);
-        guesses.set(postID, pending);
-      } else {
-        stats.guessReads++;
-      }
-      const counts = {none: 0, low: 0, medium: 0, high: 0, critical: 0};
-      pending.forEach(level => counts[level]++);
-      return route.fulfill({json: {counts, total: pending.size, your_guess}});
+    if (url.pathname === '/api/community/ratings/lookup') {
+      const {item_ids, browser_id} = route.request().postDataJSON() as {item_ids: string[]; browser_id?: string};
+      stats.ratingLookups.push(item_ids);
+      return route.fulfill({json: {items: Object.fromEntries(item_ids.map(id => [id, ratingSummary(id, browser_id)]))}});
+    }
+    const itemID = url.pathname.match(/^\/api\/community\/ratings\/(\d+)$/)?.[1];
+    if (itemID) {
+      const submission = route.request().postDataJSON() as {browser_id: string; level: CommunityLevel};
+      stats.ratingSubmissions.push({itemID, ...submission});
+      const votes = ratings.get(itemID) ?? new Map<string, CommunityLevel>();
+      votes.set(submission.browser_id, submission.level);
+      ratings.set(itemID, votes);
+      return route.fulfill({json: ratingSummary(itemID, submission.browser_id)});
     }
     if (url.pathname === '/api/editorial/feed') return route.fulfill({json: {items: [], next_cursor: null}});
     if (url.pathname === '/api/feed') {

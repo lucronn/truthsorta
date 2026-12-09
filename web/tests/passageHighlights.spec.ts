@@ -276,34 +276,37 @@ test('long ranked posts show the full original immediately and keep highlighted 
   expect(stats.batchCalls).toBe(0); expect(stats.reviews).toHaveLength(0);
 });
 
-test('the game has its own control and preserves the selected feed filter', async ({page}, info) => {
+test('four keyboard and touch ratings leave the editorial score and the feed filter in place', async ({page}, info) => {
   await mockAPI(page, {savedReads: true});
   await page.goto('/');
-  const toggle = page.getByRole('button', {name: 'Guess the Score', exact: true});
   const filters = page.getByRole('group', {name: 'Feed filters'});
   const selectedFilter = filters.getByRole('button', {name: 'Has Claims'});
   const card = page.getByTestId('post-card').first();
   await expect(card).toBeVisible();
-  await expect(page.locator('.feed-toolbar').getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
-  const placement = info.project.name === 'desktop' ? '.left-sidebar' : '.feed-header';
-  await expect(page.locator(placement).getByRole('button', {name: 'Guess the Score'})).toBeVisible();
-  await toggle.press('Space');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  const ratings = card.getByRole('group', {name: 'Community harm rating'});
+  const choice = ratings.getByRole('button', {name: 'Moderate'});
+  await expect(ratings.getByRole('button')).toHaveCount(4);
+  await choice.press('Space');
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await expect(choice).toBeFocused();
   await expect(selectedFilter).toHaveAttribute('aria-pressed', 'true');
-  await expect(card.getByRole('slider', {name: 'Guess the harm level'})).toBeVisible();
-  await toggle.press('Enter');
   await expect(card.getByTestId('harm-meter')).toBeVisible();
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);
   const comments = card.getByRole('button', {name: 'Show first 100 comments'});
   await expect(comments).toHaveAccessibleDescription('1,250 replies on Truth Social');
-  for (const action of await card.locator('.post-actions').getByRole('button').all()) {
+  for (const action of await card.locator('.post-actions button, .community-rating-options button').all()) {
     const size = (await action.boundingBox())!;
     expect(size.height).toBeGreaterThanOrEqual(44);
     expect(size.width).toBeGreaterThanOrEqual(44);
   }
   if (info.project.name === 'mobile') {
     await page.setViewportSize({width: 320, height: 640});
-    await expect(toggle).toBeInViewport();
+    await page.emulateMedia({colorScheme: 'dark', reducedMotion: 'reduce'});
+    await choice.scrollIntoViewIfNeeded();
+    await expect(choice).toBeInViewport();
+    await ratings.screenshot({path: info.outputPath('community-rating-dark.png')});
+    await page.addStyleTag({content: 'html { font-size: 200%; }'});
+    await expect(ratings.getByRole('button', {name: 'High'})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });

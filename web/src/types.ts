@@ -80,5 +80,6 @@ export interface ArchivedPost { item: Post; review: Review }
 export type ArchiveFilter = 'claims' | 'reviewed' | 'high_harm';
 export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }
 
-export interface GuessConsensus { counts: Record<Level, number>; total: number }
-export interface RecordedGuess extends GuessConsensus { your_guess: Level }
+export const ratingLevels = ['none', 'low', 'moderate', 'high'] as const;
+export type CommunityLevel = typeof ratingLevels[number];
+export interface CommunityRatingSummary { counts: Record<CommunityLevel, number>; total: number; your_rating: CommunityLevel | null }

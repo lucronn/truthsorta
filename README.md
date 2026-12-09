@@ -34,8 +34,30 @@ Open **Top 20** for saved rankings of untruthful posts, harmful posts, and uniqu
 | GET | `/editorial` | All-archive harm and factuality statistics, eight weeks of word counts, and earlier-claim links for Trump's posts |
 | GET | `/editorial/feed` | Paginate saved Trump reviews by checkable claims or high harm |
 | GET | `/editorial/posts/{id}` | Read a reviewed Trump post and its evidence from the saved archive |
+| GET/POST | `/editorial/posts/{id}/second-analysis` | Read or prepare an independent critique of a saved post |
+| GET/POST | `/editorial/posts/{id}/comments/{reply_id}/second-analysis` | Read or prepare a critique of the published reply in that thread |
+| POST | `/community/ratings/lookup` | Read counts for up to 50 post or reply IDs and the browser’s current choices |
+| POST | `/community/ratings/{id}` | Set or change one browser’s harm rating for a published post or reply |
 | POST | `/review` | Single-item review, explicit source refresh or local regrade |
 | GET/POST | `/internal/resignin` | Cron-protected session refresh |
+
+Community ratings use `none`, `low`, `moderate` and `high`. High includes the
+most severe harm. Submit `{"level":"moderate","browser_id":"<UUIDv4>"}` to the
+item endpoint. Repeating a rating is idempotent and choosing another level
+moves the existing vote. The lookup accepts `{"item_ids":["123","456"]}` with an
+optional `browser_id`. Its `items` map contains `counts`, `total` and
+`your_rating` for each requested ID. A reader who supplies no identifier gets
+public counts with `your_rating: null`. Historical five-level predictions
+remain available at `/editorial/posts/{id}/guesses`.
+
+The **Second analysis** section in Review & sources examines the original wording,
+saved media transcripts, and cited passages. It covers gaps in the first review,
+rhetoric and harm, alternative readings, and checks for future reviewers. Opening
+the section requests a report for an older item. New publications enter the queue
+automatically. Provider capacity waits resume from saved intermediate work. A
+completed report is cached with its source revision. Supported
+findings can activate a fixed, evidence-linked check for subsequent reviewers.
+Community ratings and the second analysis are independent of the published score.
 
 Legacy score/brief agent configuration (server only): `OPENAI_API_KEY`, `AGENT_PROVIDER=openai`,
 `AGENT_MODEL=gpt-6.1-terra`, and `AGENT_REASONING_EFFORT=none`. The same selected
