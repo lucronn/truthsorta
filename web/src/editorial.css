@@ -256,6 +256,7 @@
 .archive-callback:hover { background: var(--hover); }
 .archive-callback svg { flex-shrink: 0; }
 .archive-callback svg:last-child { margin-left: auto; }
+.archive-callback .callback-claim { display: block; margin-block: 3px; font-size: .875rem; line-height: 1.4; color: var(--ink); }
 .archive-callback time { display: block; margin-top: 2px; color: var(--muted); font-size: .75rem; }
 .rank-tag-filters { margin: 14px 24px 0; }
 .recap-empty { margin-top: 7px; color: var(--muted); font-size: 13px; line-height: 1.55; }
@@ -266,6 +267,11 @@
 .recap-archive-heading > span, .recap-archive p { color: var(--muted); font-size: .8125rem; line-height: 1.5; }
 .recap-archive p { margin: 4px 0 0; }
 .recap-archive strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.weekly-recap { container: recap / inline-size; }
+.recap-metric { min-height: 32px; padding: 2px 0; border: 0; background: transparent; color: var(--link); font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.recap-metric:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+.recap-metric:focus-visible, .recap-examples :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .recap-metric { min-height: 44px; } }
 .recap-archive-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 10px; margin-top: 13px; }
 .recap-archive-panels > section { container-type: inline-size; min-width: 0; padding: 12px 14px; background: var(--soft); border-radius: 8px; }
 .recap-archive-panels h3 { color: var(--ink); font-size: .9375rem; }
@@ -273,27 +279,34 @@
 .recap-stat-value strong { font-size: 1.875rem; line-height: 1.1; letter-spacing: -.035em; }
 .recap-stat-value small { margin-inline-start: 2px; color: var(--muted); font-size: .9375rem; font-weight: 500; letter-spacing: normal; }
 .recap-counts { display: grid; grid-template-columns: auto minmax(.5rem, 1fr) auto auto; gap: 4px 8px; padding: 0; margin: 12px 0 0; list-style: none; color: var(--ink); font-size: .8125rem; line-height: 1.4; font-variant-numeric: tabular-nums; }
-.recap-counts li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
+.recap-counts li, .recap-count-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
+.recap-count-row { width: 100%; }
+.recap-count-row.recap-metric { text-decoration: none; }
+.recap-count-row.recap-metric > :first-child, .recap-pattern-row.recap-metric strong, .recap-term-row.recap-metric strong { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.recap-archive .recap-post-rate { margin-block-start: 10px; border-top: 1px solid var(--line); padding-block-start: 8px; }
 .recap-counts strong, .recap-share { text-align: end; }
 .recap-share { color: var(--muted); font-size: .75rem; }
 @container (max-width: 15rem) {
   .recap-counts { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 8px; }
   .recap-counts li { row-gap: 1px; }
-  .recap-counts li > span:first-child { grid-column: 1 / -1; }
+  .recap-count-row > :first-child { grid-column: 1 / -1; }
 }
 .recap-weeks-heading { padding: 16px var(--reader-gutter) 0; }
 .recap-words { padding: 17px var(--reader-gutter); border-bottom: 1px solid var(--line); }
-.recap-words h2 { color: var(--ink); font-size: 16px; }
-.recap-words p { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.55; }
-.recap-term-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 7px 12px; list-style: none; margin: 12px 0 0; padding: 0; }
-.recap-term-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 6px 8px; border-radius: 6px; background: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.recap-words h2 { color: var(--ink); font-size: 1.125rem; }
+.recap-words p { margin-top: 5px; color: var(--muted); font-size: .8125rem; line-height: 1.55; }
+.recap-term-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 7px 12px; list-style: none; margin: 12px 0 0; padding: 0; }
+.recap-term-list li { min-width: 0; padding: 4px 8px; border-radius: 6px; background: var(--soft); font-size: .8125rem; overflow-wrap: anywhere; }
+.recap-term-row { display: grid; gap: 4px; width: 100%; padding-block: 4px; text-decoration: none; }
+.recap-term-row > span { color: var(--muted); }
 .recap-term-list strong { color: var(--ink); }
 .recap-term-bar { grid-column: 1 / -1; height: 3px; border-radius: 4px; background: var(--line); }
 .recap-term-bar i { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
-.recap-week { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 14px var(--reader-gutter); border-bottom: 1px solid var(--line); }
-.recap-week-label { flex: 1 1 9rem; display: grid; gap: 3px; min-width: 0; }
+.recap-week { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 4px 16px; padding: 14px var(--reader-gutter); border-bottom: 1px solid var(--line); }
+.recap-week-label { display: grid; gap: 3px; min-width: 0; }
 .recap-week-label h3 { color: var(--ink); font-size: 1rem; font-weight: 650; }
-.recap-week-label > span { color: var(--muted); font-size: 12px; }
+.latest-week .recap-week-label h3 { font-size: 1.25rem; }
+.recap-week-label > span, .recap-week-volume { margin: 0; color: var(--muted); font-size: .8125rem; }
 .recap-empty-weeks { padding-inline: var(--reader-gutter); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
 .recap-empty-weeks summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
 .recap-empty-weeks ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 5px 16px; margin: 0; padding: 0 0 12px; list-style: none; }
@@ -301,15 +314,26 @@
 .recap-score strong { color: var(--ink); font-size: 1rem; font-variant-numeric: tabular-nums; }
 .recap-meter { height: 6px; background: var(--line); border-radius: 100px; overflow: hidden; }
 .recap-meter i { display: block; height: 100%; background: var(--primary); }
-.recap-disclosure { flex: 1 1 100%; min-width: 0; color: var(--link); font-size: .8125rem; }
+.recap-disclosure { grid-column: 1 / -1; min-width: 0; color: var(--link); font-size: .8125rem; }
 .recap-disclosure summary { min-height: 32px; padding-block: 7px; cursor: pointer; }
 @media (pointer: coarse) { .recap-disclosure summary { min-height: 44px; } }
 .recap-pattern-grid { display: grid; gap: 8px 16px; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); padding-top: 12px; }
 .recap-patterns { padding: 9px 11px; background: var(--soft); border-radius: 7px; }
 .recap-patterns h4 { margin-bottom: 3px; font-size: .8125rem; }
 .recap-patterns ul { margin: 0; padding: 0; }
-.recap-patterns li { display: flex; flex-wrap: wrap; align-items: baseline; padding: 4px 0; gap: 2px 6px; overflow-wrap: anywhere; }
-.recap-patterns li > span { margin-inline-start: auto; min-width: 0; color: var(--muted); text-align: right; }
+.recap-patterns li { list-style: none; }
+.recap-pattern-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; width: 100%; padding: 4px 0; gap: 2px 6px; text-decoration: none; overflow-wrap: anywhere; }
+.recap-pattern-row > span { color: var(--muted); }
+@container recap (max-width: 32rem) { .recap-week { grid-template-columns: minmax(0, 1fr); } }
+.recap-examples { margin: auto; width: min(29rem, calc(100% - 24px)); max-height: 85dvh; padding: 16px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); }
+.recap-examples::backdrop { background: rgb(0 0 0 / 45%); }
+.recap-examples header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recap-examples h2 { font-size: 1.125rem; }
+.recap-examples p { color: var(--muted); font-size: .875rem; }
+.recap-examples ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.recap-examples li + li { border-top: 1px solid var(--line); }
+.recap-examples a { display: grid; gap: 4px; min-height: 44px; padding-block: 10px; overflow-wrap: anywhere; color: var(--link); }
+.recap-examples small { color: var(--muted); font-size: .8125rem; }
 @media (max-width: 760px) {
   .rank-tag-filters { margin-inline: 17px; }
 }

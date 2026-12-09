@@ -4,6 +4,7 @@ import { screenshotAttribution } from './claimQuote';
 import { safeUrl } from './api';
 import { annotatePassages, highlightKinds, imageEvidencePassages, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
+import { numberedImages } from './reviewImages';
 import { cleanText } from './text';
 import { severityInk, severityPalette } from './severity';
 import type { Account, FactReview, Level, Post, ReviewEntry, ScreenshotTranscript } from './types';
@@ -15,8 +16,8 @@ export function Avatar({ account, size = '' }: { account: Account; size?: string
   return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{name.split(/[\s._]/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}</span>}</span>;
 }
 export function Verified() { return <img className="verified" width={15} height={15} src="/brand/verified.svg" alt="Verified account" />; }
-export function TextContent({ text: original, entry, author, hideAnnotationNotes = false, screenshot, asQuote }: {
-  text: string; entry?: ReviewEntry; author?: string; hideAnnotationNotes?: boolean; screenshot?: ScreenshotTranscript; asQuote?: boolean;
+export function TextContent({ text: original, entry, author, hideAnnotationNotes = false, screenshot, imageNumber, asQuote }: {
+  text: string; entry?: ReviewEntry; author?: string; hideAnnotationNotes?: boolean; screenshot?: ScreenshotTranscript; imageNumber?: number; asQuote?: boolean;
 }) {
   const text = cleanText(original);
   const fact = entry?.result?.fact_check;
@@ -26,7 +27,7 @@ export function TextContent({ text: original, entry, author, hideAnnotationNotes
   const Original = asQuote ? 'blockquote' : 'div';
   return <div className="post-copy"><Original className="original-text">{passages.map(passage =>
     <PassageText key={passage.start} passage={passage} text={passage.text} fact={fact} author={author}
-      attribution={screenshot && screenshotAttribution(screenshot)} />)}</Original>
+      attribution={screenshot && screenshotAttribution(screenshot, imageNumber)} />)}</Original>
     {!hideAnnotationNotes && <>
       <AnnotationKey passages={highlighted} />
       {!screenshot && entry?.result?.highlight_recheck_required && !highlighted.length &&
@@ -103,29 +104,53 @@ function PassageText({ passage, text, fact, author, attribution }: {
 export function Media({ post, entry, hideHighlights = false, hideAnnotationNotes = false }: {
   post: Post; entry?: ReviewEntry; hideHighlights?: boolean; hideAnnotationNotes?: boolean;
 }) {
-  const media = (post.media_attachments || []).flatMap(attachment => {
-    const url = safeUrl(attachment.url);
-    const preview = safeUrl(attachment.preview_url);
-    const href = url || preview;
-    return href ? [{attachment, url, preview, href}] : [];
-  });
   const transcripts = entry?.result?.fact_check?.screenshot_transcripts || [];
+  const positions = transcripts.length ? numberedImages(post) : [];
+  const attachments = post.media_attachments || [];
+  const count = attachments.filter(media => media.type === 'image').length;
+  function transcriptGroup(blocks: ScreenshotTranscript[], number: number, description?: string, missing = false) {
+    if (!blocks.length) return null;
+    return <details className="image-transcripts" open={count <= 1 || undefined}>
+      <summary>{missing ? `Reviewed image ${number} · original unavailable` : `Image ${number}`} transcript</summary>
+      {description && <p className="attachment-description">{description}</p>}
+      {blocks.map((transcript, i) => <section className="screenshot-transcript" key={i} aria-label={screenshotAttribution(transcript)}>
+        <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
+        <TextContent text={transcript.text} entry={hideHighlights ? undefined : entry} screenshot={transcript}
+          imageNumber={count > 1 ? number : undefined} hideAnnotationNotes={hideAnnotationNotes} asQuote />
+      </section>)}
+    </details>;
+  }
+  let imageNumber = 0;
   return <>
-    {media.length > 0 && <div className={`media-grid media-count-${media.length}`}>{media.map(({attachment, url, preview, href}, index) => {
+    {attachments.length > 0 && <div className={`media-grid media-count-${attachments.length}`}>{attachments.map((attachment, index) => {
+      const url = safeUrl(attachment.url);
+      const preview = safeUrl(attachment.preview_url);
+      const href = url || preview;
       const key = attachment.id || index;
+      if (attachment.type === 'image') {
+        const number = ++imageNumber;
+        const blocks = transcripts.filter(segment => positions[segment.image_index] === number);
+        const description = attachment.description?.trim();
+        return <figure key={key} className="image-attachment" aria-label={`Image ${number}`}>
+          {href && <a href={href} target="_blank" rel="noreferrer" aria-label={`Open full-size image ${number}${description ? ' · ' + description : ''}`}>
+            <img src={preview || href} alt={description || `Image ${number} of ${count}`} loading="lazy" referrerPolicy="no-referrer" />
+          </a>}
+          {blocks.length ? <figcaption>{transcriptGroup(blocks, number, description)}</figcaption>
+            : !href ? <figcaption>Image {number} unavailable</figcaption> : null}
+        </figure>;
+      }
+      if (!href) return null;
       if (url && (attachment.type === 'video' || attachment.type === 'gifv')) {
         return <video key={key} controls playsInline preload="none" poster={preview} src={url} aria-label={attachment.description || 'Post video'} />;
       }
-      if (attachment.type === 'image' || !url && preview) {
-        return <a key={key} href={href} target="_blank" rel="noreferrer" aria-label="Open full-size image">
-          <img src={preview || href} alt={attachment.description || 'Image attached to the post'} loading="lazy" referrerPolicy="no-referrer" />
+      if (!url && preview) {
+        return <a key={key} href={href} target="_blank" rel="noreferrer" aria-label={`Open attachment preview ${index + 1}`}>
+          <img src={preview} alt={attachment.description || `Attachment preview ${index + 1}`} loading="lazy" referrerPolicy="no-referrer" />
         </a>;
       }
       return <a className="media-link" href={href} key={key} target="_blank" rel="noreferrer">View attachment <ArrowUpRight aria-hidden="true" size={16} /></a>;
     })}</div>}
-    {transcripts.map((transcript, index) => <section className="screenshot-transcript" key={`${transcript.image_index}-${index}`} aria-label={screenshotAttribution(transcript)}>
-      <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
-      <TextContent text={transcript.text} entry={hideHighlights ? undefined : entry} screenshot={transcript} hideAnnotationNotes={hideAnnotationNotes} />
-    </section>)}
+    {[...new Set(transcripts.filter(block => !positions[block.image_index]).map(block => block.image_index))].map(index =>
+      <div key={index}>{transcriptGroup(transcripts.filter(block => block.image_index === index), index + 1, undefined, true)}</div>)}
   </>;
 }

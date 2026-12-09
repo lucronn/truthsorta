@@ -50,15 +50,17 @@ export interface RankingContext {
   entry: RankingEntry;
   category: keyof Rankings['methodology'];
   tags?: string[];
+  tieBreak?: 'harm' | 'factuality' | 'id';
 }
 export const rankingCategoryNames: Record<RankingContext['category'], string> = {
   untruthful: 'Pravda', harmful: 'Harmful posts', commenters: 'Commenters',
 };
 
-export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim' }
-export interface PatternCount { label: string; count: number }
-export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[] }
-export interface WordUsage { text_posts: number; terms: PatternCount[] }
+export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim'; claim_excerpt?: string | null }
+export interface ExamplePost { posted_at: string; excerpt: string; reviewed: boolean }
+export interface PatternCount { label: string; count: number; post_count?: number | null; example_ids?: string[] }
+export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[]; samples?: Record<string, string[]> }
+export interface WordUsage { text_posts: number; terms: PatternCount[]; example_ids?: string[] }
 export interface ArchiveStats {
   observed_posts: number;
   reviewed_posts: number;
@@ -70,11 +72,12 @@ export interface ArchiveStats {
   claim_verdicts: Record<'supported' | 'mixed' | 'disputed' | 'unverifiable', number>;
   oldest_post: string | null;
   newest_post: string | null;
+  samples?: Record<string, string[]>;
 }
-export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null; archive_stats?: ArchiveStats | null }
+export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null; archive_stats?: ArchiveStats | null; examples?: Record<string, ExamplePost> }
 export interface ArchivedPost { item: Post; review: Review }
 
-export type ArchiveFilter = 'claims' | 'high_harm';
+export type ArchiveFilter = 'claims' | 'reviewed' | 'high_harm';
 export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }
 
 export interface GuessConsensus { counts: Record<Level, number>; total: number }

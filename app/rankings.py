@@ -51,11 +51,11 @@ class Rankings(BaseModel):
     commenters: list[RankingEntry] = Field(default_factory=list, max_length=20)
     coverage: RankingCoverage = Field(default_factory=RankingCoverage)
     generated_at: str
-    scope: str = "Saved reviews only; comments sampled from the first 100 available per opened Trump thread. Not an all-time or platform-wide ranking."
+    scope: str = "These rankings cover saved reviews. Replies come from the first 100 available in each opened Trump thread."
     methodology: dict[str, str] = Field(default_factory=lambda: {
         "untruthful": "Factuality risk runs from 0 to 60. Cited claims earn points for the saved verdict, public stakes, matched passages and linked harm. Minor errors are capped at five per claim. Additional distinct claims count at half the preceding weight. Unverified claims add zero. Ties use combined harm, then the newest item ID.",
-        "harmful": "Combined harm (0–100), including content, sourced factuality and the existing authority adjustment. Ties: factuality risk, then newest item ID.",
-        "commenters": "The highest-scoring qualifying reply determines the rank. The Latin badge describes a pattern in the account's reviewed sample.",
+        "harmful": "Posts rank by combined harm (0–100), including content, sourced factuality and the authority adjustment. Ties use higher factuality risk, then the newest post ID.",
+        "commenters": "Each account enters once with its highest-scoring qualifying reply. Ties use higher factuality risk, then the newest reply ID. The Latin terms describe findings in that account’s reviewed replies.",
     })
 
 

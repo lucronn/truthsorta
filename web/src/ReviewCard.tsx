@@ -1,16 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, ImageDown } from 'lucide-react';
+import { ArrowUpRight, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { shareReceipt } from './receipt';
+import { reviewUrl } from './readerLinks';
+import type { ReviewSection } from './Assessment';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
 import './ranked-card.css';
 
-export { CardScore } from './Assessment';
+export { CardScore, type ReviewSection } from './Assessment';
 
 export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
   month: 'short', day: 'numeric', year: 'numeric',
@@ -21,8 +23,8 @@ export function itemSourceUrl(item: Post) {
   return safeUrl(item.url) || `https://truthsocial.com/@${encodeURIComponent(acct)}/posts/${encodeURIComponent(item.id)}`;
 }
 
-export function CardAuthor({ item, headingLevel = 3, rank, permalink }: {
-  item: Post; headingLevel?: 2 | 3 | 4; rank?: number; permalink?: string;
+export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkLabel }: {
+  item: Post; headingLevel?: 2 | 3 | 4; rank?: number; permalink?: string; permalinkLabel?: string;
 }) {
   const acct = item.account.acct || item.account.username;
   const Heading = headingLevel === 2 ? 'h2' : headingLevel === 4 ? 'h4' : 'h3';
@@ -35,7 +37,7 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink }: {
       <div>{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
         <Heading>{item.account.display_name || acct || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
       <div className="rank-author-meta">{handle}
-        {timestamp && (permalink ? <a href={permalink} aria-label={`Open post from ${date}`}>{timestamp}</a> : timestamp)}
+        {timestamp && (permalink ? <a href={permalink} aria-label={permalinkLabel ?? `Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
       </div>
     </div>
   </div>;
@@ -80,24 +82,46 @@ function CardTeaching({ review }: { review: Review }) {
 
 type CardActionProps = {
   item: Post; review?: Review | null; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
+  factualityPoints?: number;
 };
 
 export function CardReview({ entry, onOpen, children, ...card }: Omit<CardActionProps, 'review'> & {
-  entry?: ReviewEntry; onOpen: () => void; children?: ReactNode;
+  entry?: ReviewEntry; onOpen: (section: ReviewSection) => void; children?: ReactNode;
 }) {
   const review = entry?.result;
+  const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
     {review && <CardTeaching review={review} />}
     <div className="rank-card-footer">
-      {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}>Review &amp; sources</button>}
+      {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>Review &amp; sources</button>}
+      {href && <CopyReviewLink href={href} />}
       <CardShareImage {...card} review={review} />
-      <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={`View original ${card.kind}`}>Original<ArrowUpRight size={14} aria-hidden="true" /></a>
+      <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer">Original on Truth Social<ArrowUpRight size={14} aria-hidden="true" /></a>
       {children}
     </div>
   </footer>;
 }
 
-function CardShareImage({ item, review, kind, parent, rank, ranking }: CardActionProps) {
+function CopyReviewLink({href}: {href: string}) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(href);
+      setStatus('copied');
+    } catch {
+      setStatus('manual');
+    }
+  }
+  return <>
+    <button className="text-button" type="button" onClick={copy}><Link2 size={15} aria-hidden="true" />Copy review link</button>
+    {status === 'copied' && <span role="status">Link copied</span>}
+    {status === 'manual' && <label className="manual-review-link">Review link
+      <input readOnly value={href} ref={input => { if (input) { input.focus(); input.select(); } }} />
+    </label>}
+  </>;
+}
+
+function CardShareImage({ item, review, kind, parent, rank, ranking, factualityPoints }: CardActionProps) {
   const [sharing, setSharing] = useState(false);
   const [failed, setFailed] = useState(false);
   const inFlight = useRef(false);
@@ -107,7 +131,7 @@ function CardShareImage({ item, review, kind, parent, rank, ranking }: CardActio
     setSharing(true);
     setFailed(false);
     try {
-      await shareReceipt(item, review, itemSourceUrl(item), {kind, parent, rank, ranking});
+      await shareReceipt(item, review, itemSourceUrl(item), {kind, parent, rank, ranking, factualityPoints});
     } catch {
       setFailed(true);
     } finally {

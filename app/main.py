@@ -18,10 +18,12 @@ from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, JSONResponse, Response
 
 from .agent import analyze_thread
+from .api_docs import DESCRIPTION, HEALTH_EXAMPLE, TAGS, HealthReport
 from .budget import work_budget
 from .comment_selection import CandidatePage, candidates
 from .editorial import (
-    Editorial, FeedFilter, SavedFeed, SavedPost, saved_archive_post, saved_editorial, saved_editorial_feed,
+    Editorial, FeedFilter, SavedComment, SavedFeed, SavedPost, saved_archive_comment, saved_archive_post,
+    saved_editorial, saved_editorial_feed,
 )
 from .errors import MESSAGES, ServiceError
 from .guesses import GuessConsensus, HarmGuess, RecordedGuess, guess_consensus, record_guess
@@ -281,7 +283,7 @@ def create_app() -> FastAPI:
         workers.stop()
 
     app = FastAPI(title="TruthSorta API", version="0.5.0", lifespan=lifespan,
-                  description="Public posts, comments, and model-based text/image triage. Account and model credentials remain on the server.")
+                  description=DESCRIPTION, openapi_tags=TAGS)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
@@ -295,7 +297,8 @@ def create_app() -> FastAPI:
         code = "not_found" if exc.status_code == 404 else "invalid_request"
         return JSONResponse(ServiceError(code).payload(), status_code=exc.status_code)
 
-    @app.get("/health")
+    @app.get("/health", tags=["Service"], response_model=HealthReport,
+             responses={200: {"content": {"application/json": {"example": HEALTH_EXAMPLE}}}})
     async def health(request: Request):
         if get_settings().relay_base:
             return await _relay(request)
@@ -320,38 +323,52 @@ def create_app() -> FastAPI:
                 "cache": {"backend": "sqlite", "retention": "no_expiry", "persistent_path_configured": True},
                 "session": status, "transport": last_transport()}
 
-    @app.get("/feed", response_model=FeedPage)
+    @app.get("/feed", response_model=FeedPage, tags=["Posts and comments"])
     async def reader_feed(request: Request, limit: int = Query(10, ge=1, le=40), max_id: StatusID | None = None):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(_feed, limit, max_id)
 
-    @app.get("/rankings", response_model=Rankings)
+    @app.get("/rankings", response_model=Rankings, tags=["Rankings and statistics"])
     async def rankings(request: Request):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_rankings)
 
-    @app.get("/editorial", response_model=Editorial)
+    @app.get("/editorial", response_model=Editorial, tags=["Rankings and statistics"])
     async def editorial(request: Request):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_editorial)
 
-    @app.get("/editorial/feed", response_model=SavedFeed)
+    @app.get("/editorial/feed", response_model=SavedFeed, tags=["Feed and saved reviews"],
+             summary="Search the reviewed archive")
     async def editorial_feed(request: Request, filter: FeedFilter = "claims",
-                             limit: int = Query(10, ge=1, le=20), max_id: StatusID | None = None):
+                             limit: int = Query(10, ge=1, le=20), max_id: StatusID | None = None,
+                             cursor: StatusID | None = None,
+                             q: str = Query("", max_length=300, description="Original or transcribed post wording"),
+                             media: bool = Query(False, description="Only return posts with attachments"),
+                             scored: bool = Query(False, description="Require evidence for a numerical harm score, including zero")):
+        if max_id and cursor and max_id != cursor:
+            raise ServiceError("invalid_request")
         if get_settings().relay_base:
             return await _relay(request)
-        return await _local(saved_editorial_feed, filter, limit, max_id)
+        return await _local(saved_editorial_feed, filter, limit, max_id or cursor, q=q, media=media, scored=scored)
 
-    @app.get("/editorial/posts/{post_id}", response_model=SavedPost)
+    @app.get("/editorial/posts/{post_id}", response_model=SavedPost, tags=["Feed and saved reviews"])
     async def archive_post(request: Request, post_id: StatusID):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_archive_post, post_id)
 
-    @app.get("/editorial/posts/{post_id}/guesses", response_model=GuessConsensus)
+    @app.get("/editorial/posts/{post_id}/comments/{comment_id}", response_model=SavedComment,
+             tags=["Feed and saved reviews"], summary="Read a saved reply in its thread")
+    async def archive_comment(request: Request, post_id: StatusID, comment_id: StatusID):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_archive_comment, post_id, comment_id)
+
+    @app.get("/editorial/posts/{post_id}/guesses", response_model=GuessConsensus, tags=["Reader guesses"])
     async def read_harm_guesses(request: Request, response: Response, post_id: StatusID):
         if get_settings().relay_base:
             relayed = await _relay(request)
@@ -360,7 +377,7 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return await _local(guess_consensus, post_id)
 
-    @app.post("/editorial/posts/{post_id}/guesses", response_model=RecordedGuess)
+    @app.post("/editorial/posts/{post_id}/guesses", response_model=RecordedGuess, tags=["Reader guesses"])
     async def submit_harm_guess(request: Request, response: Response, post_id: StatusID, guess: HarmGuess):
         if get_settings().relay_base:
             relayed = await _relay(request, body=guess.model_dump(mode="json"))
@@ -369,7 +386,7 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return await _local(record_guess, post_id, guess)
 
-    @app.get("/posts", response_model=list[PostItem])
+    @app.get("/posts", response_model=list[PostItem], tags=["Posts and comments"])
     async def list_posts(request: Request, limit: int = Query(20, ge=1, le=40),
                          max_id: StatusID | None = None, include_raw: bool = False,
                          acct: str = Query(cfg.truth_acct, min_length=1, max_length=100)):
@@ -377,7 +394,7 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await _local(_posts, limit, max_id, include_raw, acct)
 
-    @app.get("/posts/{status_id}", response_model=PostWithComments)
+    @app.get("/posts/{status_id}", response_model=PostWithComments, tags=["Posts and comments"])
     async def get_post(request: Request, status_id: StatusID,
                        sort: Literal["trending", "oldest", "newest"] = "trending",
                        max_pages: int = Query(5, ge=1, le=20), include_raw: bool = False,
@@ -386,7 +403,7 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await _local(_post_bundle, status_id, sort, max_pages, include_raw, min_harm)
 
-    @app.get("/posts/{status_id}/comments", response_model=RankedCommentsResponse)
+    @app.get("/posts/{status_id}/comments", response_model=RankedCommentsResponse, tags=["Posts and comments"])
     async def comments(request: Request, status_id: StatusID,
                        sort: Literal["harm_desc", "harm_asc", "newest", "oldest"] = "harm_desc",
                        thread_sort: Literal["trending", "oldest", "newest"] = "trending",
@@ -397,55 +414,55 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await _local(_comments, status_id, sort, thread_sort, max_pages, include_raw, min_harm, limit)
 
-    @app.post("/score", response_model=HarmScore)
+    @app.post("/score", response_model=HarmScore, tags=["Analysis"])
     async def score_one(request: Request, body: ScoreRequest):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(score_text, body.text)
 
-    @app.get("/posts/{status_id}/review-candidates", response_model=CandidatePage)
+    @app.get("/posts/{status_id}/review-candidates", response_model=CandidatePage, tags=["Posts and comments"])
     async def review_candidates(request: Request, status_id: StatusID):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(_comment_candidates, status_id)
 
-    @app.post("/score/batch", response_model=ScoreBatchResponse)
+    @app.post("/score/batch", response_model=ScoreBatchResponse, tags=["Analysis"])
     async def score_batch(request: Request, body: ScoreBatchRequest):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(_batch, body)
 
-    @app.post("/review", response_model=ItemReview)
+    @app.post("/review", response_model=ItemReview, tags=["Analysis"])
     async def review(request: Request, body: ReviewRequest):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(review_item, body)
 
-    @app.get("/reviews/{item_id}", response_model=ItemReview)
+    @app.get("/reviews/{item_id}", response_model=ItemReview, tags=["Feed and saved reviews"])
     async def read_saved_review(request: Request, item_id: StatusID):
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_review, item_id)
 
-    @app.post("/reviews/batch", response_model=ReviewBatchState)
+    @app.post("/reviews/batch", response_model=ReviewBatchState, tags=["Analysis"])
     async def submit_reviews(request: Request, body: ReviewIDs):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(lambda: ReviewQueue().snapshot(body.item_ids, submit=True))
 
-    @app.post("/reviews/lookup", response_model=ReviewBatchState)
+    @app.post("/reviews/lookup", response_model=ReviewBatchState, tags=["Feed and saved reviews"])
     async def lookup_reviews(request: Request, body: ReviewIDs):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(lambda: ReviewQueue().snapshot(body.item_ids))
 
-    @app.post("/analyze", response_model=ThreadBrief)
+    @app.post("/analyze", response_model=ThreadBrief, tags=["Analysis"])
     async def analyze(request: Request, body: AnalyzeTextRequest):
         if get_settings().relay_base:
             return await _relay(request, body=body.model_dump())
         return await _local(analyze_thread, **body.model_dump())
 
-    @app.get("/posts/{status_id}/brief", response_model=ThreadBrief)
+    @app.get("/posts/{status_id}/brief", response_model=ThreadBrief, tags=["Analysis"])
     async def brief(request: Request, status_id: StatusID,
                     max_pages: int = Query(2, ge=1, le=5), max_comments: int = Query(10, ge=0, le=40),
                     include_images: bool = True, use_cache: bool = True):
@@ -453,8 +470,8 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await _local(_brief, status_id, max_pages, max_comments, include_images, use_cache)
 
-    @app.get("/internal/resignin", operation_id="resignin_get")
-    @app.post("/internal/resignin", operation_id="resignin_post")
+    @app.get("/internal/resignin", operation_id="resignin_get", tags=["Maintenance"])
+    @app.post("/internal/resignin", operation_id="resignin_post", tags=["Maintenance"])
     async def resignin(request: Request):
         _authenticate_cron(request)
         if get_settings().relay_base:
@@ -462,7 +479,7 @@ def create_app() -> FastAPI:
         await _local(get_access_token, force_refresh=True)
         return {"ok": True, "session": session_status()}
 
-    @app.get("/")
+    @app.get("/", tags=["Service"])
     async def root():
         if reader:
             return FileResponse(reader / "index.html", media_type="text/html", headers={"Cache-Control": "no-cache"})

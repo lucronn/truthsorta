@@ -3,6 +3,7 @@ import {cardVerdict} from '../src/claimResearch';
 import {displayHarm, factBrief, groundedFindings, reviewReading} from '../src/reviewStatus';
 import type {ReviewVerdict, Verdict} from '../src/types';
 import {posts, review} from './fixtures';
+import {announcementReview, announcementSource} from './fixtures/announcement';
 
 function savedFact(verdicts: Verdict[], overall: ReviewVerdict = 'mixed') {
   const fact = review('A saved fact check.', 0, 'mixed').fact_check!;
@@ -11,6 +12,23 @@ function savedFact(verdicts: Verdict[], overall: ReviewVerdict = 'mixed') {
     ...template, claim: `Saved assertion ${index + 1}.`, verdict,
   }))};
 }
+
+test('reported announcements separate what was said from an independently verified action', () => {
+  const fact = announcementReview().fact_check!;
+  expect(cardVerdict(fact).label).toBe('Announcement corroborated · official change unverified');
+  fact.sources.push({...announcementSource, url: 'https://example.org/second-article'});
+  fact.claims[0].source_urls.push(fact.sources[1].url);
+  expect(cardVerdict(fact).label).toBe('Announcement corroborated · official change unverified');
+  fact.claims[0].verdict = 'mixed';
+  expect(cardVerdict(fact).label).toBe('Sorta true');
+  fact.claims[0].verdict = 'disputed';
+  expect(cardVerdict(fact).label).toBe('Disputed');
+  const separatelyChecked = savedFact(['supported'], 'supported');
+  separatelyChecked.claims[0].explanation = 'The speaker announced an amendment. The signed register confirms it took effect on June 1.';
+  expect(cardVerdict(separatelyChecked).label).toBe('Supported');
+  separatelyChecked.claims[0].explanation = 'The source quotes the speaker. It cannot verify that the event occurred.';
+  expect(cardVerdict(separatelyChecked).label).toBe('Statement corroborated · underlying claim unverified');
+});
 
 test('a disputed claim vetoes Sorta true regardless of order, other findings, or a stale overall verdict', () => {
   for (const overall of ['supported', 'mixed', 'disputed'] as const) {

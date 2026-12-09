@@ -42,9 +42,8 @@ export function factBrief(fact: FactReview, review?: Review | null) {
     const sources = citedSources(fact, claim.source_urls);
     const report = publicExplanation(cleanText(claim.explanation));
     if (!sources.length || !report) return [];
-    const links = sources.slice(0, 2).map(source => [source.url, source.title] as [string, string]);
     const score = points.get(index);
-    return [{index, report, sources, links, score, verdict: claim.verdict,
+    return [{index, report, sources, score, verdict: claim.verdict,
       priority: score ?? (claim.verdict === 'disputed' ? 20 : claim.verdict === 'mixed' ? 10 : 0)}];
   }).sort((a, b) => b.priority - a.priority || a.index - b.index);
   const checkedIndices = new Set(checked.map(claim => claim.index));

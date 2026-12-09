@@ -37,6 +37,52 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
   return stats;
 }
 
+test('a passage lists each document once and keeps its reference next to each finding', async ({page}) => {
+  const urls = [source, ...['budget', 'board', 'audit'].map(id => 'https://sources.example/' + id)];
+  await setupRanking(page, original, fact => {
+    fact.sources = urls.map((url, index) => ({url, title: `Source document ${index + 1}`}));
+    fact.claims[0].source_urls = [urls[0], urls[1], urls[2]];
+    fact.content_harm.findings = [{...finding(bridge, 'misinformation'), source_urls: [urls[0], urls[1], urls[3]], claim_indices: [0]}];
+    fact.evidence_quotes = [{claim_index: 0, source_url: urls[0] + '#table', quote: 'Table of bridge costs.'}];
+  });
+  const mark = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: bridge}).getByRole('button');
+  await mark.press('Enter');
+  const dialog = page.getByRole('dialog', {name: 'This passage'});
+  const links = dialog.getByRole('link');
+  await expect(links).toHaveCount(4);
+  expect(new Set(await links.evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).href))).size).toBe(4);
+  expect(await links.evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height >= 44))).toBe(true);
+  const claim = dialog.locator('.passage-claim');
+  const reference = claim.getByRole('button', {name: 'Source 1: Source document 1', exact: true}).first();
+  await expect(dialog.locator('.passage-finding').getByRole('button', {name: 'Source 1: Source document 1'})).toBeVisible();
+  await reference.press('Enter');
+  await expect(links.first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(mark).toBeFocused();
+});
+
+test('attachments keep the correct image, speaker, wording and uncertain transcription together', async ({page}) => {
+  const img = (id: string) => ({type: 'image', id, url: `https://fixtures.invalid/${id}.svg`});
+  const item = {...posts[0], media_attachments: [img('a'), {type: 'video', url: 'https://fixtures.invalid/movie'}, img('b'),
+    {...img('c'), description: 'A handwritten account'}, img('d')]};
+  const saved = review(item.content_text, 4);
+  saved.fact_check!.screenshot_transcripts = [3, 1, 2, 0].map(i => ({image_index: i, speaker: i === 2 ? null : '@writer',
+    text: i === 2 ? 'The signed figure is [unclear].' : `Wording for image ${i + 1}.`, uncertain: i === 2}));
+  await mockAPI(page);
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-501');
+  const third = page.getByRole('figure', {name: 'Image 3', exact: true});
+  await expect(third.getByRole('link')).toHaveAccessibleName('Open full-size image 3 · A handwritten account');
+  await expect(third.getByRole('link')).toHaveAttribute('href', 'https://fixtures.invalid/c.svg');
+  const toggle = third.getByText('Image 3 transcript', {exact: true});
+  await toggle.press('Enter');
+  await expect(third.getByRole('blockquote')).toHaveText('The signed figure is [unclear].');
+  await expect(third.getByText('Some text is uncertain')).toBeVisible();
+  await expect(third.getByText('Screenshot transcript · Speaker not visible')).toBeVisible();
+  await expect(third).not.toContainText('Wording for image');
+  await expect(page.getByRole('figure', {name: 'Image 4', exact: true}).locator('details')).not.toHaveAttribute('open');
+});
+
 test('contextual corrections name their sources and show only evidence for the selected passage', async ({page}, info) => {
   const framing = 'The passage presents one cost as covering the bridge. It does not specify the comparison period.';
   const agency = {publisher: 'City Finance Department', verb: 'reported' as const, topic: '',
@@ -286,12 +332,16 @@ test('a long archived post keeps its original intact and its full report and sou
   await open.click();
   const dialog = page.getByRole('dialog');
   const report = dialog.getByRole('region', {name: 'The Actual Truth'});
-  await expect(report).toContainText(explanation);
+  await expect(report).toContainText('Phase 1 lists separate repair and inspection costs.');
+  await expect(report).not.toContainText('See the final ledger entry.');
   const citation = report.getByRole('link', {name: 'Bridge cost record'});
   await expect(citation).toHaveAttribute('href', source);
   await citation.focus();
   await expect(citation).toBeInViewport();
   expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBeTruthy();
+  await dialog.getByRole('button', {name: /Claims and sources/}).click();
+  await dialog.getByText('Why this verdict', {exact: true}).click();
+  await expect(dialog.locator('.claim-assessment')).toContainText(explanation);
   await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
 });

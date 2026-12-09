@@ -1,0 +1,192 @@
+import { expect, test } from '@playwright/test';
+import { fixtureComment, mockAPI, posts, review } from './fixtures';
+
+test('default Claims keeps assessed zeros and an explicit search also finds unscored claims', async ({page}) => {
+  const unscored = review(posts[0].content_text);
+  unscored.has_scored_evidence = false;
+  unscored.has_post_claim = true;
+  const zero = review(posts[1].content_text, 1);
+  zero.has_scored_evidence = true;
+  zero.has_post_claim = true;
+  Object.assign(zero.harm!, {score: 0, level: 'none'});
+  Object.assign(zero.fact_check!.content_harm, {score: 0, level: 'none', findings: []});
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': unscored, '500': zero}});
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/editorial/feed?*', route => {
+    requests.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({json: {items: [], next_cursor: null}});
+  });
+  await page.goto('/');
+  await expect(page.locator('#post-500').getByTestId('harm-meter')).toContainText('0/100');
+  await expect(page.locator('#post-501')).toHaveCount(0);
+  expect(requests.some(params => params.get('filter') === 'claims' && params.get('scored') === 'true')).toBe(true);
+  await page.getByRole('searchbox', {name: 'Search reviewed archive'}).fill('Apollo 11');
+  await expect(page.locator('#post-501')).toBeVisible();
+  await expect.poll(() => requests.some(params => params.get('q') === 'Apollo 11' && !params.has('scored'))).toBe(true);
+  await expect(page.locator('#post-501').getByTestId('harm-meter')).toHaveText('Assessment limits');
+});
+
+test('archive search finds an older image by its transcript and retains the active filters', async ({page}) => {
+  await mockAPI(page, {savedReads: true});
+  const item = {...posts[1], id: '417', content_text: 'A scanned record.'};
+  const saved = review(item.content_text, 1);
+  saved.fact_check!.screenshot_transcripts = [{image_index: 0, speaker: null, text: 'Older budget decision', uncertain: false}];
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/editorial/feed?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(params);
+    const match = params.get('q') === 'Older budget decision' && params.get('media') === 'true' && params.get('filter') === 'reviewed';
+    return route.fulfill({json: {items: match ? [{item, review: saved}] : [], next_cursor: null}});
+  });
+  await page.goto('/');
+  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('tab', {name: 'Media'}).click();
+  const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
+  await search.fill('Older budget decision');
+  const found = page.locator('#post-417');
+  await expect(found).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await expect(page.getByRole('button', {name: 'Load more posts'})).toHaveCount(0);
+  expect(requests.filter(params => params.get('q') === 'Older budget decision').every(params => !params.has('max_id'))).toBeTruthy();
+  const url = page.url();
+  await found.getByRole('button', {name: 'Review & sources'}).click();
+  await expect(page).toHaveURL(/#post-417\?review=overview$/);
+  await page.goBack();
+  await expect(page).toHaveURL(url);
+  await expect(found.getByRole('button', {name: 'Review & sources'})).toBeFocused();
+  await page.reload();
+  await expect(search).toHaveValue('Older budget decision');
+  await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('button', {name: 'Reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(found).toBeVisible();
+});
+
+test('two Back steps close a review then restore the precise card, scroll and loaded page', async ({page}) => {
+  await mockAPI(page);
+  const rows = Array.from({length: 12}, (_, index) => {
+    const item = {...posts[0], id: String(419 - index), content_text: 'Archive entry ' + index + '. ' + posts[0].content_text.repeat(2)};
+    return {item, review: review(item.content_text)};
+  });
+  await page.route('**/api/feed?*', route => route.fulfill({json: {posts: [], next_cursor: null}}));
+  await page.route('**/api/editorial/feed?*', route => {
+    const older = new URL(route.request().url()).searchParams.has('max_id');
+    return route.fulfill({json: {items: older ? rows.slice(8) : rows.slice(0, 8), next_cursor: older ? null : rows[7].item.id}});
+  });
+  const row = rows[9];
+  await page.route('**/api/editorial/posts/' + row.item.id, route => route.fulfill({json: row}));
+  await page.goto('/#home?filter=reviewed');
+  await page.getByRole('button', {name: 'Load more posts'}).click();
+  const target = page.locator('#post-' + row.item.id).getByRole('link', {name: /Open post from/});
+  await target.scrollIntoViewIfNeeded();
+  await target.focus();
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(1000);
+  await target.click();
+  const open = page.getByRole('button', {name: 'Review & sources'});
+  await open.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await expect(page).toHaveURL(new RegExp('#post-' + row.item.id + '$'));
+  await page.goBack();
+  await expect(target).toBeFocused();
+  await expect.poll(async () => Math.abs(await page.evaluate(() => scrollY) - y)).toBeLessThan(3);
+  await expect(page.getByTestId('post-card')).toHaveCount(12);
+  await page.reload();
+  await expect(page.getByTestId('post-card')).toHaveCount(12);
+});
+
+test('bookmarks open independently of Home media and recover saved text and review through an outage', async ({page}) => {
+  const stats = await mockAPI(page, {savedReads: true});
+  let unavailable = true;
+  await page.route('**/api/editorial/posts/501', route => unavailable ?
+    route.fulfill({status: 503, json: {}}) : route.fulfill({json: {item: posts[0], review: review(posts[0].content_text)}}));
+  await page.goto('/#saved');
+  await expect(page.getByText('Saved on this device', {exact: true})).toBeVisible();
+  await expect(page.getByRole('searchbox')).toHaveCount(0);
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await page.getByRole('link', {name: 'Browse posts'}).click();
+  await page.locator('#post-501').getByRole('button', {name: 'Bookmark post'}).click();
+  await page.getByRole('tab', {name: 'Media'}).click();
+  await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
+  await expect(page.getByRole('tab', {name: 'Posts'})).toHaveAttribute('aria-selected', 'true');
+  await page.reload();
+  const card = page.locator('#post-501');
+  await expect(card).toContainText(posts[0].content_text);
+  await expect(card.getByText(/Saved review · checked .*2026/)).toBeVisible();
+  await expect(card.getByTestId('harm-meter')).toBeVisible();
+  await card.getByRole('button', {name: 'Review & sources'}).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', {name: 'Close review'}).click();
+  unavailable = false;
+  await card.getByRole('button', {name: 'Retry'}).click();
+  await expect(card.getByText(/Saved review · checked/)).toHaveCount(0);
+  expect(stats.freshCalls).toBe(0);
+  await page.getByRole('link', {name: 'Home', exact: true}).click();
+  await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a copied comment link opens only the exact archived reply on a fresh visit', async ({page}) => {
+  const stats = await mockAPI(page);
+  const item = fixtureComment(4);
+  const saved = review(item.content_text);
+  const route = '/api/editorial/posts/501/comments/' + item.id;
+  const requests: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/')) requests.push(request.method() + ' ' + new URL(request.url()).pathname); });
+  await page.route('**' + route, request => request.fulfill({json: {item, review: saved, parent: posts[0]}}));
+  await page.goto('/#post-501/comment-' + item.id + '?review=harm');
+  const dialog = page.getByRole('dialog', {name: /Comment review · @reader5/});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#review-harm')).toBeFocused();
+  await dialog.getByRole('button', {name: 'Close review'}).click();
+  await expect(page.getByTestId('comment')).toContainText(item.content_text);
+  await expect(page.getByTestId('comment').getByRole('link', {name: 'Original on Truth Social'}))
+    .toHaveAttribute('href', 'https://truthsocial.com/@reader5/posts/' + item.id);
+  expect(new Set(requests)).toEqual(new Set(['GET ' + route]));
+  expect(stats.guessSubmissions).toHaveLength(0);
+  expect(stats.reviews).toHaveLength(0);
+});
+
+test('a full browser store keeps both original posts and the newest review snapshot', async ({page}) => {
+  await mockAPI(page, {savedReads: true});
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'truth-reader-bookmarks' && Object.values(JSON.parse(value) as Record<string, {review?: unknown}>).filter(row => row.review).length > 1)
+        throw new DOMException('Fixture full', 'QuotaExceededError');
+      set.call(this, key, value);
+    };
+  });
+  await page.goto('/');
+  for (const id of ['501', '500']) await page.locator('#post-' + id).getByRole('button', {name: 'Bookmark post'}).click();
+  await expect.poll(() => page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('truth-reader-bookmarks') || '{}');
+    return [saved['501']?.item?.id, !!saved['501']?.review, saved['500']?.item?.id, !!saved['500']?.review];
+  })).toEqual(['501', false, '500', true]);
+  await page.goto('/#saved');
+  await page.reload();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
+  await expect(page.locator('#post-500').getByTestId('harm-meter')).toBeVisible();
+});
+
+test('guess mode leads with all playable cards, groups the rest and never votes on reveal', async ({page}) => {
+  const limited = review(posts[0].content_text);
+  limited.highlight_recheck_required = true;
+  const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': limited}});
+  await page.goto('/#home?game=1');
+  await expect(page.getByText('1 playable · 2 shown')).toBeVisible();
+  await expect(page.getByTestId('post-card').first()).toHaveAttribute('id', 'post-500');
+  const other = page.getByText('Reviews without a guessing round');
+  await expect(other).toBeVisible();
+  await expect(page.locator('#post-501')).toBeHidden();
+  await other.click();
+  await expect(page.locator('#post-501')).toBeVisible();
+  await expect(page.locator('#post-501').getByRole('slider')).toHaveCount(0);
+  await expect(page.getByTestId('harm-meter')).toHaveCount(0);
+  await page.locator('#post-500').getByRole('button', {name: 'Reveal review'}).click();
+  await expect(page.locator('#post-500').getByText(/Editorial level/)).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Reader guesses'})).toBeVisible();
+  expect(stats.guessReads).toBe(1);
+  expect(stats.guessSubmissions).toHaveLength(0);
+});

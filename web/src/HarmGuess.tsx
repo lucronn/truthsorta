@@ -92,8 +92,8 @@ export function HarmGuess({ postID, savedLevel, revealed, onReveal }: {
   }
 
   if (revealed) return <section className="guess-consensus" aria-label="Public consensus">
-    {yourGuess && <p className="guess-result">Your guess {labels[yourGuess]} · Saved level {labels[savedLevel]}{yourGuess === savedLevel ? ' · Match' : ''}</p>}
-    <h3>Public consensus</h3>
+    <p className="guess-result">Editorial level · {labels[savedLevel]}{yourGuess && <> · Your guess {labels[yourGuess]}{yourGuess === savedLevel ? ' · Match' : ''}</>}</p>
+    <h3>Reader guesses</h3>
     {busy ? <p role="status">Loading guesses…</p> :
       failed ? <p>Consensus is unavailable. <button className="text-button" onClick={reveal}>Try again</button></p> :
       report && <ConsensusDistribution report={report} />}

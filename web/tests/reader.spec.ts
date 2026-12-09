@@ -105,10 +105,12 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   const shared = comparison.locator('.christian-evidence').filter({hasText: 'The county held the election as scheduled.'});
   await expect(shared.getByText('The benchmark fell 10.9% in the stated period.')).toBeVisible();
   await expect(shared.getByRole('list', {name: 'Reviewed assertions'}).getByRole('listitem')).toHaveCount(2);
-  await expect(shared.getByRole('link')).toHaveAttribute('href', 'https://example.com/evidence');
+  await shared.getByRole('button', {name: /Source \d+:/}).click();
+  await expect(page.getByRole('dialog').locator('a:focus')).toHaveAttribute('href', 'https://example.com/evidence');
   const mission = comparison.locator('.christian-evidence').filter({hasText: 'NASA records the lunar landing in 1969.'});
   await expect(mission.getByText('Apollo 11 landed in 1970.')).toBeVisible();
-  await expect(mission.getByRole('link')).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
+  await mission.getByRole('button', {name: /Source \d+:/}).click();
+  await expect(page.getByRole('dialog').locator('a:focus')).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
   await noOverflow(page);
 });
 
@@ -145,7 +147,7 @@ test('a partial grade explains its scope on request and attributes the baseline 
   await expect(detail.getByRole('region', {name: 'Detailed harm score'})).toContainText('Factuality: Disputed');
   const summary = detail.getByTestId('actual-truth');
   await expect(summary.getByText('Baseline documented', {exact:true})).toBeVisible();
-  await expect(summary.locator('.context-sources a')).toHaveText(['Fixture mission budget']);
+  await expect(summary.getByRole('link', {name: 'Fixture mission budget'})).toHaveAttribute('href', url);
   const claim = detail.locator('.claim').nth(1);
   await expect(claim.getByText('Baseline documented', {exact:true})).toBeVisible();
   await expect(claim.locator('.contextual-rebuttal')).toContainText('Fixture Audit Office reported the cost of one mission.');
@@ -223,17 +225,21 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await page.getByRole('button', { name: 'About the scores', exact: true }).click();
   await page.getByRole('dialog').getByText('Saved reviews', {exact: true}).click();
-  await page.getByRole('button', { name: 'Regrade saved scores', exact: true }).click();
-  await expect.poll(() => stats.regradeCalls).toBe(2);
+  await expect(page.getByRole('button', {name: 'Regrade saved scores', exact: true})).toHaveCount(0);
+  await page.getByRole('dialog').getByText('Christian teaching', {exact: true}).click();
+  await expect(page.getByRole('dialog').getByText(/Hebrew Bible or the New Testament/)).toBeVisible();
+  await page.getByRole('button', {name: 'Close about'}).click();
+  expect(stats.regradeCalls).toBe(0);
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await page.getByTestId('harm-meter').first().click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('Score calculation', {exact: true}).click();
+  await dialog.getByText('Review tools', {exact: true}).click();
+  await dialog.getByRole('button', {name: 'Regrade saved score', exact: true}).click();
+  await expect.poll(() => stats.regradeCalls).toBe(1);
   await expect(dialog.getByText('Speaker context:', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Role reference' })).toBeVisible();
   await expect(dialog.getByText('Original source-check date retained below.', { exact: false })).toBeVisible();
   options.failRegrade = true;
-  await page.getByText('Review tools', {exact: true}).click();
   await page.getByRole('button', { name: 'Regrade saved score', exact: true }).click();
   await expect(dialog.getByRole('button', {name: 'Regrade saved score'})).toBeEnabled();
   await expect(dialog.locator('.detail-score')).toContainText('63');
@@ -244,7 +250,7 @@ test('saved regrade preserves evidence, exposes authority, and never requests fr
 
 test('unresolved factual risk shows the reading and keeps the zero out of the headline', async ({ page }, info) => {
   await mockAPI(page, { unverified: true });
-  await page.goto('/');
+  await page.goto('/#home?filter=reviewed');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const meter = page.getByTestId('harm-meter').first();
   await expect(page.getByTestId('post-card').first().locator('.fact-badge')).toHaveText('Insufficient public data');
@@ -265,7 +271,7 @@ test('unresolved factual risk shows the reading and keeps the zero out of the he
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: 'Assessment limits' })).toBeVisible();
   await expect(dialog.locator('.detail-score')).toHaveCount(0);
-  await dialog.getByText('What was assessed', {exact: true}).click();
+  await expect(dialog.locator('.score-details')).toHaveAttribute('open', '');
   await expect(dialog.locator('.score-formula')).toHaveCount(0);
   await expect(dialog.getByText('Evidence gap · Risk unresolved.', {exact: true})).toBeVisible();
   await dialog.locator('.evidence-gap').scrollIntoViewIfNeeded();
@@ -294,7 +300,7 @@ test('unassessed media and a documented claim with an unscored harm review have 
   const media = page.locator('#post-500');
   await expect(media.getByTestId('harm-meter')).toHaveText('Assessment limits');
   await expect(media.locator('.fact-badge')).toHaveText('Unassessed');
-  await expect(media.getByRole('button', {name: 'Factuality: Unassessed. View fact check and sources'})).toContainText(/Factuality:\s*Unassessed/);
+  await expect(media.getByRole('button', {name: 'Factuality: Unassessed. View fact check and sources'})).toHaveText('Unassessed');
   await expect(media).not.toContainText(/0\/100|No checkable claim identified|Judgement:/);
   await media.getByRole('button', {name: 'Review & sources'}).click();
   const detail = page.getByRole('dialog');
@@ -334,19 +340,21 @@ test('scheduled recovery is visible and completes without clicking retry', async
   await noOverflow(page);
 });
 
-test('a bookmark shows only when a completed review can be loaded', async ({ page }) => {
-  const options = {failReviews: true};
-  const stats = await mockAPI(page, options);
+test('a legacy bookmark keeps its original and can recover a missing review', async ({page}) => {
+  const stats = await mockAPI(page);
+  let ready = false;
+  await page.route('**/api/editorial/posts/501', route => ready ?
+    route.fulfill({json: {item: posts[0], review: review(posts[0].content_text)}}) : route.fulfill({status: 404, json: {}}));
   await page.addInitScript(post => localStorage.setItem('truth-reader-bookmarks', JSON.stringify({[post.id]: post})), posts[0]);
   await page.goto('/#saved');
-  await expect.poll(() => stats.reviews.length).toBe(1);
-  await expect.poll(() => stats.active).toBe(0);
-  await expect(page.getByTestId('post-card')).toHaveCount(0);
-  options.failReviews = false;
-  await page.reload();
-  await expect(page.getByTestId('post-card')).toHaveCount(1);
-  expect(stats.batchCalls).toBe(2);
-  expect(stats.freshCalls).toBe(0);
+  const card = page.getByTestId('post-card');
+  await expect(card.getByText('No completed review available.')).toBeVisible();
+  await expect(card.getByTestId('card-original')).toContainText(posts[0].content_text);
+  await expect(card.getByTestId('harm-meter')).toHaveCount(0);
+  ready = true;
+  await card.getByRole('button', {name: 'Retry'}).click();
+  await expect(card.getByTestId('harm-meter')).toBeVisible();
+  expect(stats.reviews).toHaveLength(0);
 });
 
 test('feed, pagination, search and saved posts', async ({ page }, info) => {
@@ -360,7 +368,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
-  await page.getByRole('searchbox', { name: 'Search loaded posts' }).fill('inspiring');
+  await page.getByRole('searchbox', { name: 'Search reviewed archive' }).fill('inspiring');
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   await page.getByRole('button', { name: 'Bookmark post', exact: true }).click();
   await page.getByRole('link', { name: 'Bookmarks', exact: true }).filter({ visible: true }).click();
@@ -403,7 +411,7 @@ test('keyboard readers can skip navigation, change post types and clear their se
   await expect(mediaTab).toHaveAttribute('tabindex', '-1');
 
   await page.keyboard.press('/');
-  const search = page.getByRole('searchbox', { name: 'Search loaded posts' });
+  const search = page.getByRole('searchbox', { name: 'Search reviewed archive' });
   await expect(search).toBeFocused();
   await search.fill('Apollo');
   await page.getByRole('button', { name: 'Clear search' }).press('Enter');
@@ -475,9 +483,9 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
   await meter.focus(); await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toHaveAccessibleName('Post review · @realDonaldTrump');
-  await expect(dialog.locator('.sources')).not.toHaveAttribute('open');
+  await expect(dialog.getByRole('region', {name: 'Detailed harm score'})).toBeFocused();
+  await expect(dialog.locator('.score-details')).toHaveAttribute('open', '');
   const close = dialog.getByRole('button', { name: 'Close review' });
-  await expect(close).toBeFocused();
   await close.press('Shift+Tab');
   await expect(dialog.locator('.review-tools > summary')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -507,7 +515,7 @@ test('partial source coverage stays explicit while failed comment reviews are hi
   await expect.poll(() => stats.reviews.filter(text => text.includes('Comment ')).length).toBe(2);
   await expect.poll(() => stats.active).toBe(0);
   await expect(page.getByTestId('comment')).toHaveCount(0);
-  await expect(page.getByText('No reviewed comments with identified harm.')).toBeVisible();
+  await expect(page.getByText('0 of 2 eligible replies reviewed · 2 unavailable')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Retry unavailable reviews'})).toHaveCount(0);
 });
 
@@ -541,7 +549,7 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   const post = page.getByTestId('post-card').first();
   const meter = post.getByTestId('harm-meter');
   await expect(meter).toHaveAttribute('aria-label', /Combined harm, High harm, 63 out of 100/);
-  await expect(meter.locator('.rank-score-value')).toHaveText('63/100 · High');
+  await expect(meter.locator('.rank-score-value')).toHaveText('63/100 · High harm');
   await expect(page.getByTestId('post-card').nth(1).getByTestId('harm-meter')).toContainText('63');
   if (info.project.name === 'desktop') {
     await meter.hover();
@@ -561,7 +569,7 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   await dialog.locator('.claim-assessment summary').first().click();
   await expect(dialog.getByText('Used in the factuality adjustment')).toBeVisible();
   await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toBeVisible();
-  await dialog.getByText('Score calculation', {exact: true}).click();
+  await expect(dialog.locator('.score-details')).toHaveAttribute('open', '');
   await expect(dialog.locator('.score-formula .formula-tier')).toHaveText(['· Low', '· High']);
   await dialog.locator('.harm-breakdown').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('factuality-detail.png') });
@@ -594,7 +602,7 @@ test('pending comments stay hidden until harm is identified', async ({ page }) =
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   options.delay = 2500;
   await page.getByRole('button', { name: 'Show first 100 comments' }).first().click();
-  await expect(page.getByText('Awaiting 2 reviews.')).toBeVisible();
+  await expect(page.getByText('0 of 2 eligible replies reviewed')).toBeVisible();
   await expect(page.getByTestId('comment')).toHaveCount(0);
   await expect(page.getByTestId('comment')).toHaveCount(2);
 });

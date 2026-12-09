@@ -1,5 +1,6 @@
 import { ArrowUpRight, BookOpen, ChevronDown } from 'lucide-react';
 import { safeUrl } from './api';
+import { SourceRefs } from './ReviewSources';
 import { scriptureExcerpt, scripturePassage } from './scriptureExcerpts';
 import type { ChristianAlignmentAssessment, ChristianObservation, Level } from './types';
 import './christlike.css';
@@ -74,9 +75,7 @@ function TeachingReading({ observations, verdict }: {
             <p className="christian-application">{application}</p>
           </li>)}
         </ul>
-        {factSource && <a className="christian-fact-source" href={factSource} target="_blank" rel="noreferrer">
-          Evidence from the fact check<ArrowUpRight size={13} aria-hidden="true" />
-        </a>}
+        {factSource && <SourceRefs urls={[factSource]} />}
       </div>;
     })}
   </li>;

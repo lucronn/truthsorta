@@ -8,8 +8,8 @@ import type { ArchiveStats, EditorialSnapshot, RankingEntry } from '../src/types
 
 const old = {...posts[0], id: '418', created_at: '2026-11-19T12:00:00Z'};
 const editorial: EditorialSnapshot = {
-  callbacks: {'501': {post_id: old.id, posted_at: old.created_at, relation: 'opposing_verdicts'}},
-  word_usage: {text_posts: 9, terms: [{label: 'biden', count: 6}, {label: 'dumocrats', count: 3}]},
+  callbacks: {'501': {post_id: old.id, posted_at: old.created_at, relation: 'opposing_verdicts', claim_excerpt: 'The Apollo 11 landing took place in July 1969.'}},
+  word_usage: {text_posts: 9, terms: [{label: 'biden', count: 6, post_count: 2}, {label: 'dumocrats', count: 3, post_count: 1}]},
   weeks: [
     {starts_on: '2026-11-23', observed: 10, reviewed: 3, scored: 2, average_harm: 61.2,
       themes: [{label: 'Elections', count: 2}], uppercase_words: [{label: 'GREAT', count: 7}]},
@@ -29,6 +29,60 @@ const archiveStats: ArchiveStats = {
   oldest_post: '2025-04-08T09:00:00Z', newest_post: '2026-11-29T15:00:00Z',
 };
 
+test('recap leads with the observation cutoff and opens the posts contributing to each metric', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T22:00:00Z'));
+  const sample: EditorialSnapshot = {
+    ...editorial, archive_stats: {...archiveStats, oldest_post: '2026-11-09T16:00:00Z', newest_post: '2026-11-25T16:00:00Z',
+      samples: {disputed: ['418'], unverifiable: ['501'], median: ['500', '501'], scored: ['500', '501'], claims: ['418', '501']}},
+    examples: {
+      '418': {excerpt: 'The November tax vote was disputed.', posted_at: old.created_at, reviewed: true},
+      '500': {excerpt: 'The tax vote took place this week.', posted_at: posts[1].created_at, reviewed: true},
+      '501': {excerpt: 'Taxes and household income changed.', posted_at: '2026-11-25T16:00:00Z', reviewed: true},
+      '499': {excerpt: 'An archived tax announcement.', posted_at: posts[2].created_at, reviewed: false},
+    },
+    weeks: [{...editorial.weeks[0], samples: {scored: ['500', '501'], reviewed: ['500', '501'], observed: ['499', '500']},
+      themes: [{label: 'Economy', count: 2, post_count: 2, example_ids: ['500', '501']}],
+      uppercase_words: [{label: 'TAX', count: 7, post_count: 1, example_ids: ['500']}]}, ...editorial.weeks.slice(1)],
+    word_usage: {text_posts: 9, example_ids: ['499', '501'], terms: [{label: 'tax', count: 6, post_count: 3, example_ids: ['499', '500', '501']}]},
+  };
+  await mockAPI(page);
+  await page.route('**/api/editorial', route => route.fulfill({json: sample}));
+  await page.route('**/api/editorial/posts/418', route => route.fulfill({json: {item: old, review: review(old.content_text)}}));
+  await page.goto('/#weekly-recap');
+  const weeks = page.getByRole('region', {name: 'Latest eight weeks'});
+  await expect(weeks.getByRole('heading').first()).toHaveText('Week to date');
+  await expect(weeks.getByText('Data through Nov 25, 2026 UTC')).toBeInViewport();
+  await expect(weeks.locator('.recap-week-volume').first()).toHaveText('2 scored of 10 archived · 3 reviewed');
+  expect(await weeks.locator('.recap-meter').evaluateAll(meters => {
+    const bounds = meters.map(meter => meter.getBoundingClientRect());
+    return bounds.length === 2 && bounds.every(box => box.x === bounds[0].x && box.width === bounds[0].width);
+  })).toBeTruthy();
+  await expect(weeks.getByText('5 weeks before archive coverage')).toBeVisible();
+  await weeks.getByRole('button', {name: '2 scored', exact: true}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await expect(dialog.getByRole('link').first()).toHaveAttribute('href', '#post-500?review=harm');
+  await page.keyboard.press('Escape');
+  await expect(weeks.getByRole('button', {name: '2 scored', exact: true})).toBeFocused();
+  await weeks.getByText('Themes & uppercase words').click();
+  await weeks.getByRole('button', {name: /TAX.*7 mentions.*1 post/}).click();
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', '#post-500');
+  await page.keyboard.press('Escape');
+  const terms = page.getByRole('region', {name: 'Frequently mentioned political terms and names'});
+  await terms.getByRole('button', {name: /tax.*6 mentions.*3 posts/}).click();
+  await expect(dialog.getByRole('link')).toHaveCount(3);
+  await expect(dialog.getByRole('link', {name: /Original on Truth Social/})).toHaveAttribute('href', 'https://truthsocial.com/@realDonaldTrump/posts/499');
+  await page.keyboard.press('Escape');
+  const verdicts = page.getByRole('list', {name: 'Assessed claims by verdict'});
+  await verdicts.getByRole('button', {name: /Insufficient evidence/}).click();
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', '#post-501?review=facts');
+  await page.keyboard.press('Escape');
+  await verdicts.getByRole('button', {name: /Disputed/}).click();
+  await dialog.getByRole('link').click();
+  await expect(page).toHaveURL(/#post-418\?review=facts$/);
+  await expect(page.locator('#review-facts')).toBeFocused();
+});
+
 test('archive overview distinguishes dated posts, scored posts and assessed claims', async ({page, isMobile}, info) => {
   await mockAPI(page);
   await page.route('**/api/editorial', route => route.fulfill({json: {...editorial, archive_stats: archiveStats}}));
@@ -38,19 +92,19 @@ test('archive overview distinguishes dated posts, scored posts and assessed clai
   await expect(archive.getByText('45 of 126 dated posts reviewed.')).toBeVisible();
   const harm = archive.getByRole('region', {name: 'Harm scores'});
   await expect(harm.getByText('31.5/100 median score')).toBeVisible();
-  await expect(harm.getByText('36 of 45 reviewed posts had evidence for a score.')).toBeVisible();
+  await expect(harm.getByText('36 scored posts of 45 reviewed')).toBeVisible();
   const levels = harm.getByRole('list', {name: 'Scored posts by harm level'});
   await expect(levels.getByRole('listitem')).toHaveCount(5);
   await expect(levels.getByRole('listitem').filter({hasText: 'Moderate'}).locator('strong')).toHaveText('13');
   await expect(levels.getByText('36.1%')).toBeVisible();
   const claims = archive.getByRole('region', {name: 'Factual claims'});
-  await expect(claims.getByText('28 claims assessed')).toBeVisible();
-  await expect(claims.getByText('7 of 18 posts with assessed claims had at least one disputed claim.')).toBeVisible();
+  await expect(claims.getByText('28 individual claims assessed')).toBeVisible();
+  await expect(claims.locator('.recap-post-rate')).toContainText('7 (38.9%) of 18 posts with assessed claims');
   const verdicts = claims.getByRole('list', {name: 'Assessed claims by verdict'});
   await expect(verdicts.getByRole('listitem')).toHaveCount(4);
   await expect(verdicts.getByRole('listitem').filter({hasText: 'Disputed'}).locator('strong')).toHaveText('9');
   await expect(verdicts.getByText('32.1%')).toBeVisible();
-  await expect(page.getByRole('region', {name: 'Latest eight weeks'}).getByText('3 of 10 reviewed · 2 scored')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Latest eight weeks'}).getByText('2 scored of 10 archived · 3 reviewed')).toBeVisible();
   const harmBox = (await harm.boundingBox())!;
   const claimBox = (await claims.boundingBox())!;
   if (isMobile) expect(claimBox.y).toBeGreaterThanOrEqual(harmBox.y + harmBox.height);
@@ -120,20 +174,21 @@ test('ALL CAPS tags exclude the author’s name and attached signature', () => {
   ]) expect(tags(`${words}.\n\n${signature}`)).not.toContain('ALL CAPS Alert');
   expect(tags(`${words} @NEWS / www.example.test/HEADLINES`)).not.toContain('ALL CAPS Alert');
   expect(tags(`${words} TODAY! President DONALD J. TRUMP`)).toContain('ALL CAPS Alert');
-  expect(tags('THE PRESIDENT WANTS LOWER PRICES.')).toContain('ALL CAPS Alert');
+  expect(tags('THE PRESIDENT WANTS LOWER PRICES.')).not.toContain('ALL CAPS Alert');
   expect(tags('THANK YOU FOR YOUR ATTENTION TO THIS MATTER!')).not.toContain('ALL CAPS Alert');
-  expect(tags('THE REPORT CALLED ATTENTION TO THIS MATTER.')).toContain('ALL CAPS Alert');
+  expect(tags('THE REPORT CALLED ATTENTION TO THIS MATTER TODAY.')).toContain('ALL CAPS Alert');
+  expect(tags('THE AND BUT WITH THEIR THIS THE THE')).not.toContain('ALL CAPS Alert');
 });
 
 test('Home withholds pending work and opens the saved report from the reviewed post', async ({page}, info) => {
   await mockAPI(page, {savedFirstOnly: true, delay: 4000});
   await page.route('**/api/editorial', route => route.fulfill({json: editorial}));
   await page.goto('/');
-  await expect(page.getByText('1 reviewed post', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 reviewed post shown', {exact: true})).toBeVisible();
   await expect(page.getByText('1 in review', {exact: true})).toHaveCount(0);
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   await expect(page.getByRole('button', {name: 'Refresh feed', exact: true})).toHaveCount(1);
-  await expect(page.getByRole('searchbox', {name: 'Search loaded posts', exact: true})).toHaveCount(1);
+  await expect(page.getByRole('searchbox', {name: 'Search reviewed archive', exact: true})).toHaveCount(1);
   const card = page.getByTestId('post-card').first();
   await expectCardRatings(card, '12/100', 'Supported');
   await expect(card.getByRole('group', {name: 'Original post'}).locator('.original-text')).toHaveText(posts[0].content_text);
@@ -183,7 +238,7 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await empty.getByTestId('harm-meter').click();
   await expect(page.getByRole('dialog').getByTestId('actual-truth')).toContainText('The saved review identified no checkable factual claim.');
   await expect(page.getByRole('dialog').getByTestId('actual-truth')).toContainText(media.fact_check!.summary);
-  await expect(page.getByRole('region', {name: 'Detailed fact check'})).toHaveCount(0);
+  await expect(page.getByRole('region', {name: 'Detailed fact check'})).toContainText('No checkable claim identified');
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Has Claims', exact: true}).click();
   await expect(cards).toHaveCount(1);
@@ -210,7 +265,7 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await cards.getByRole('button', {name: 'Submit guess'}).click();
   await expectCardRatings(cards, '68/100', 'Disputed');
   await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: Rebuke');
-  await expect(cards.getByText('Your guess High · Saved level High · Match')).toBeVisible();
+  await expect(cards.getByText('Editorial level · High · Your guess High · Match')).toBeVisible();
   const consensus = cards.getByRole('region', {name: 'Public consensus'});
   await expect(consensus.getByRole('listitem')).toHaveCount(5);
   await expect(consensus.getByRole('listitem').filter({hasText: 'High'})).toContainText('1 · 100%');
@@ -285,7 +340,7 @@ test('full post cards carry through bookmarks and archive, and replies export un
     'https://ebible.org/eng-web/MAT05.htm#V22', 'Rebuke');
   await expect(comment).not.toContainText(replyReview.christlike.signals[0].application);
   await expect(comment).not.toContainText(replyReview.fact_check!.content_harm.findings[0].explanation);
-  await expect(comment.getByRole('link', {name: 'View original comment'})).toHaveAttribute('href', `https://truthsocial.com/@reader1/posts/${reply.id}`);
+  await expect(comment.getByRole('link', {name: 'Original on Truth Social'})).toHaveAttribute('href', `https://truthsocial.com/@reader1/posts/${reply.id}`);
   const download = page.waitForEvent('download');
   await comment.getByRole('button', {name: 'Share as image'}).click();
   expect((await download).suggestedFilename()).toBe(`truthsorta-${reply.id}.png`);
@@ -417,7 +472,7 @@ test('long shared receipts include the complete original alongside the saved evi
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
   const text = paints.map(row => row.text).join(' ').replace(/\s+/g, ' ');
   expect(text).toContain('Original post');
-  expect(text).toContain(item.content_text);
+  expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(item.content_text);
   expect(text).toContain('Reprehensio');
   expect(text).toContain('putting away falsehood');
   expect(text).toContain('Apollo 11 — NASA');
@@ -429,7 +484,7 @@ test('long shared receipts include the complete original alongside the saved evi
   expect(paints[0].canvasHeight).toBeGreaterThan(850);
 });
 
-test('a long sentence keeps the reviewed wording and its qualifier when the fact brief is clipped', async ({page}, info) => {
+test('a long sentence keeps the original wording, complete correction and exact review link', async ({page}, info) => {
   const id = '1234567890'.repeat(6) + '1234';
   const claim = 'Apollo 11 landed on the Moon in 1970';
   const originalUrl = `truthsocial.com/@realDonaldTrump/posts/${id}`;
@@ -448,23 +503,22 @@ test('a long sentence keeps the reviewed wording and its qualifier when the fact
   await page.goto(`/#post-${id}`);
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name: 'Share as image'}).click();
-  await (await download).saveAs(info.outputPath('clipped-brief.png'));
+  const exported = await download;
+  await exported.saveAs(info.outputPath(exported.suggestedFilename()));
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
   const text = paints.map(row => row.text).join(' ').replace(/\s+/g, ' ');
   expect(text).toContain(`the witness denied that ${claim}`);
-  expect(text).toContain(item.content_text);
+  expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(item.content_text);
   const handle = paints.find(row => row.text.startsWith('@'))!;
   const date = paints.find(row => row.text === 'Nov 26, 2026')!;
   expect(handle.x + handle.width).toBeLessThan(date.x);
   expect(paints.map(row => row.text).join('')).toContain(originalUrl);
   expect(text).not.toContain('?ref=archive');
-  const citeIndex = paints.findIndex(row => row.text.includes('Apollo 11 — NASA'));
-  expect(citeIndex).toBeGreaterThan(0);
-  expect(paints[citeIndex - 1].text).toBe('Source');
-  const lastFactLine = paints[citeIndex - 2];
-  expect(lastFactLine.text).toMatch(/…$/);
-  expect(lastFactLine.y + lastFactLine.size).toBeLessThan(paints[citeIndex].y);
-  expect(paints.map(row => row.text).join('')).toContain(`truthsorta.com/#post-${id}`);
+  const sourceIndex = paints.findIndex(row => row.text === 'Source · nasa.gov');
+  expect(sourceIndex).toBeGreaterThan(0);
+  expect(paints[sourceIndex + 1].text).toBe('Apollo 11 — NASA');
+  expect(paints.filter(row => row.size === 27).map(row => row.text).join(' ')).toContain('The fixture ledger describes project phase 18.');
+  expect(paints.map(row => row.text).join('')).toContain(`truthsorta.com/#post-${id}?review=overview`);
   expect(paints.every(row => row.x + row.width < row.canvasWidth && row.y + row.size + 20 <= row.canvasHeight)).toBeTruthy();
 });
 
@@ -485,7 +539,9 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   const first = page.locator('#post-501');
   await expect(first.getByRole('link', {name: /Earlier claim with an opposing verdict/})).toHaveCount(0);
   await first.getByRole('button', {name: 'Review & sources'}).click();
-  await page.getByRole('dialog').getByRole('link', {name: /Earlier claim with an opposing verdict/}).click();
+  const earlierLink = page.getByRole('dialog').getByRole('link', {name: /Earlier claim with an opposing verdict/});
+  await expect(earlierLink).toContainText('The Apollo 11 landing took place in July 1969.');
+  await earlierLink.click();
   await expect(page.getByRole('heading', {name: 'Archived post'})).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#post-418').getByTestId('harm-meter')).toContainText('12/100');
@@ -493,18 +549,17 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   expect(stats.ids).not.toContain('418');
   await page.getByRole('link', {name: 'Weekly recap', exact: true}).filter({visible: true}).click();
   await expect(page.getByRole('region', {name: 'Trump’s post archive'})).toHaveCount(0);
-  const terms = page.getByRole('region', {name: 'Trump’s most-used terms'});
-  await expect(terms.getByText('9 saved posts with text', {exact: false})).toBeVisible();
-  await expect(terms.getByRole('listitem').first()).toHaveText('biden6');
-  await expect(terms.getByRole('listitem').nth(1)).toHaveText('dumocrats3');
-  await expect(page.getByText('3 of 10 reviewed · 2 scored')).toBeVisible();
+  const terms = page.getByRole('region', {name: 'Frequently mentioned political terms and names'});
+  await expect(terms.getByText('9 archived posts with text', {exact: false})).toBeVisible();
+  await expect(terms.getByRole('listitem').first()).toHaveText('biden6 mentions · 2 posts');
+  await expect(terms.getByRole('listitem').nth(1)).toHaveText('dumocrats3 mentions · 1 post');
+  await expect(page.getByText('2 scored of 10 archived · 3 reviewed')).toBeVisible();
   await expect(page.getByText('61.2')).toBeVisible();
-  await expect(page.getByText('0 of 4 reviewed')).toBeVisible();
-  await expect(page.getByText('0/100 average harm · Minimal Harm', {exact: true})).toBeVisible();
-  await expect(page.getByText('61.2/100 average harm · High Harm', {exact: true})).toBeVisible();
+  await expect(page.getByText('4 archived · 0 reviewed')).toBeVisible();
+  await expect(page.getByText('0/100 average harm · Minimal', {exact: true})).toBeVisible();
+  await expect(page.getByText('61.2/100 average harm · High', {exact: true})).toBeVisible();
   const emptyWeeks = page.locator('details').filter({has: page.getByText('5 weeks with no archived posts', {exact: true})});
   await expect(emptyWeeks.locator('time:visible')).toHaveCount(0);
-  await expect(terms.getByRole('heading')).toBeInViewport();
   const toggle = emptyWeeks.locator('summary');
   await toggle.focus();
   await page.keyboard.press('Enter');
@@ -517,7 +572,8 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   await expect(page.getByText('GREAT', {exact: false})).toBeVisible();
   await page.getByRole('link', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
   await expect(page.getByTestId('ranked-card')).toHaveCount(2);
-  await page.getByRole('button', {name: 'Repeat Claim', exact: true}).click();
+  await page.locator('summary').filter({hasText: /^Filter$/}).click();
+  await page.getByRole('button', {name: 'Repeat Claim 1', exact: true}).click();
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
   await expect(page.getByTestId('ranked-card').getByLabel('Rank 1')).toBeVisible();
   await expect(page.getByTestId('ranked-card')).not.toContainText('Repeat Claim');
@@ -545,6 +601,7 @@ test('claim-free recent page opens older saved claims and independent high-harm 
     const filter = search.get('filter');
     const cursor = search.get('max_id');
     if (filter === 'high_harm') return route.fulfill({json: {items: [{item: serious, review: high}], next_cursor: null}});
+    if (filter === 'reviewed') return route.fulfill({json: {items: [{item: latestMedia, review: noClaim}, {item: serious, review: high}], next_cursor: null}});
     const item = cursor ? earlierClaim : olderClaim;
     return route.fulfill({json: {items: [{item, review: review(item.content_text)}], next_cursor: cursor ? null : olderClaim.id}});
   });
@@ -561,7 +618,8 @@ test('claim-free recent page opens older saved claims and independent high-harm 
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
   await expect(page.locator('#post-500')).toBeVisible();
-  await expect(page.getByTestId('post-card')).toHaveCount(1);
+  await expect(page.locator('#post-401')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
   expect(stats.reviews).toHaveLength(0);
 });
 
@@ -569,9 +627,11 @@ test('claims filter uses saved assertion attribution for live image posts', asyn
   const photo = {...posts[0], content_text: 'The new aircraft', media_attachments: posts[1].media_attachments};
   const screenshot = {...posts[1], content_text: ''};
   const photographed = review(photo.content_text, 1, 'supported');
+  photographed.has_scored_evidence = true;
   photographed.fact_check!.claims[0].claim = 'The photograph depicts a new aircraft.';
   photographed.has_post_claim = false;
   const quoted = review(screenshot.content_text, 1, 'supported');
+  quoted.has_scored_evidence = true;
   quoted.fact_check!.claims[0].claim = 'The headline states that the bridge was closed for two years.';
   quoted.has_post_claim = true;
   await mockAPI(page, {savedReads: true, savedReviews: {'501': photographed, '500': quoted}});
@@ -621,6 +681,8 @@ test('screenshot text preserves speaker, uncertainty, and claim details', async 
   await expect(claim.locator('.claim-quote')).toHaveText('CLAIM: The bridge reopened in July 2024.');
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
+  const noRound = page.locator('.other-rounds > summary');
+  if (await noRound.isVisible()) await noRound.click();
   await expect(transcript.getByTestId('passage-highlight')).toHaveCount(0);
   await expect(transcript).toContainText('The bridge reopened in July 2024.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
@@ -652,7 +714,7 @@ test('revealing without guessing is read-only and a reload retains the first lev
 
   await page.reload();
   await card.waitFor();
-  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await slider.press('Home');
   await card.getByRole('button', {name: 'Submit guess'}).click();
   await expect(results.getByText(/Your guess Critical/)).toBeVisible();

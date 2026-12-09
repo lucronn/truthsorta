@@ -47,6 +47,34 @@ export function citedSources(fact: FactReview, urls: string[]): Source[] {
   return sources;
 }
 
+// Older saved reviews encode the evidentiary scope in prose. Only narrow a supported
+// verdict when the review both attributes the statement and explicitly limits verification.
+export function reportedScope(fact: FactReview, index: number) {
+  const claim = fact.claims[index];
+  if (claim?.verdict !== 'supported' || !citedSources(fact, claim.source_urls).length) return;
+  const report = publicExplanation(claim.explanation);
+  const attributed = /\b(?:repeat(?:s|ed)?|quot(?:e[sd]?|ing)|announc(?:e[sd]?|ement)|declar(?:e[sd]?|ation)|(?:he|she|they) (?:says?|said)|reported (?:that|the statement)|(?:source|article|excerpt|outlet)s? (?:only |merely )?(?:reports?|relays?|recounts?)|(?:confirm\w*|corroborat\w*|document\w*) (?:only )?(?:the |a )(?:public )?statement)\b/i;
+  if (!attributed.test(report + ' ' + claim.claim)) return;
+  const limits = /\b(?:(?:d(?:o|oes|id)|could|can|would|has|was|is) not|(?:does|did|could|can|is)n['’]t|cannot|unable to|(?:provides?|offers?) no|without|no independent|unverified|unconfirmed|unsubstantiated|unclear whether)\b/i;
+  const verification = /\b(?:confirm(?:ation|ed)?|verif(?:y|ied|ication)|corroborat(?:e|ion)|establish(?:ed)?|document(?:ed)?|show(?:s|n)?|demonstrat(?:e|ed)|prove[nd]?|proof|evidence|unverified|unconfirmed|unclear whether)\b/i;
+  function qualifications(value: string) {
+    return [...sentences.segment(value)].map(s => s.segment.trim()).filter(s => limits.test(s) && verification.test(s)).join(' ');
+  }
+  const qualification = qualifications(report) || (fact.claims.every(c => attributed.test(c.claim + ' ' + c.explanation))
+    ? qualifications(fact.summary) : '');
+  if (!qualification) return;
+  const official = /\b(?:official|formal|legal|administrative)\b/i.test(qualification)
+    && /\b(?:effect|record|implement\w*|chang\w*|updat\w*|classification|reclassif\w*)\b/i.test(qualification);
+  const announcement = /\b(?:announc\w*|declar\w*)\b/i.test(report + ' ' + claim.claim);
+  const subject = announcement ? 'Announcement corroborated' : 'Statement corroborated';
+  return {subject, qualification, label: subject + (official ? ' · official change unverified' : ' · underlying claim unverified')};
+}
+
+export function claimVerdict(fact: FactReview, index: number) {
+  return reportedScope(fact, index)?.label ?? researchedVerdict(fact.claims[index].verdict,
+    fact.claim_research?.find(check => check.claim_index === index));
+}
+
 export function cardVerdict(fact: FactReview, pravda = false): {label: string; verdict: ReviewVerdict} {
   const research = new Map(fact.claim_research?.map(check => [check.claim_index, check]));
   const single = fact.claims.length === 1 ? fact.claims[0] : undefined;
@@ -60,6 +88,10 @@ export function cardVerdict(fact: FactReview, pravda = false): {label: string; v
   }
 
   const label = factVerdict(fact);
+  if (label === labels.supported && fact.claims.every(claim => claim.verdict === 'supported')) {
+    const scope = fact.claims.map((_, index) => reportedScope(fact, index)).find(Boolean);
+    if (scope) return {verdict: 'supported', label: scope.label};
+  }
   if (label === labels.mixed || (label === labels.supported && fact.claims.some(claim => claim.verdict === 'mixed'))) {
     if (!fact.claims.length || fact.fact_check_status === 'no_verifiable_claim') {
       return {verdict: 'no_verifiable_claim', label: labels.no_verifiable_claim};
@@ -83,7 +115,7 @@ export function claimTallies(fact: FactReview) {
   fact.claims.forEach((claim, index) => {
     const research = fact.claim_research?.find(check => check.claim_index === index);
     const label = claim.verdict === 'unverifiable' || claim.verdict === 'opinion' || research?.rebuttal
-      ? researchedVerdict(claim.verdict, research).toLowerCase() : claim.verdict;
+      ? researchedVerdict(claim.verdict, research).toLowerCase() : reportedScope(fact, index)?.subject.toLowerCase() ?? claim.verdict;
     const group = groups.get(label) ?? {label, verdict: claim.verdict, indices: []};
     group.indices.push(index);
     groups.set(label, group);
@@ -92,6 +124,13 @@ export function claimTallies(fact: FactReview) {
 }
 
 const sentences = new Intl.Segmenter('en', {granularity: 'sentence'});
+export const reportSentences = (text: string) => [...sentences.segment(text)].map(({segment}) => segment.trim());
+
+export function briefFinding(report: string) {
+  if (report.length <= 380) return report;
+  const [first, ...rest] = reportSentences(report);
+  return [first, ...rest.filter(sentence => /\b(?:but|however|unclear|unverified|unconfirmed|cannot|could not|does not|did not|has not|no evidence)\b/i.test(sentence))].join(' ');
+}
 const stockLimitation = /^(?:(?:the )?(?:available |saved |public |reviewed )?(?:evidence|records|sources)(?: reviewed)? (?:did not|does not|do not|cannot|could not) (?:establish|settle|resolve|verify|confirm) (?:this|the|that) (?:assertion|claim|allegation)|(?:the )?(?:available |reviewed |saved )?records contain no decisive record|(?:the )?claim (?:remains unverified|could not be verified)|(?:the )?evidence (?:is |remains )?inconclusive|pending review|awaiting source verification|insufficient public data)[.!?]?$/i;
 
 export function publicExplanation(text: string): string {
@@ -114,8 +153,7 @@ export function claimExplanation(claim: FactReview['claims'][number], research?:
   if (claim.verdict !== 'unverifiable') {
     return report || (claim.verdict === 'opinion' ? 'This passage expresses a judgment that records cannot verify.' : '');
   }
-  const specific = [...sentences.segment(report)].map(({segment}) => segment.trim())
-    .filter(sentence => !stockLimitation.test(sentence)).join(' ');
+  const specific = reportSentences(report).filter(sentence => !stockLimitation.test(sentence)).join(' ');
   if (research?.status === 'inconclusive') return specific || 'The public records reviewed do not settle this claim.';
   return specific ? 'Awaiting source verification. ' + specific : 'Awaiting source verification.';
 }

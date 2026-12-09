@@ -18,7 +18,7 @@ const reviewErrors: Record<string, string> = {
   evidence_unavailable: 'Sources could not be retrieved. This claim has not been verified.',
 };
 
-class APIError extends Error {
+export class APIError extends Error {
   constructor(public status: number, public code?: string) { super(code && reviewErrors[code] || `Request unavailable (${status}). Please try again.`); }
 }
 
@@ -42,9 +42,17 @@ export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cur
 export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
 export const fetchRankings = () => request<Rankings>('/rankings');
 export const fetchEditorial = () => request<EditorialSnapshot>('/editorial');
-export const fetchArchivedFeed = (filter: ArchiveFilter, cursor?: string) =>
-  request<ArchivedFeed>(`/editorial/feed?filter=${filter}${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
+export function fetchArchivedFeed(filter: ArchiveFilter, query: string, media: boolean, cursor?: string) {
+  const params = new URLSearchParams({filter});
+  if (query.trim()) params.set('q', query.trim());
+  else if (filter === 'claims') params.set('scored', 'true');
+  if (media) params.set('media', 'true');
+  if (cursor) params.set('max_id', cursor);
+  return request<ArchivedFeed>(`/editorial/feed?${params}`);
+}
 export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editorial/posts/${encodeURIComponent(id)}`);
+export const fetchArchivedComment = (postID: string, commentID: string) =>
+  request<ArchivedPost & {parent: Post}>(`/editorial/posts/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`);
 
 const guessPath = (postID: string) => `/editorial/posts/${encodeURIComponent(postID)}/guesses`;
 export const fetchGuessConsensus = (postID: string) => request<GuessConsensus>(guessPath(postID));
@@ -114,14 +122,6 @@ class ReviewQueue {
       this.batchPending.push(job);
       if (!this.batchTimer) this.batchTimer = setTimeout(() => { this.batchTimer = undefined; void this.submit(); }, 25);
     }
-  }
-  regradeAll() {
-    for (const [key, entry] of this.entries) {
-      if (!entry.result?.fact_check || ['queued', 'checking'].includes(entry.status)) continue;
-      this.update(key, { ...entry, status: 'queued', operation: 'regrade', error: undefined });
-      this.pending.push({ key, input: { ...JSON.parse(key), use_cache: true, regrade_only: true } });
-    }
-    this.drain();
   }
   private fail(key: string, code?: string) {
     this.polling.delete(key);
