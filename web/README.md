@@ -33,15 +33,17 @@ Open http://127.0.0.1:5173. Vite proxies `/api` to the local API during developm
 
 ## Reader and archive
 
-Home defaults to reviewed posts with checkable claims. Has Claims and High Harm
-include matching saved reviews beyond the latest feed page. Has Claims counts
-checkable assertions in captions and attributed image text. Photo descriptions
-and labels alone do not qualify. Reviewed shows
-all scored posts in the loaded feed, and search narrows the visible set. At desktop widths, review
+Home defaults to scored posts with checkable claims. Claims, Reviewed and High
+Harm search the reviewed archive, including original wording and saved screenshot
+transcripts. Claims includes checkable assertions in captions and attributed
+image text. Explicit searches and Reviewed also include completed assessments
+without a numerical harm score. The result count covers the posts shown. Home keeps its query,
+filter and media selection in the URL. At desktop widths, review
 notes sit beside the post. A media-only card with a completed zero score and
 no claim, identified finding, or teaching uses one badge to open the review.
 
-Guess the Score conceals review details and highlights until reveal. The slider
+Guess the Score puts eligible posts first and groups reviews without a round.
+The game conceals review details and highlights until reveal. The slider
 uses Minimal, Low, Moderate, High, and Critical. The first guess per browser
 and post contributes to the public distribution, shown after reveal. Revealing
 without guessing leaves the totals alone. A browser identifier is stored
@@ -51,12 +53,14 @@ their saved findings. Short cards download as a PNG. Longer cards share as
 numbered portrait PNGs in reading order, with a single ZIP download when the
 browser cannot share files directly.
 
-Weekly recap uses the latest eight observed UTC weeks from the cache. Mean
-scores use completed reviews only. Themes count posts and uppercase words count
-mentions among those reviewed. Trump’s most-used terms count repeated names,
-political vocabulary and distinctive labels in original saved post text, including
-posts awaiting review. Counts group capitalization and possessives, and exclude
-links, handles, and common filler. Hall of Claims tags filter entries within the
+Weekly recap leads with the latest reporting week and its data-through date.
+Weekly mean harm uses posts with numerical scores. The archive median links to
+the middle scored post, or the two middle posts for an even-sized sample.
+Other metrics link to up to three representative contributing posts where available.
+Themes count posts. Frequently mentioned political terms and names cover eight
+weeks of archived text, including posts awaiting review. The recap shows
+mentions and distinct posts, groups known singular and plural forms, and skips
+links, handles and common function words. Hall of Claims tags filter entries within the
 selected ranking. Previously on TruthSorta links exact recurring saved
 assertions, explicit negations, and closely related wording to earlier archive entries. These features
 reuse saved evidence and do not queue a review.
@@ -107,13 +111,13 @@ Browser tests intercept API requests with clearly labeled fixtures, exercise des
 - Score explanations, calculations, harm findings, limitations, fact-check reasoning and ranking reasons start collapsed. The score, verdict, short takeaway, original claim passages, citation links and evidence-gap notice remain visible. “Score breakdown” opens the explanation directly. Disclosure controls use keyboard/touch and make no API requests; reopening a review restores its concise defaults. Hover previews omit calculation paragraphs, and longer feed briefs show two lines with the full text in the review.
 
 - Home shows completed scored posts, including zero scores. Incoming posts are queued in the background, and an earlier saved score stays visible during a recheck.
-- Feed search searches loaded posts; bookmarks are saved in this browser.
+- Bookmarks have their own search and media selection. This browser stores the original post and the latest completed review that fits on the device. When the service is unavailable, Bookmarks displays the saved record and provides a retry.
 - Opening a thread retrieves the first 100 chronological comments through the unscored candidate API. Whole-message routine replies without attachments are skipped, using the shared catalog in `app/comment_policy.json`. Identified harmful comments appear highest harm first, with 10 visible initially; “Show more” reveals additional harmful matches. Counts disclose retrieval, exclusions, completion and failures. Unavailable reviews can be retried without displaying them as harm findings.
 - Hover a meter for a preview. Click, tap, or press Enter for the full explanation and cited sources. Escape closes dialogs and restores focus.
 - Review dialogs show the full original post in one scrolling body. Long text grows naturally instead of being clipped into a small nested scroll box; the close and recheck controls remain visible on desktop, mobile, and short screens.
 - The meter uses the `impact-v4` grading policy. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matched passages, and linked harm can add points. Minor errors are capped at five points. Successive distinct cited claims count at half the preceding weight. An eligible presidential post receives a separate 50% authority/potential-reach adjustment on identified risk. The original source check and citations are reused; actual audience size is unknown. Details expose all components, claim weights, evidence gaps, the grading date and any cap. The combined score has a single 100-point limit. The Critical band starts at 70 on the combined score. The detail view shows direct-content harm separately. These are product weights, not calibrated probabilities.
 - Unverified claims receive no falsehood penalty. Unverified claims or partial coverage produce an evidence-gap notice. Zero identified points with an evidence gap displays “Risk unresolved” instead of a green/minimal score.
-- “Regrade saved scores” in the methodology dialog and “Regrade saved score” in a review use cached evidence only. They never trigger model calls, searches or image analysis. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” remains the separate, explicit fresh-analysis action.
+- “Regrade saved score” in a review recalculates that item from its cached evidence. Missing saved evidence leaves the previous result visible with an unavailable notice. “Recheck sources” requests fresh analysis.
 - A pending/failed fact check labels the meter “Content only.” Failed rechecks retain the previous complete score, evidence, and matching breakdown together with a failure notice. Saved contextual-harm-v2 reviews persist without routine expiry and supply the evidence for impact-v4.
 - Completed reviews show their original check date. “Recheck sources” explicitly requests fresh work; ordinary navigation reuses saved results. Failed reviews have a retry control and never imply zero harm.
 - Contextual findings show exact passages or image evidence, targets, interpretation, certainty, citations, campaign scope and material limitations. Coded hate and dog-whistle interpretations require context; duplicate text alone is not proof of coordination, and falsehood alone is not deceptive intent.

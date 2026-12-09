@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, Highlighter, X } from 'lucide-react';
-import { safeUrl } from './api';
+import { Highlighter, X } from 'lucide-react';
 import { dismissOnBackdrop, useModal } from './useModal';
-import { claimExplanation, researchedVerdict } from './claimResearch';
+import { claimExplanation, claimVerdict } from './claimResearch';
+import { SourceList, SourceProvider, SourceRefs } from './ReviewSources';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { SearchDetails } from './SearchDetails';
 import { categoryKind, categoryName, highlightKinds, type Passage } from './passageAnnotations';
@@ -52,47 +52,40 @@ export function PassageProvider({ children }: { children: ReactNode }) {
     : <PassageDialog selection={active} onClose={close} />)}</PassageContext.Provider>;
 }
 
-function PassageSources({ urls, fact }: { urls: string[]; fact: FactReview }) {
-  const safe = [...new Set(urls)].filter(url => safeUrl(url));
-  if (!safe.length) return null;
-  return <div className="passage-sources">{safe.map(url => <a key={url} href={safeUrl(url)} target="_blank" rel="noreferrer"><ExternalLink size={13} aria-hidden="true" /><span>{fact.sources.find(s => s.url === url)?.title || new URL(url).hostname}</span></a>)}</div>;
-}
-
 function PassageBody({ selection }: { selection: PassageSelection }) {
   const { passage, fact, author, attribution } = selection;
   const contexts = [...new Set(passage.claims.map(c => c.context).filter((c): c is string => !!c && c !== passage.text))];
-  return <div className="passage-body">
+  return <SourceProvider fact={fact} selection={{claims: passage.claims.map(c => c.index), findings: passage.findings.map(f => f.index)}}><div className="passage-body">
     <div className="passage-type-list">{passage.signals.map(signal => <span key={signal.kind} className={`passage-kind kind-${signal.kind}`}>{highlightKinds[signal.kind].label}{signal.uncertain && signal.kind !== 'uncertain' ? ' · possible' : ''}</span>)}</div>
-    <div className="passage-attribution">{attribution || `Original wording${author ? ` · @${author}` : ''}`}</div>
-    <blockquote className="selected-passage"><span>{passage.text}</span></blockquote>
-    {!!contexts.length && <details className="passage-context"><summary>Preceding context</summary>{contexts.map(context => <blockquote key={context}>{context}</blockquote>)}</details>}
     {passage.findings.map(({finding, index}) => <section className="passage-finding" key={`finding-${index}`}>
       <div className="passage-finding-heading"><h3 className={`kind-${categoryKind(finding.category)}`}>{categoryName(finding.category)}</h3><span className={finding.status === 'possible' ? 'possible-finding' : ''}>{finding.status === 'possible' ? 'Possible interpretation' : 'Identified'} · {finding.confidence} confidence</span></div>
       {finding.target && <p className="passage-target"><strong>Target:</strong> {finding.target}</p>}
-      <p>{finding.explanation}</p>
+      <p>{finding.explanation}<SourceRefs urls={finding.source_urls} /></p>
       {finding.intent_evidence && <p><strong>Intent evidence:</strong> {finding.intent_evidence}</p>}
       {finding.campaign_scope && <p className="passage-caveat">{({mobilization_call: 'A call to mobilize harassment; participation is not established.', observed_repetition: 'Repeated text observed; coordination is not established.', documented_campaign: 'Campaign context is supported by the cited evidence.'})[finding.campaign_scope]}</p>}
-      <PassageSources urls={finding.source_urls} fact={fact} />
     </section>)}
     {passage.claims.map(({claim, index, points, research}) => {
       const explanation = claimExplanation(claim, research);
       return <section className="passage-claim" key={`claim-${index}`}>
-      <h3><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{researchedVerdict(claim.verdict, research)}</span></h3>
-      {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
+      <h3><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{claimVerdict(fact, index)}</span></h3>
       {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : <>
-        {explanation && <p>{explanation}</p>}
-        <PassageSources urls={claim.source_urls} fact={fact} />
+        <p>{explanation}<SourceRefs urls={claim.source_urls} /></p>
       </>}
+      {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
       <SearchDetails research={research} />
-      {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><PassageSources urls={[q.source_url]} fact={fact} /></figure>)}</details>}
+      {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><figcaption><SourceRefs urls={[q.source_url]} /></figcaption></figure>)}</details>}
     </section>; })}
+    <div className="passage-attribution">{attribution || `Original wording${author ? ` · @${author}` : ''}`}</div>
+    <blockquote className="selected-passage"><span>{passage.text}</span></blockquote>
+    {!!contexts.length && <details className="passage-context"><summary>Preceding context</summary>{contexts.map(context => <blockquote key={context}>{context}</blockquote>)}</details>}
+    <SourceList visible={Infinity} />
     <details className="passage-shading"><summary>How to read the color intensity</summary>
       {!!passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
       {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
       {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks a claim the sources could not settle.</p>}
     </details>
     <p className="passage-date">Saved review · {new Date(fact.checked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
-  </div>;
+  </div></SourceProvider>;
 }
 
 function PassagePreview({ selection, onClose, onEnter, onLeave, onOpen }: { selection: ActivePassage; onClose: () => void; onEnter: () => void; onLeave: () => void; onOpen: () => void }) {

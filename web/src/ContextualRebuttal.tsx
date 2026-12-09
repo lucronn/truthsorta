@@ -1,4 +1,4 @@
-import { safeUrl } from './text';
+import { SourceRefs } from './ReviewSources';
 import type { ContextFinding, ContextRebuttal } from './types';
 
 function statement(point: ContextFinding) {
@@ -7,13 +7,8 @@ function statement(point: ContextFinding) {
 
 export function ContextualRebuttal({ report }: { report: ContextRebuttal }) {
   const points = report.baseline ? [report.baseline, ...report.counter_context] : report.counter_context;
-  const sources = [...new Map(points.flatMap(point => {
-    const url = safeUrl(point.source_url);
-    return url ? [[url, point.title] as const] : [];
-  }))];
   function citation(point: ContextFinding) {
-    const index = sources.findIndex(([url]) => url === safeUrl(point.source_url));
-    return index >= 0 && <sup aria-label={`Source ${index + 1}`}>[{index + 1}]</sup>;
+    return <SourceRefs urls={[point.source_url]} />;
   }
   return <div className="contextual-rebuttal">
     <h4>Framing</h4><p>{report.framing}</p>
@@ -23,9 +18,6 @@ export function ContextualRebuttal({ report }: { report: ContextRebuttal }) {
         : <p>The cited records do not establish a comparable baseline for this passage.</p>}
       {report.counter_context.length > 0 && <ul>{report.counter_context.map(point =>
         <li key={point.topic}><strong>{point.topic}</strong>{' · '}{statement(point)}{citation(point)}</li>)}</ul>}
-      <h4>Sources</h4>
-      <ol className="context-sources">{sources.map(([url, title]) =>
-        <li key={url}><a href={url} target="_blank" rel="noreferrer">{title}</a></li>)}</ol>
     </>}
   </div>;
 }

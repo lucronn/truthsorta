@@ -129,5 +129,8 @@ test('the compact card and expanded teaching lead with the same contextual readi
   await expect(reading.getByRole('heading')).toHaveText('Giving a source a meaning it does not support');
   await expect(reading.getByText('World English Bible Classic')).toBeVisible();
   await expect(reading.locator('.christian-evidence blockquote')).toHaveText('The agency withdrew its climate science.');
-  await expect(reading.getByRole('link', {name: 'Evidence from the fact check'})).toHaveAttribute('href', source);
+  await reading.getByRole('button', {name: /Source \d+:/}).click();
+  const cited = page.getByRole('dialog').locator('a:focus');
+  await expect(cited).toHaveAttribute('href', source);
+  await expect(cited).toBeInViewport();
 });

@@ -7,5 +7,31 @@
     "ICE",
     "GDP",
     "NATO"
-  ]
+  ],
+  "function_words": [
+    "ABOUT", "AFTER", "ALL", "ALSO", "AND", "ANY", "ARE", "BECAUSE", "BEEN",
+    "BEFORE", "BEING", "BOTH", "BUT", "CAN", "COULD", "DID", "DOES", "DURING",
+    "EACH", "FOR", "FROM", "HAD", "HAS", "HAVE", "HER", "HERE", "HERS", "HIM",
+    "HIS", "HOW", "INTO", "ITS", "MAY", "MIGHT", "MORE", "MOST", "MUST", "NOR",
+    "NOT", "ONLY", "OTHER", "OUR", "OURS", "OUT", "OVER", "SHE", "SHOULD", "SOME",
+    "SUCH", "THAN", "THAT", "THE", "THEIR", "THEIRS", "THEM", "THEN", "THERE",
+    "THESE", "THEY", "THIS", "THOSE", "THROUGH", "UNDER", "UNTIL", "UPON", "WAS",
+    "WERE", "WHAT", "WHEN", "WHERE", "WHICH", "WHILE", "WHO", "WHOM", "WHOSE",
+    "WHY", "WILL", "WITH", "WITHIN", "WITHOUT", "WOULD", "YOU", "YOUR", "YOURS"
+  ],
+  "term_plurals": {
+    "asylums": "asylum", "ballots": "ballot", "benefits": "benefit", "borders": "border",
+    "cartels": "cartel", "ceasefires": "ceasefire", "communists": "communist",
+    "conservatives": "conservative", "convictions": "conviction", "courts": "court",
+    "democrats": "democrat", "demoncrats": "demoncrat", "diseases": "disease",
+    "dumocrats": "dumocrat", "elections": "election", "endorsements": "endorsement",
+    "hoaxes": "hoax", "hospitals": "hospital", "hostages": "hostage", "illegals": "illegal",
+    "immigrants": "immigrant", "invasions": "invasion", "jobs": "job", "judges": "judge",
+    "lawsuits": "lawsuit", "leftists": "leftist", "liberals": "liberal", "migrants": "migrant",
+    "opioids": "opioid", "overdoses": "overdose", "pardons": "pardon", "prices": "price",
+    "radicals": "radical", "refugees": "refugee", "republicans": "republican", "rinos": "rino",
+    "salaries": "salary", "sanctions": "sanction", "socialists": "socialist", "tariffs": "tariff",
+    "taxes": "tax", "terrorists": "terrorist", "vaccines": "vaccine", "voters": "voter",
+    "wages": "wage", "wars": "war"
+  }
 }

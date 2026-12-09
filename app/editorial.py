@@ -9,18 +9,20 @@ import json
 from pathlib import Path
 import re
 from statistics import median
+from textwrap import shorten
 import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from .cache import SCHEMA_VERSION
+from .comment_selection import routine_reply
 from .errors import ServiceError
 from .models import HARM_ORDINAL, HarmLevelName, PostItem
 from .review import compose_saved_review
 from .review_assertions import post_claim_indices, post_has_claim
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, matches_item, publication_key
+from .review_registry import ARCHIVED_POST, ReviewRegistry, input_key, is_trump_account, legacy_public_item, matches_item, publication_key
 
 
 class SavedPost(BaseModel):
@@ -28,7 +30,11 @@ class SavedPost(BaseModel):
     review: ItemReview
 
 
-FeedFilter = Literal["claims", "high_harm"]
+class SavedComment(SavedPost):
+    parent: PostItem
+
+
+FeedFilter = Literal["claims", "reviewed", "high_harm"]
 
 
 class SavedFeed(BaseModel):
@@ -43,11 +49,20 @@ class Callback(BaseModel):
     post_id: str
     posted_at: datetime
     relation: Relation
+    claim_excerpt: str | None = None
+
+
+class ExamplePost(BaseModel):
+    posted_at: datetime
+    excerpt: str
+    reviewed: bool
 
 
 class Pattern(BaseModel):
     label: str
     count: int
+    post_count: int | None = None
+    example_ids: list[str] = Field(default_factory=list)
 
 
 class Week(BaseModel):
@@ -58,11 +73,13 @@ class Week(BaseModel):
     average_harm: float | None = None
     themes: list[Pattern] = Field(default_factory=list)
     uppercase_words: list[Pattern] = Field(default_factory=list)
+    samples: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class WordUsage(BaseModel):
     text_posts: int
     terms: list[Pattern]
+    example_ids: list[str] = Field(default_factory=list)
 
 
 ClaimOutcome = Literal["supported", "mixed", "disputed", "unverifiable"]
@@ -80,6 +97,7 @@ class ArchiveStats(BaseModel):
         default_factory=lambda: dict.fromkeys(("supported", "mixed", "disputed", "unverifiable"), 0))
     oldest_post: datetime | None = None
     newest_post: datetime | None = None
+    samples: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class Editorial(BaseModel):
@@ -87,6 +105,7 @@ class Editorial(BaseModel):
     callbacks: dict[str, Callback]
     word_usage: WordUsage | None = None
     archive_stats: ArchiveStats = Field(default_factory=ArchiveStats)
+    examples: dict[str, ExamplePost] = Field(default_factory=dict)
 
 
 # The labels group visible subject matter. They do not infer intent or coordination.
@@ -110,7 +129,8 @@ WORD_URL = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 WORD_MENTION = re.compile(r"(?<!\w)@[\w.-]+")
 _WORD_POLICY = json.loads(Path(__file__).with_name("editorial_word_policy.json").read_text())
 AUTHOR_SIGNATURE = re.compile(_WORD_POLICY["signature"], re.IGNORECASE)
-EXCLUDED_CAPS = frozenset(_WORD_POLICY["excluded_caps"])
+EXCLUDED_CAPS = frozenset(_WORD_POLICY["excluded_caps"] + _WORD_POLICY["function_words"])
+TERM_PLURALS = _WORD_POLICY["term_plurals"]
 POST_WORDS = re.compile(r"(?<!\w)[^\W\d_]+(?:'[^\W\d_]+)*(?!\w)")
 ENDORSEMENT_MODIFIERS = re.compile(r"\b(?:complete\s+and\s+total|total\s+and\s+complete)\s+(?=endorsement\b)", re.I)
 WORD_FILLER = COMMON | frozenset("""
@@ -135,18 +155,25 @@ POLITICAL_TERMS = re.compile(
     r"liberals?|conservatives?|socialis[mt]s?|communis[mt]s?|maga|rinos?|gop|biden|obama|"
     r"clinton|harris|pelosi|schumer|congress|senate|congressional|impeach\w*|"
     r"migrants?|asylum|refugees?|citizenship|amnesty|sanctuary|invasions?|cartels?|"
-    r"welfare|benefits|obamacare|affordability|tax(?:es|ation)?|trade|deficit|"
-    r"recession|salaries|wages|manufacturing|fentanyl|opioids?|overdoses?|"
+    r"welfare|benefits?|obamacare|affordability|tax(?:es|ation)?|trade|deficit|"
+    r"recession|salar(?:y|ies)|wages?|manufacturing|fentanyl|opioids?|overdoses?|"
     r"fraud|corruption|hoax(?:es)?|rigged|weaponiz\w*|pardon\w*|"
     r"transgender|dei|woke|antifa|terroris(?:m|ts?)|hostages?|hamas|"
     r"ukraine|russia|china|israel|iran|gaza|venezuela|ice|doj|fbi|nato"
 )
 
 
+def _search_text(value: str) -> str:
+    # Treat curly quotes, hyphens and line breaks as word boundaries for literal text searches.
+    text = unicodedata.normalize("NFKC", value).casefold()
+    return " ".join(re.findall(r"[^\W_]+", text))
+
+
 def _records(store: ReviewRegistry, item_id: str | None = None, *,
-             max_id: str | None = None, feed_filter: FeedFilter | None = None):
-    # Read only post rows and perform alias lookup on the same snapshot as the inputs.
-    where = "o.item_id=?" if item_id is not None else "json_extract(o.input_json,'$.item_type')='post'"
+             max_id: str | None = None, feed_filter: FeedFilter | None = None,
+             parent_id: str | None = None, query: str = "", media: bool = False):
+    # Resolve the display and review bindings together, including legacy aliases.
+    where = "o.item_id=?" if item_id is not None else ARCHIVED_POST.format(column="o.input_json")
     parameters = [item_id] if item_id is not None else []
     if max_id is not None:
         where += " AND (length(o.item_id),o.item_id)<(length(?),?)"
@@ -154,6 +181,15 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
     order = "ORDER BY length(o.item_id) DESC,o.item_id DESC" if feed_filter else ""
     with store._connection() as db:
         db.execute("BEGIN")
+        if query:
+            # Narrow text-only candidates before fetching potentially large saved evidence blobs.
+            # Media candidates are checked below against their validated screenshot transcripts.
+            db.create_function("archive_search_text", 1, lambda value: _search_text(value or ""), deterministic=True)
+            where += """ AND (instr(archive_search_text(json_extract(o.input_json,'$.text')),?) > 0
+                OR json_extract(o.input_json,'$.media_present')=1
+                OR json_array_length(o.input_json,'$.image_urls')>0
+                OR CASE WHEN json_valid(d.payload) THEN json_array_length(d.payload,'$.media_attachments') END>0)"""
+            parameters.append(query)
         rows = db.execute(f"""SELECT o.item_id,o.input_json,
             b.input_key AS bound_input,b.result_key,
             d.input_key AS display_input,d.payload AS display_json,
@@ -165,13 +201,21 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
         for row in rows:
             try:
                 body = ReviewRequest.model_validate_json(row["input_json"])
-                if body.item_type != "post" or body.item_id != row["item_id"]:
+                if body.item_id != row["item_id"] or body.item_type != ("comment" if parent_id else "post"):
+                    continue
+                if parent_id is not None and body.post_id != parent_id:
                     continue
                 item = legacy_public_item(body)
                 digest = input_key(body)
                 if row["display_input"] == digest and row["display_json"]:
                     item = PostItem.model_validate_json(row["display_json"])
-                if not is_trump_account(item):
+                if parent_id is None and not is_trump_account(item):
+                    continue
+                has_media = bool(item.media_attachments or body.media_present or body.image_urls)
+                if media and not has_media:
+                    continue
+                matches_text = not query or query in _search_text(item.content_text)
+                if not matches_text and not has_media:
                     continue
             except (ValidationError, ValueError, TypeError):
                 continue
@@ -191,6 +235,10 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
                 ) else None
                 if fact and not matches_item(body, fact):
                     fact = None
+                if not matches_text and not (fact and any(
+                    query in _search_text(transcript.text) for transcript in fact.screenshot_transcripts
+                )):
+                    continue
                 if feed_filter == "claims" and (not fact or not post_has_claim(body, fact)):
                     continue
                 review = compose_saved_review(body, fact, persist_grade=False) if fact else None
@@ -199,24 +247,48 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
             yield item, review, body
 
 
+def _reader_item(item: PostItem) -> PostItem:
+    return item.model_copy(update={"raw": None, "content_html": ""})
+
+
 def saved_archive_post(item_id: str, store: ReviewRegistry | None = None) -> SavedPost:
     for item, review, _ in _records(store or ReviewRegistry(), item_id):
         if review and review.publishable:
-            return SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review)
+            return SavedPost(item=_reader_item(item), review=review)
     raise ServiceError("post_not_found")
 
 
+def saved_archive_comment(post_id: str, comment_id: str, store: ReviewRegistry | None = None) -> SavedComment:
+    store = store or ReviewRegistry()
+    parent = next((item for item, _, _ in _records(store, post_id)), None)
+    if parent is not None:
+        for item, review, body in _records(store, comment_id, parent_id=post_id):
+            if (review and review.publishable and review.disposition == "show"
+                    and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls))):
+                return SavedComment(item=_reader_item(item), parent=_reader_item(parent), review=review)
+    raise ServiceError("comment_not_found")
+
+
 def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None = None,
-                         store: ReviewRegistry | None = None) -> SavedFeed:
+                         store: ReviewRegistry | None = None, *, q: str = "", media: bool = False,
+                         scored: bool = False) -> SavedFeed:
     items = []
-    for item, review, _ in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter):
+    query = _search_text(q)
+    if q.strip() and not query:
+        return SavedFeed(items=[])
+    for item, review, _ in _records(store or ReviewRegistry(), max_id=max_id, feed_filter=feed_filter,
+                                    query=query, media=media):
         if not review or not review.publishable:
             continue
-        if feed_filter == "high_harm" and (not review.has_scored_evidence or review.harm.level not in {"high", "critical"}):
+        if (scored or feed_filter == "high_harm") and not review.has_scored_evidence:
+            continue
+        if scored and review.harm.score == 0 and len(item.media_attachments) > review.fact_check.images_included:
+            continue
+        if feed_filter == "high_harm" and review.harm.level not in {"high", "critical"}:
             continue
         if len(items) == limit:
             return SavedFeed(items=items, next_cursor=items[-1].item.id)
-        items.append(SavedPost(item=item.model_copy(update={"raw": None, "content_html": ""}), review=review))
+        items.append(SavedPost(item=_reader_item(item), review=review))
     return SavedFeed(items=items)
 
 
@@ -245,18 +317,48 @@ def _themes(item: PostItem, fact: FactReview) -> Counter:
     return Counter(label for label, pattern in THEMES.items() if pattern.search(text))
 
 
-def _patterns(counts: Counter, limit: int = 8) -> list[Pattern]:
-    return [Pattern(label=label, count=count) for label, count in
-            sorted(counts.items(), key=lambda entry: (-entry[1], entry[0])) if count > 1][:limit]
+EXAMPLE_LIMIT = 3
 
 
-def _word_usage(texts: Iterable[str]) -> WordUsage:
-    counts, name_posts = Counter(), Counter()
+def _add_example(examples: list[str], post_id: str) -> None:
+    if len(examples) < EXAMPLE_LIMIT and post_id not in examples:
+        examples.append(post_id)
+
+
+class PatternCounts:
+    def __init__(self):
+        self.mentions = Counter()
+        self.post_counts = Counter()
+        self.examples: dict[str, list[str]] = {}
+
+    def add_post(self, post_id: str, mentions: Counter) -> None:
+        self.mentions.update(mentions)
+        self.post_counts.update(mentions.keys())
+        for term in mentions:
+            _add_example(self.examples.setdefault(term, []), post_id)
+
+    def top(self, limit: int = 8, *, labels: dict[str, str] | None = None) -> list[Pattern]:
+        ranked = [
+            Pattern(label=labels[term] if labels else term, count=count,
+                    post_count=self.post_counts[term], example_ids=self.examples[term])
+            for term, count in self.mentions.items() if count > 1 and (labels is None or term in labels)
+        ]
+        return sorted(ranked, key=lambda row: (-row.count, row.label))[:limit]
+
+
+def _word_usage(posts: Iterable[PostItem]) -> WordUsage:
+    totals, name_posts = PatternCounts(), Counter()
+    labels: dict[str, str] = {}
+    example_ids = []
     text_posts = 0
-    for text in texts:
-        text = ENDORSEMENT_MODIFIERS.sub("", _word_text(text))
+    for post in posts:
+        text = ENDORSEMENT_MODIFIERS.sub("", _word_text(post.content_text))
         words = list(POST_WORDS.finditer(text))
-        text_posts += bool(words)
+        if not words:
+            continue
+        text_posts += 1
+        _add_example(example_ids, post.id)
+        mentions = Counter()
         names, previous_end = set(), 0
         for match in words:
             raw = match.group()
@@ -266,18 +368,21 @@ def _word_usage(texts: Iterable[str]) -> WordUsage:
             previous_end = match.end()
             if word in WORD_FILLER or len(word) < 3 or "'" in word:
                 continue
-            counts[word] += 1
+            term = TERM_PLURALS.get(word, word)
+            if term not in labels or word == term:
+                labels[term] = word
+            mentions[term] += 1
             if within_sentence and raw[0].isupper() and raw[1:].islower():
-                names.add(word)
+                names.add(term)
+        totals.add_post(post.id, mentions)
         name_posts.update(names)
-    important = Counter({word: count for word, count in counts.items() if count > 1 and (
-        POLITICAL_TERMS.fullmatch(word) or name_posts[word] >= 2
-        or any(theme.fullmatch(word) for theme in THEMES.values())
-    )})
-    return WordUsage(text_posts=text_posts, terms=_patterns(important, limit=12))
+    important = {term: label for term, label in labels.items() if
+                 POLITICAL_TERMS.fullmatch(term) or name_posts[term] >= 2 or
+                 any(theme.fullmatch(term) for theme in THEMES.values())}
+    return WordUsage(text_posts=text_posts, terms=totals.top(12, labels=important), example_ids=example_ids)
 
 
-def _assertions(fact: FactReview) -> dict[tuple[str, ...], str | None]:
+def _assertions(fact: FactReview) -> dict[tuple[str, ...], tuple[str | None, str]]:
     assertions = {}
     for claim in fact.claims:
         if claim.verdict in {"opinion", "satire"}:
@@ -286,9 +391,9 @@ def _assertions(fact: FactReview) -> dict[tuple[str, ...], str | None]:
         if len(set(tokens) - COMMON) < 4 or len(tokens) < 6:
             continue
         verdict = claim.verdict if fact.sources_checked and claim.source_urls else None
-        if tokens in assertions and assertions[tokens] != verdict:
+        if tokens in assertions and assertions[tokens][0] != verdict:
             verdict = None
-        assertions[tokens] = verdict
+        assertions[tokens] = verdict, shorten(claim.claim, width=160, placeholder="…")
     return assertions
 
 
@@ -322,19 +427,28 @@ def _similar_claim(newer: tuple[str, ...], earlier: tuple[str, ...]) -> bool:
 
 def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
     dated = []
-    archive = ArchiveStats()
-    archive_scores = []
     for item, review, body in _records(store or ReviewRegistry()):
         posted = _post_date(item)
-        if not posted:
+        if posted:
+            dated.append((posted, item, review if review and review.publishable else None, body))
+    if not dated:
+        return Editorial(weeks=[], callbacks={})
+    dated.sort(key=lambda entry: (entry[0], int(entry[1].id)), reverse=True)
+
+    archive = ArchiveStats(observed_posts=len(dated), newest_post=dated[0][0], oldest_post=dated[-1][0])
+    archive_scores = []
+    for _, item, review, body in dated:
+        _add_example(archive.samples.setdefault("observed", []), item.id)
+        if not review:
             continue
-        dated.append((posted, item, review))
-        if not review or not review.publishable:
-            continue
+        _add_example(archive.samples.setdefault("reviewed", []), item.id)
         archive.reviewed_posts += 1
         if review.has_scored_evidence:
-            archive_scores.append(review.harm.score)
-            archive.harm_levels[review.harm.level] += 1
+            level = review.harm.level
+            archive_scores.append((review.harm.score, item.id))
+            archive.harm_levels[level] += 1
+            _add_example(archive.samples.setdefault("scored", []), item.id)
+            _add_example(archive.samples.setdefault(level, []), item.id)
         if review.has_post_claim:
             fact = review.fact_check
             outcomes = [fact.claims[i].verdict for i in post_claim_indices(body, fact)
@@ -342,75 +456,97 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
                         (fact.sources_checked and fact.verification_method == "web_sources" and fact.claims[i].source_urls)]
             archive.posts_with_claims += bool(outcomes)
             archive.posts_with_disputed_claims += "disputed" in outcomes
+            if outcomes:
+                _add_example(archive.samples.setdefault("claims", []), item.id)
             for outcome in outcomes:
                 archive.claim_verdicts[outcome] += 1
-    if not dated:
-        return Editorial(weeks=[], callbacks={})
+            for outcome in set(outcomes):
+                _add_example(archive.samples.setdefault(outcome, []), item.id)
 
-    archive.observed_posts = len(dated)
     archive.scored_posts = len(archive_scores)
-    archive.median_harm = median(archive_scores) if archive_scores else None
-    archive.oldest_post = min(entry[0] for entry in dated)
-    archive.newest_post = max(entry[0] for entry in dated)
+    if archive_scores:
+        archive_scores.sort()
+        middle = len(archive_scores) // 2
+        middle_posts = archive_scores[(len(archive_scores) - 1) // 2:middle + 1]
+        archive.median_harm = median(score for score, _ in middle_posts)
+        archive.samples["median"] = [post_id for _, post_id in middle_posts]
     latest = archive.newest_post.date()
     monday = latest - timedelta(days=latest.weekday())
     weeks = {monday - timedelta(weeks=i): [] for i in range(8)}
-    seen: dict[tuple[str, ...], dict[tuple[bool, str | None], tuple[datetime, str]]] = {}
+    seen: dict[tuple[str, ...], dict[tuple[bool, str | None], tuple[datetime, str, str]]] = {}
     similar = {}
     callbacks = {}
-    for posted, item, review in sorted(dated, key=lambda entry: (entry[0], int(entry[1].id))):
+    for posted, item, review, _ in reversed(dated):
         week = posted.date() - timedelta(days=posted.weekday())
         if week in weeks:
             weeks[week].append((item, review))
-        if not review or not review.publishable:
+        if not review:
             continue
-        candidates: list[tuple[int, datetime, str, Relation]] = []
+        candidates: list[tuple[int, datetime, str, Relation, str]] = []
         comparisons = []
-        for tokens, verdict in _assertions(review.fact_check).items():
+        for tokens, (verdict, excerpt) in _assertions(review.fact_check).items():
             base, negative = _polarity(tokens)
             history = seen.setdefault(base, {})
-            for (was_negative, earlier_verdict), (earlier, earlier_id) in history.items():
+            for (was_negative, earlier_verdict), (earlier, earlier_id, earlier_claim) in history.items():
                 if earlier < posted:
                     if negative != was_negative:
-                        candidates.append((3, earlier, earlier_id, "opposing_assertions"))
+                        candidates.append((3, earlier, earlier_id, "opposing_assertions", earlier_claim))
                     elif {verdict, earlier_verdict} == {"supported", "disputed"}:
-                        candidates.append((2, earlier, earlier_id, "opposing_verdicts"))
+                        candidates.append((2, earlier, earlier_id, "opposing_verdicts", earlier_claim))
                     else:
-                        candidates.append((1, earlier, earlier_id, "repeated_claim"))
-            history[negative, verdict] = posted, item.id
+                        candidates.append((1, earlier, earlier_id, "repeated_claim", earlier_claim))
+            history[negative, verdict] = posted, item.id, excerpt
             key = _similar_key(tokens)
             if key:
-                comparisons.append((key, tokens))
+                comparisons.append((key, tokens, excerpt))
         find_similar = not candidates
-        for key, tokens in comparisons:
+        for key, tokens, excerpt in comparisons:
             bucket = similar.setdefault(key, {})
             if find_similar:
-                for previous, (earlier, earlier_id) in reversed(bucket.items()):
+                for previous, (earlier, earlier_id, earlier_claim) in reversed(bucket.items()):
                     if earlier < posted and _similar_claim(tokens, previous):
-                        candidates.append((0, earlier, earlier_id, "related_claim"))
+                        candidates.append((0, earlier, earlier_id, "related_claim", earlier_claim))
                         break
             bucket.pop(tokens, None)
-            bucket[tokens] = posted, item.id
+            bucket[tokens] = posted, item.id, excerpt
             if len(bucket) > 24:
                 del bucket[next(iter(bucket))]
         if candidates:
-            _, earlier, earlier_id, relation = max(candidates)
-            callbacks[item.id] = Callback(post_id=earlier_id, posted_at=earlier, relation=relation)
+            _, earlier, earlier_id, relation, excerpt = max(candidates)
+            callbacks[item.id] = Callback(post_id=earlier_id, posted_at=earlier, relation=relation, claim_excerpt=excerpt)
 
     result = []
     for week, items in weeks.items():
         scores = []
         reviewed = 0
-        themes, words = Counter(), Counter()
-        for item, review in items:
-            if review and review.publishable:
+        themes, words = PatternCounts(), PatternCounts()
+        samples = {}
+        for item, review in reversed(items):
+            _add_example(samples.setdefault("observed", []), item.id)
+            if review:
+                _add_example(samples.setdefault("reviewed", []), item.id)
                 reviewed += 1
                 if review.has_scored_evidence:
                     scores.append(review.harm.score)
-                themes.update(_themes(item, review.fact_check))
-                words.update(_words(item.content_text))
+                    _add_example(samples.setdefault("scored", []), item.id)
+                themes.add_post(item.id, _themes(item, review.fact_check))
+                words.add_post(item.id, _words(item.content_text))
         result.append(Week(starts_on=week, observed=len(items), reviewed=reviewed, scored=len(scores),
                            average_harm=round(sum(scores) / len(scores), 1) if scores else None,
-                           themes=_patterns(themes), uppercase_words=_patterns(words)))
-    usage = _word_usage(item.content_text for items in weeks.values() for item, _ in items)
-    return Editorial(weeks=result, callbacks=callbacks, word_usage=usage, archive_stats=archive)
+                           themes=themes.top(), uppercase_words=words.top(), samples=samples))
+    usage = _word_usage(item for items in weeks.values() for item, _ in reversed(items))
+
+    # Send each example's public text once, even if it contributes to several different metrics.
+    example_ids = set(usage.example_ids)
+    for samples in [archive.samples, *(week.samples for week in result)]:
+        for ids in samples.values():
+            example_ids.update(ids)
+    for patterns in [usage.terms, *(week.themes + week.uppercase_words for week in result)]:
+        for pattern in patterns:
+            example_ids.update(pattern.example_ids)
+    examples = {
+        item.id: ExamplePost(posted_at=posted, reviewed=bool(review),
+                             excerpt=shorten(item.content_text, width=120, placeholder="…"))
+        for posted, item, review, _ in dated if item.id in example_ids
+    }
+    return Editorial(weeks=result, callbacks=callbacks, word_usage=usage, archive_stats=archive, examples=examples)

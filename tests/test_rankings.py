@@ -101,6 +101,16 @@ def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
     assert all(row.review.fact_check.cached for row in rows)
 
 
+def test_saturated_harm_scores_use_risk_then_highest_numeric_id():
+    store = ReviewRegistry()
+    for post_id, verdict in [(18, "disputed"), (19, "disputed"), (100, "supported")]:
+        save(store, item(post_id), score=100, verdict=verdict)
+    rows = saved_rankings(store).harmful_posts
+    assert [row.review.harm.score for row in rows] == [100, 100, 100]
+    assert [row.item.id for row in rows] == ["19", "18", "100"]
+    assert rows[0].factuality_points == rows[1].factuality_points > rows[2].factuality_points
+
+
 def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_order():
     store = ReviewRegistry()
     first, second, third = [item(id) for id in (1, 2, 3)]

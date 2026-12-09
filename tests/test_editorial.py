@@ -38,6 +38,7 @@ def test_archive_recaps_keep_missing_scores_separate_and_preserve_public_records
     assert [(x.label, x.count) for x in third.themes] == [("Economy", 2)]
     assert [(x.label, x.count) for x in third.uppercase_words] == [("JOBS", 2)]
     assert data.callbacks["101"].post_id == data.callbacks["102"].post_id == "100"
+    assert data.callbacks["102"].claim_excerpt == assertion
     assert data.callbacks["102"].relation == "opposing_verdicts"
     assert "201" not in data.callbacks and "202" not in data.callbacks
     post = saved_archive_post("100", store)
@@ -94,6 +95,32 @@ def test_names_and_formal_signatures_never_enter_word_or_uppercase_frequencies()
     assert {p.label: p.count for p in data.word_usage.terms} == {"biden": 8, "tariffs": 8}
     assert {p.label: p.count for p in data.weeks[0].uppercase_words} == {"BIDEN": 8, "TARIFFS": 8}
     assert saved_archive_post("800", store).item.content_text == posts[0]
+
+
+def test_recap_examples_preserve_membership_and_count_normalized_mentions_once_per_post():
+    store = ReviewRegistry()
+    save(store, item(901, text="THE tax and taxes, AND THE TAX. The taxpayer asked about taxation."), verdict="supported", score=0)
+    save(store, item(902, text="AND THE TAX, TAX and Harris. Harris spoke again."), verdict="disputed", score=50)
+    unreviewed = item(903, text="The taxes will change. No taxes on this receipt.")
+    store.observe([observed_input(unreviewed)], [unreviewed])
+    other = item(904, text="Biden spoke to Harris about taxidermy.")
+    save(store, other, verdict="unverifiable", score=0)
+
+    data = saved_editorial(store)
+    terms = {p.label: p for p in data.word_usage.terms}
+    tax = terms["tax"]
+    assert (tax.count, tax.post_count, set(tax.example_ids)) == (7, 3, {"901", "902", "903"})
+    assert not ({"taxes", "taxpayer", "taxation", "taxidermy"} & terms.keys())
+    assert "harris" in terms and "harri" not in terms
+    caps = {p.label: p for p in data.weeks[0].uppercase_words}
+    assert (caps["TAX"].count, caps["TAX"].post_count) == (3, 2)
+    assert not ({"THE", "AND"} & caps.keys())
+    assert data.examples["903"].reviewed is False
+    assert all(data.examples[id].reviewed for id in ("901", "902", "904"))
+    assert set(data.weeks[0].samples["scored"]) == {"901", "902"}
+    assert data.archive_stats.samples["disputed"] == ["902"]
+    assert data.archive_stats.samples["unverifiable"] == ["904"]
+    assert set(data.archive_stats.samples["median"]) == {"901", "902"}
 
 
 def test_all_archive_metric_denominators_include_scored_zero_and_exclude_unfinished_reviews():
@@ -165,6 +192,7 @@ def test_archive_links_explicit_opposite_assertions_without_guessing_about_numbe
     data = saved_editorial(store)
     assert data.callbacks["121"].post_id == "120"
     assert data.callbacks["121"].relation == "opposing_assertions"
+    assert data.callbacks["121"].claim_excerpt == "The election results were certified on Tuesday."
     assert "122" not in data.callbacks
 
 
@@ -179,6 +207,7 @@ def test_similar_claims_link_with_a_distinct_label_and_keep_numeric_anchors():
     data = saved_editorial(store)
     assert data.callbacks["131"].post_id == "130"
     assert data.callbacks["131"].relation == "related_claim"
+    assert data.callbacks["131"].claim_excerpt == earlier
     assert "132" not in data.callbacks
 
 
