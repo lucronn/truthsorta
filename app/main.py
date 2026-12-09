@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -42,6 +43,7 @@ from .review_registry import ReviewRegistry, observed_input
 from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchState
 from .review_models import ItemReview, ReviewRequest
 from .rankings import Rankings, saved_rankings
+from .ranking_snapshot import RankingSnapshot
 from .session import get_access_token, session_status
 from .settings import get_settings, get_review_candidates, get_review_settings, get_openai_review_fallback
 from .truth_client import Descendants, TruthClient, TruthClientError
@@ -274,13 +276,22 @@ def create_app() -> FastAPI:
     cfg = get_settings()
     reader_path = os.environ.get("TRUTH_READER_DIR")
     reader = Path(reader_path).resolve() if reader_path and not cfg.relay_base else None
+    hall = RankingSnapshot(lambda: _local(saved_rankings))
+
     @asynccontextmanager
     async def lifespan(app):
         workers = ReviewWorkers()
         if not get_settings().relay_base:
             workers.start()
-        yield
-        workers.stop()
+        warmer = asyncio.create_task(hall.maintain()) if reader else None
+        try:
+            yield
+        finally:
+            if warmer:
+                warmer.cancel()
+                with suppress(asyncio.CancelledError):
+                    await warmer
+            workers.stop()
 
     app = FastAPI(title="TruthSorta API", version="0.5.0", lifespan=lifespan,
                   description=DESCRIPTION, openapi_tags=TAGS)
@@ -330,10 +341,10 @@ def create_app() -> FastAPI:
         return await _local(_feed, limit, max_id)
 
     @app.get("/rankings", response_model=Rankings, tags=["Rankings and statistics"])
-    async def rankings(request: Request):
+    async def rankings(request: Request, refresh: bool = False):
         if get_settings().relay_base:
             return await _relay(request)
-        return await _local(saved_rankings)
+        return await hall.read(refresh=refresh)
 
     @app.get("/editorial", response_model=Editorial, tags=["Rankings and statistics"])
     async def editorial(request: Request):
