@@ -101,8 +101,8 @@ function PassageText({ passage, text, fact, author, attribution }: {
   if (!marked) return <>{content}</>;
   return <span className={`passage-pill${uncertain ? ' uncertain-passage' : ''}`} data-testid="passage-pill" style={style}>{content}</span>;
 }
-export function Media({ post, entry, hideHighlights = false, hideAnnotationNotes = false }: {
-  post: Post; entry?: ReviewEntry; hideHighlights?: boolean; hideAnnotationNotes?: boolean;
+export function Media({ post, entry, hideAnnotationNotes = false }: {
+  post: Post; entry?: ReviewEntry; hideAnnotationNotes?: boolean;
 }) {
   const transcripts = entry?.result?.fact_check?.screenshot_transcripts || [];
   const positions = transcripts.length ? numberedImages(post) : [];
@@ -115,7 +115,7 @@ export function Media({ post, entry, hideHighlights = false, hideAnnotationNotes
       {description && <p className="attachment-description">{description}</p>}
       {blocks.map((transcript, i) => <section className="screenshot-transcript" key={i} aria-label={screenshotAttribution(transcript)}>
         <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
-        <TextContent text={transcript.text} entry={hideHighlights ? undefined : entry} screenshot={transcript}
+        <TextContent text={transcript.text} entry={entry} screenshot={transcript}
           imageNumber={count > 1 ? number : undefined} hideAnnotationNotes={hideAnnotationNotes} asQuote />
       </section>)}
     </details>;

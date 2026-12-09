@@ -42,14 +42,18 @@ filter and media selection in the URL. At desktop widths, review
 notes sit beside the post. A media-only card with a completed zero score and
 no claim, identified finding, or teaching uses one badge to open the review.
 
-Guess the Score puts eligible posts first and groups reviews without a round.
-The game conceals review details and highlights until reveal. The slider
-uses Minimal, Low, Moderate, High, and Critical. The first guess per browser
-and post contributes to the public distribution, shown after reveal. Revealing
-without guessing leaves the totals alone. A browser identifier is stored
-locally and the relay retains a post-specific digest. Share as image exports the
-complete wording and source from post and comment cards. Revealed reviews add
-their saved findings. Short cards download as a PNG. Longer cards share as
+Each reviewed post or reply lets readers rate its harm in one tap. The choices
+are None, Low, Moderate and High. High includes the most severe harm. The four
+counts and the total reflect one current rating per browser and item. Choosing
+another level moves that rating. The feed, bookmarks, threads, Hall of Claims
+and archive show the same counts and the browser’s current choice.
+
+The reader creates a random local identifier on the first vote. The relay stores
+an item-specific digest. Clearing browser storage starts a new identity.
+Earlier five-level predictions keep their separate history. Editorial scores
+and evidence remain visible while readers rate. Share as image exports the
+complete wording, source and available review findings from post and comment
+cards. Short cards download as a PNG. Longer cards share as
 numbered portrait PNGs in reading order, with a single ZIP download when the
 browser cannot share files directly.
 

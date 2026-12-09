@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
-import { mockAPI, posts, review } from './fixtures';
+import { fixtureComment, mockAPI, posts, review } from './fixtures';
 import { expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import type { ChristianObservation, RankingEntry, Rankings } from '../src/types';
@@ -21,6 +21,42 @@ async function openArchivedReview(page: Page, {item, review}: RankingEntry) {
   await page.goto(`/#post-${item.id}`);
   await page.getByTestId('post-card').getByRole('button', {name: 'Review & sources'}).click();
 }
+
+test('a post and its reply keep independent community ratings across the Hall, thread, bookmarks and archive', async ({page}) => {
+  const stats = await mockAPI(page, {savedReads: true, partial: true});
+  const rankings = fixture();
+  const post = posts[0];
+  const reply = fixtureComment(0);
+  const replyReview = review(reply.content_text);
+  Object.assign(rankings.commenters[0], {item: reply, review: replyReview});
+  await page.route('**/api/rankings', route => route.fulfill({json: rankings}));
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item: post, review: review(post.content_text)}}));
+  await page.route('**/api/editorial/posts/501/comments/800', route => route.fulfill({json: {item: reply, parent: post, review: replyReview}}));
+  const ratings = (selector: string) => page.locator(selector).getByRole('group', {name: 'Community harm rating'}).first();
+  await page.goto('/#hall-of-claims');
+  await ratings('#ranked-item-501').getByRole('button', {name: 'Moderate'}).click();
+  await expect(ratings('#ranked-item-501')).toContainText('1 community rating · You chose Moderate');
+  await page.getByRole('link', {name: 'Home', exact: true}).click();
+  const home = page.locator('#post-501');
+  await expect(ratings('#post-501').getByRole('button', {name: 'Moderate'})).toHaveAttribute('aria-pressed', 'true');
+  await home.getByRole('button', {name: 'Bookmark post'}).click();
+  await home.getByRole('button', {name: 'Show first 100 comments'}).click();
+  await ratings('#comment-800').getByRole('button', {name: 'High'}).click();
+  await expect(ratings('#comment-800')).toContainText('1 community rating · You chose High');
+  await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
+  await expect(ratings('#post-501')).toContainText('1 community rating · You chose Moderate');
+  await ratings('#post-501').getByRole('button', {name: 'Low'}).click();
+  await expect(ratings('#post-501')).toContainText('1 community rating · You chose Low');
+  await page.goto('/#post-501');
+  await page.reload();
+  await expect(ratings('#post-501')).toContainText('1 community rating · You chose Low');
+  await page.goto('/#post-501/comment-800');
+  await expect(ratings('#comment-800')).toContainText('1 community rating · You chose High');
+  await page.getByRole('link', {name: 'Hall of Claims', exact: true}).click();
+  await page.getByRole('tab', {name: 'Commenters'}).click();
+  await expect(ratings('#ranked-item-800')).toContainText('1 community rating · You chose High');
+  expect(stats.ratingSubmissions.map(vote => vote.itemID)).toEqual(['501', '800', '501']);
+});
 
 test('Hall shares its filtered tab, explains tied scores and jumps to a stable phone rank', async ({page}) => {
   await mockAPI(page);

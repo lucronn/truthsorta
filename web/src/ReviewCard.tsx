@@ -2,9 +2,11 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
+import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { shareReceipt } from './receipt';
 import { reviewUrl } from './readerLinks';
+import { completedReview } from './reviewStatus';
 import type { ReviewSection } from './Assessment';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
@@ -43,8 +45,8 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkL
   </div>;
 }
 
-export function CardOriginal({ item, entry, kind, hideHighlights = false }: {
-  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment'; hideHighlights?: boolean;
+export function CardOriginal({ item, entry, kind }: {
+  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment';
 }) {
   const hasText = !!cleanText(item.content_text).trim();
   if (!hasText && !item.media_attachments?.some(attachment => safeUrl(attachment.url) || safeUrl(attachment.preview_url))
@@ -53,10 +55,10 @@ export function CardOriginal({ item, entry, kind, hideHighlights = false }: {
   }
   return <>
     {hasText && <div className="rank-comment-copy" role="group" aria-label={`Original ${kind}`} data-testid="card-original">
-      <TextContent text={item.content_text} entry={hideHighlights ? undefined : entry}
+      <TextContent text={item.content_text} entry={entry}
         author={item.account.acct || item.account.username} hideAnnotationNotes />
     </div>}
-    <Media post={item} entry={entry} hideHighlights={hideHighlights} hideAnnotationNotes />
+    <Media post={item} entry={entry} hideAnnotationNotes />
   </>;
 }
 
@@ -92,6 +94,7 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
   const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
     {review && <CardTeaching review={review} />}
+    {completedReview(review) && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
     <div className="rank-card-footer">
       {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>Review &amp; sources</button>}
       {href && <CopyReviewLink href={href} />}

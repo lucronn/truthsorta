@@ -12,6 +12,7 @@ import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
 import { Engagement, RankingDetails, ReviewAttachments, ReviewTargets } from './ReviewContext';
 import { SearchDetails } from './SearchDetails';
+import { SecondAnalysis } from './SecondAnalysis';
 import { SourceProvider, SourceRefs } from './ReviewSources';
 import { numberedImages } from './reviewImages';
 import { cleanText } from './text';
@@ -303,6 +304,7 @@ export function ReviewDialog({ item, parent, entry, rankingContext, callback, se
       <section aria-label="Review at a glance"><ActualTruth post={item} entry={entry} /></section>
       {hasFacts && <nav className="review-jumps" aria-label="Review sections"><button onClick={() => showSection('facts')}>
         Claims and sources <span>{claimCount}</span></button>{harm && <button onClick={() => showSection('harm')}>{scored ? 'Score breakdown' : 'Assessment limits'}</button>}</nav>}
+      {(!comment || parent) && <SecondAnalysis key={`${fact?.checked_at}/${review?.harm_composition?.graded_at}`} item={item} parent={parent} />}
       {harm && <section id="review-harm" className={`harm-detail level-${scored ? harm.level : 'pending'}`} aria-label="Detailed harm score" tabIndex={-1}>
         <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} /> {scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>{scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
         {scored && <Meter harm={harm} large />}
