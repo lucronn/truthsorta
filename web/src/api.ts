@@ -40,7 +40,7 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
 export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
-export const fetchRankings = () => request<Rankings>('/rankings');
+export const fetchRankings = (refresh = false) => request<Rankings>(refresh ? '/rankings?refresh=true' : '/rankings');
 export const fetchEditorial = () => request<EditorialSnapshot>('/editorial');
 export function fetchArchivedFeed(filter: ArchiveFilter, query: string, media: boolean, cursor?: string) {
   const params = new URLSearchParams({filter});

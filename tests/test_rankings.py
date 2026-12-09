@@ -1,12 +1,15 @@
+import asyncio
 import json
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from conftest import seed_historical_result
 from app.models import PostItem
-from app.rankings import saved_rankings
+from app.rankings import Rankings, saved_rankings
+from app.ranking_snapshot import RankingSnapshot
 from app.review_models import FactReview
 from app.review_registry import ReviewRegistry, observed_input
 from test_api import install_relay
@@ -174,6 +177,45 @@ def test_alias_only_and_invalid_result_accounted_for():
     result = saved_rankings(store)
     assert [e.item.id for e in result.harmful_posts] == ["1"]
     assert result.coverage.excluded_reviews == 1
+
+
+def test_slow_ranking_refresh_is_shared_and_keeps_the_last_complete_list_readable():
+    async def exercise():
+        started, release = asyncio.Event(), asyncio.Event()
+        builds = 0
+
+        async def build():
+            nonlocal builds
+            builds += 1
+            started.set()
+            await release.wait()
+            if builds == 3:
+                raise ValueError("invalid snapshot")
+            return Rankings(generated_at=str(builds))
+
+        snapshots = RankingSnapshot(build)
+        first = asyncio.create_task(snapshots.read())
+        await started.wait()
+        second = asyncio.create_task(snapshots.read())
+        await asyncio.sleep(0)
+        release.set()
+        assert await first is await second
+        assert builds == 1
+        snapshots.updated_at -= 10
+        started.clear()
+        release.clear()
+        update = asyncio.create_task(snapshots.read(refresh=True))
+        await started.wait()
+        assert (await asyncio.wait_for(snapshots.read(), 1)).generated_at == "1"
+        release.set()
+        assert (await update).generated_at == "2"
+        assert builds == 2
+        snapshots.updated_at -= 10
+        with pytest.raises(ValueError):
+            await snapshots.read(refresh=True)
+        assert (await snapshots.read()).generated_at == "2"
+
+    asyncio.run(exercise())
 
 
 def test_rankings_endpoint_and_relay(monkeypatch):

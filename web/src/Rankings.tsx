@@ -45,11 +45,11 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
   const [error, setError] = useState(false);
   const mounted = useRef(false);
   const inFlight = useRef(false);
-  async function load() {
+  async function load(refresh = false) {
     if (inFlight.current) return;
     inFlight.current = true; setLoading(true); setError(false);
     try {
-      const result = await fetchRankings();
+      const result = await fetchRankings(refresh);
       if (!mounted.current) return;
       [...result.untruthful_posts, ...result.harmful_posts, ...result.commenters].forEach(row => reviews.seed(row.item, row.parent || undefined, row.review));
       setData(result);
@@ -85,7 +85,7 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
               : tag ? `${shown.length} of ${rows.length} ranked posts` : coverage ? `${rows.length} of ${countFormat.format(coverage.posts_reviewed)} reviewed ${coverage.posts_reviewed === 1 ? 'post' : 'posts'}`
               : `${rows.length} ranked ${rows.length === 1 ? 'post' : 'posts'}`}
           </p>}
-        <button className="icon-button" aria-label="Refresh saved rankings" title="Refresh saved rankings" onClick={load} disabled={loading}><RefreshCw size={18} aria-hidden="true" className={loading ? 'spin' : ''} /></button>
+        <button className="icon-button" aria-label="Refresh saved rankings" title="Refresh saved rankings" onClick={() => void load(true)} disabled={loading}><RefreshCw size={18} aria-hidden="true" className={loading ? 'spin' : ''} /></button>
       {(canFilter || canJump) && <details key={tab} className="ranking-method rank-list-options">
         <summary>{tag ?? (canFilter ? canJump ? 'Filter & jump' : 'Filter' : 'Jump to rank')}</summary>
         <div className="rank-options-body">
@@ -128,7 +128,7 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
       </details>}
       </div>
       {loading && !data && <div className="rankings-loading" role="status"><LoaderCircle aria-hidden="true" size={22} className="spin" /><span>Loading rankings…</span></div>}
-      {error && <div className="feed-error" role="alert"><Info aria-hidden="true" size={22} /><h2>The Hall of Claims couldn’t be loaded.</h2>{data && <p>Showing the last loaded list.</p>}<button className="secondary-button" onClick={load}>Try again</button></div>}
+      {error && <div className="feed-error" role="alert"><Info aria-hidden="true" size={22} /><h2>The Hall of Claims couldn’t be loaded.</h2>{data && <p>Showing the last loaded list.</p>}<button className="secondary-button" onClick={() => void load(true)}>Try again</button></div>}
       {changed && <p className="ranking-count" role="status">A review changed. Refresh to update the rankings.</p>}
       {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} category={tab} tieBreak={ties.get(row.item.id)}
         onOpen={section => onDetails(row.item, row.parent || undefined, {entry: row, category: tab, tags: labels.get(row.item.id), tieBreak: ties.get(row.item.id)}, section)} />)}

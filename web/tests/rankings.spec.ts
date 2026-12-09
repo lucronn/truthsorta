@@ -129,8 +129,11 @@ test('top20 is read only and supports categories, avatars and review details', a
   const commenter = rankings.commenters[0];
   commenter.commenter_pattern = {kind: 'recurring_harm', count: 3};
   Object.assign(commenter.review.harm!, {score: 41, level: 'medium'});
-  let reads = 0;
-  await page.route('**/api/rankings', route => { reads++; return route.fulfill({json: rankings}); });
+  const reads: (string | null)[] = [];
+  await page.route(/\/api\/rankings(?:\?.*)?$/, route => {
+    reads.push(new URL(route.request().url()).searchParams.get('refresh'));
+    return route.fulfill({json: rankings});
+  });
   await page.goto('/#top20');
   await expect(page.getByRole('tab', {name: 'Pravda', exact: true})).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('ranked-card')).toHaveCount(1);
@@ -178,7 +181,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(page.getByRole('dialog').locator('.score-details')).toHaveAttribute('open');
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Refresh saved rankings'}).click();
-  await expect.poll(() => reads).toBe(2);
+  await expect.poll(() => reads).toEqual([null, 'true']);
   expect(stats.feedCalls).toBe(0); expect(stats.commentCalls).toBe(0); expect(stats.reviews).toHaveLength(0); expect(stats.batchCalls).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.getByRole('tab', {name: 'Commenters', exact: true}).focus();
@@ -190,7 +193,7 @@ test('top20 is read only and supports categories, avatars and review details', a
 test('top20 navigation and empty/error states stay explicit', async ({page}) => {
   const stats = await mockAPI(page);
   let fail = true;
-  await page.route('**/api/rankings', route => fail ? route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}}) : route.fulfill({json: {...fixture(), untruthful_posts: [], harmful_posts: [], commenters: []}}));
+  await page.route(/\/api\/rankings(?:\?.*)?$/, route => fail ? route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}}) : route.fulfill({json: {...fixture(), untruthful_posts: [], harmful_posts: [], commenters: []}}));
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const before = stats.reviews.length;

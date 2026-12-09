@@ -16,3 +16,4 @@
 - [x] 3.1 Explain Hall ordering and commenter populations compactly, preserve tab and tag state, and fix narrow ranks.
 - [x] 3.2 Give weekly statistics consistent scales, accurate coverage, meaningful vocabulary and linked examples.
 - [x] 3.3 Verify the complete audit against offline tests, phone and desktop journeys and a production build.
+- [x] 3.4 Keep a completed Hall ranking available during recalculation and verify cold, warm, and manual refresh behavior.
