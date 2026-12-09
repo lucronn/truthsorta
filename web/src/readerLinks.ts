@@ -2,7 +2,7 @@ import type { ReviewSection } from './Assessment';
 import type { ArchiveFilter } from './types';
 
 export type ReaderPage = 'feed' | 'saved' | 'rankings' | 'recap' | 'archive';
-export type FeedView = { filter: ArchiveFilter; query: string; media: boolean; game: boolean };
+export type FeedView = { filter: ArchiveFilter; query: string; media: boolean };
 
 export function reviewHash(postID: string, commentID?: string, section: ReviewSection = 'overview') {
   const comment = commentID ? `/comment-${encodeURIComponent(commentID)}` : '';
@@ -27,7 +27,7 @@ export function readerRoute(hash: string) {
   const filter = params.get('filter');
   const view: FeedView = {
     filter: filter === 'reviewed' || filter === 'high_harm' ? filter : 'claims',
-    query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media', game: page === 'feed' && params.get('game') === '1',
+    query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media',
   };
   return {page, postID: archive?.[1], commentID: archive?.[2], section, view};
 }
@@ -37,6 +37,5 @@ export function listHash(page: 'feed' | 'saved', view: FeedView) {
   if (page === 'feed' && view.filter !== 'claims') params.set('filter', view.filter);
   if (view.query) params.set('q', view.query);
   if (view.media) params.set('type', 'media');
-  if (page === 'feed' && view.game) params.set('game', '1');
   return (page === 'feed' ? '#home' : '#saved') + (params.size ? '?' + params.toString() : '');
 }

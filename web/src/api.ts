@@ -1,4 +1,4 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter, GuessConsensus, Level, RecordedGuess } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter } from './types';
 import { routineReply } from './commentFilter';
 import { cleanText, safeUrl } from './text';
 import { completedReview } from './reviewStatus';
@@ -53,11 +53,6 @@ export function fetchArchivedFeed(filter: ArchiveFilter, query: string, media: b
 export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editorial/posts/${encodeURIComponent(id)}`);
 export const fetchArchivedComment = (postID: string, commentID: string) =>
   request<ArchivedPost & {parent: Post}>(`/editorial/posts/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`);
-
-const guessPath = (postID: string) => `/editorial/posts/${encodeURIComponent(postID)}/guesses`;
-export const fetchGuessConsensus = (postID: string) => request<GuessConsensus>(guessPath(postID));
-export const submitHarmGuess = (postID: string, level: Level, browserID: string) =>
-  request<RecordedGuess>(guessPath(postID), {level, browser_id: browserID});
 
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
   const context = cleanText(`${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`);

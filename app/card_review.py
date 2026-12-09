@@ -18,6 +18,7 @@ from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings
 from .review_models import (ClaimResearch, DetailedHarm, EvidenceAudit, EvidenceQuote, FactReview, FinalCardReview,
                             Postures, ReviewRequest, ScreenshotTranscripts, Source, SourcedClaim)
+from .reviewer_learning import with_reviewer_checks
 from .review_quota import OPENAI_QUOTA_CODES, QuotaError
 from .settings import get_card_reviewer
 from .text import evidence_ranges
@@ -381,9 +382,12 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None, amen
         except (ValueError, ServiceError):
             return False
 
+    decision_policy = {"policy": POLICY}
+    if checks := with_reviewer_checks(""):
+        decision_policy["reviewer_checks"] = checks
     while True:
         payload["source_passages"] = {k: {"url": p.source.url, "title": p.source.title, "text": p.text} for k, p in catalog.items()}
-        step_key = cache_key("sol-research-decision", {"policy": POLICY}, {"subject": subject_hash(body), "request": payload})
+        step_key = cache_key("sol-research-decision", decision_policy, {"subject": subject_hash(body), "request": payload})
         decision = _stage(step_key, "sol-research-decision", EditorialDecision, lambda: ask(payload, images),
                           cache_when=needs_followup, store=store)
         if decision.action == "research" and not queries:
@@ -454,6 +458,8 @@ def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=Non
     if valid_final_review(body, draft) and (amendment_check is None or amendment_check(draft)):
         return draft
     policy = {"policy": POLICY, "model": MODEL}
+    if checks := with_reviewer_checks(""):
+        policy["reviewer_checks"] = checks
     if amendment is not None:
         policy["amendment"] = amendment
     if restoration_prior is not None:

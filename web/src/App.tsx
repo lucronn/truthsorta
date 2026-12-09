@@ -1,45 +1,37 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowDown, ArrowUpRight, Bookmark, CalendarDays, Check, ChevronDown, Dice5, Home, Info, LoaderCircle, MessageCircle, RefreshCw, Search, ShieldCheck, Trophy, X } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, Home, Info, LoaderCircle, MessageCircle, RefreshCw, Search, ShieldCheck, Trophy, X } from 'lucide-react';
 import { ReviewDialog, type ReviewSection } from './Assessment';
 import { fetchArchivedComment, fetchArchivedPost, fetchEditorial, fetchFeed, fetchThread, reviewKey, reviews } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { RankingsView } from './Rankings';
 import { WeeklyRecap } from './Editorial';
-import { HarmGuess } from './HarmGuess';
 import { CardAuthor, CardOriginal, CardReview, CardScore } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
-import { completedReview, displayHarm, reviewReading } from './reviewStatus';
+import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
 import { listHash, readerRoute, reviewHash, type FeedView, type ReaderPage } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
 import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
-import type { ArchivedPost, EditorialSnapshot, Level, Post, RankingContext, ReviewEntry, Thread } from './types';
+import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
 
 type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, section?: ReviewSection) => void;
 
 function count(n?: number) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
-function PostCard({ post, entries, saved, onSave, onDetails, guessMode = false, guessingLevel, archived = false, bookmarkNote, onRetry }: {
+function PostCard({ post, entries, saved, onSave, onDetails, archived = false, bookmarkNote, onRetry }: {
   post: Post; entries: Map<string, ReviewEntry>; saved: boolean; onSave: () => void;
-  onDetails: OpenReview; guessMode?: boolean; guessingLevel?: Level; archived?: boolean; bookmarkNote?: string; onRetry?: () => void;
+  onDetails: OpenReview; archived?: boolean; bookmarkNote?: string; onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [thread, setThread] = useState<Thread | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [visible, setVisible] = useState(10);
-  const [revealed, setRevealed] = useState(false);
   const threadPending = useRef(false);
   const threadToggle = useRef<HTMLButtonElement>(null);
   const threadID = useId();
   const entry = entries.get(reviewKey(post));
   const review = entry?.result;
-  const fact = review?.fact_check;
-  const concealed = guessMode && !revealed && !!fact;
-  const visibleEntry = concealed ? undefined : entry;
-  useEffect(() => {
-    if (!guessMode) setRevealed(false);
-  }, [guessMode]);
   async function loadThread() {
     setOpen(true);
     if (thread || threadPending.current) return;
@@ -71,11 +63,11 @@ function PostCard({ post, entries, saved, onSave, onDetails, guessMode = false, 
     <div className="post-body capture-card ranked-comment-card">
       <header className="rank-comment-header">
         <CardAuthor item={post} headingLevel={2} permalink={archived ? undefined : `#post-${post.id}`} />
-        {!concealed && completedReview(review) && <CardScore item={post} review={review} onOpen={section => onDetails(post, undefined, undefined, section)} />}
+        {completedReview(review) && <CardScore item={post} review={review} onOpen={section => onDetails(post, undefined, undefined, section)} />}
       </header>
-      <CardOriginal kind="post" item={post} entry={entry} hideHighlights={concealed} />
+      <CardOriginal kind="post" item={post} entry={entry} />
       {bookmarkNote && <p className="bookmark-note" role="status">{bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}</p>}
-      <CardReview item={post} kind="post" entry={completedReview(visibleEntry?.result) ? visibleEntry : undefined} onOpen={section => onDetails(post, undefined, undefined, section)}>
+      <CardReview item={post} kind="post" entry={completedReview(review) ? entry : undefined} onOpen={section => onDetails(post, undefined, undefined, section)}>
         <div className="post-actions">
           <button ref={threadToggle} className={open ? 'active-action' : ''} onClick={() => open ? setOpen(false) : loadThread()} aria-expanded={open} aria-controls={open ? threadID : undefined} aria-label={open ? 'Hide comments' : 'Show first 100 comments'}
             aria-description={post.replies_count == null ? undefined : `${post.replies_count.toLocaleString()} ${post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social`}>
@@ -85,8 +77,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, guessMode = false, 
         </div>
       </CardReview>
     </div>
-    {guessingLevel ? <HarmGuess postID={post.id} savedLevel={guessingLevel} revealed={revealed} onReveal={() => setRevealed(true)} />
-      : concealed && <div className="score-game"><button className="secondary-button" onClick={() => setRevealed(true)}>Reveal review</button></div>}
     {open && <section id={threadID} className="thread" aria-label="Comments" data-testid="thread">
       <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Comments with identified harm <span>{harmful.length}</span></> : 'Comment reviews'}</h3>
         {thread && <p role="status">{replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies in this sample.'}{unavailable > 0 && ` · ${unavailable} unavailable`}</p>}
@@ -149,12 +139,6 @@ function PageLinks({ page, visits, bookmarks, mobile = false }: {
   });
 }
 
-function GuessToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
-  const Icon = active ? Check : Dice5;
-  return <button type="button" className="guess-toggle" aria-label="Guess the Score" aria-pressed={active} onClick={onToggle}>
-    <Icon size={17} aria-hidden="true" /><span>Guess<span className="guess-full-label"> the Score</span></span>
-  </button>;
-}
 type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; section?: ReviewSection};
 type ArchiveItem = ArchivedPost & {parent?: Post};
 
@@ -169,12 +153,11 @@ export default function App() {
   const visitedPages = useRef<Partial<Record<ReaderPage, string>>>(history.state?.readerVisits || {});
   if (page !== 'archive') visitedPages.current[page] = baseHash;
   useEffect(() => { history.replaceState({...history.state, readerVisits: visitedPages.current}, ''); }, [baseHash]);
-  const {filter, query, media, game: guessMode} = view;
+  const {filter, query, media} = view;
   const tab = media ? 'media' : 'all';
   function setView(update: Partial<FeedView>) {
     if (page === 'feed' || page === 'saved') navigate(listHash(page, {...view, ...update}), 'controls');
   }
-  const toggleGuessMode = () => setView({game: !guessMode});
   const [posts, setPosts] = useState<Post[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(page === 'feed');
@@ -286,13 +269,6 @@ export default function App() {
   const shown = page === 'saved' ? Object.values(saved).map(row => row.item).filter(post =>
     (!media || post.media_attachments.length > 0) && post.content_text.toLowerCase().includes(query.trim().toLowerCase())) :
     [...loadedPosts.values()].sort((a, b) => b.id.length - a.id.length || b.id.localeCompare(a.id));
-  const playable = new Map<string, Level>();
-  if (guessMode) for (const item of shown) {
-    const review = entries.get(reviewKey(item))?.result;
-    const reading = reviewReading(item, review);
-    const level = reading.scoreState === 'assessed' && displayHarm(review, reading)?.level;
-    if (level) playable.set(item.id, level);
-  }
   const moreRecent = !!cursor && !!cachedPage && !cachedPage.items.length && !refining;
   const nextPage = cachedPage?.next_cursor || moreRecent;
   const loadingFeed = page === 'feed' && (archiveFeed.loading || loading && !refining && !cachedPage?.items.length);
@@ -302,7 +278,7 @@ export default function App() {
     refining ? 'No matching reviewed posts' : done && filter === 'claims' ? 'No scored posts with claims' : 'No completed reviews to show';
   const status = page === 'saved' ? (bookmarkCount ? (refining ? shown.length + ' of ' + bookmarkCount + ' bookmarks' :
     bookmarkCount + (bookmarkCount === 1 ? ' bookmark' : ' bookmarks') + ' on this device') : 'Saved on this device') :
-    loadingFeed && !shown.length ? 'Loading posts…' : guessMode ? playable.size + ' playable · ' + shown.length + ' shown' :
+    loadingFeed && !shown.length ? 'Loading posts…' :
     shown.length + (shown.length === 1 ? ' reviewed post' : ' reviewed posts') + ' shown';
   function renderPost(post: Post) {
     const bookmark = page === 'saved' ? saved[post.id] : undefined;
@@ -314,7 +290,7 @@ export default function App() {
         check === 'missing' ? 'No completed review available.' : 'Saved text · Review unavailable.';
     }
     return <PostCard key={post.id} post={post} entries={entries} saved={!!saved[post.id]} onSave={() => bookmarks.toggle(post)}
-      guessMode={guessMode} guessingLevel={playable.get(post.id)} onDetails={showReview}
+      onDetails={showReview}
       bookmarkNote={note} onRetry={bookmark && note ? () => void bookmarks.check(bookmark) : undefined} />;
   }
   return <>
@@ -327,7 +303,7 @@ export default function App() {
       <aside className="left-sidebar"><div className="left-top"><a href={visitedPages.current.feed || '#home'} className="brand" aria-label="TruthSorta home">{wordmark}</a><nav aria-label="Main navigation">
         <PageLinks page={page} visits={visitedPages.current} bookmarks={bookmarkCount} />
         <button className="nav-item" aria-haspopup="dialog" onClick={modalTrigger(() => setAbout(true))}><ShieldCheck aria-hidden="true" size={23} /><span>About the scores</span></button>
-      </nav>{page === 'feed' && <div className="sidebar-game"><GuessToggle active={guessMode} onToggle={toggleGuessMode} /></div>}</div></aside>
+      </nav></div></aside>
       <main ref={mainRef} id="main-content" className="feed-column" tabIndex={-1}>
         <header className="feed-header">
           <div className="feed-page">
@@ -337,10 +313,9 @@ export default function App() {
               {(page === 'feed' || page === 'saved') && <p className="feed-status" role="status">{status}</p>}
             </div>
           </div>
-          <div className="feed-header-actions">{page === 'feed' && <>
-            <GuessToggle active={guessMode} onToggle={toggleGuessMode} />
+          <div className="feed-header-actions">{page === 'feed' &&
             <button className="icon-button" onClick={() => { void load(true); void loadEditorial(true); void archiveFeed.load(); }} disabled={loadingFeed} aria-label="Refresh feed" title="Refresh feed"><RefreshCw aria-hidden="true" size={18} className={loadingFeed ? 'spin' : ''} /></button>
-          </>}<button className="icon-button mobile-about" aria-haspopup="dialog" onClick={modalTrigger(() => setAbout(true))} aria-label="About the scores" title="About the scores"><Info aria-hidden="true" size={20} /></button></div>
+          }<button className="icon-button mobile-about" aria-haspopup="dialog" onClick={modalTrigger(() => setAbout(true))} aria-label="About the scores" title="About the scores"><Info aria-hidden="true" size={20} /></button></div>
         </header>
         {page === 'rankings' && <RankingsView entries={entries} callbacks={editorial?.callbacks} onDetails={showReview} hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
         {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)} />}
@@ -384,11 +359,7 @@ export default function App() {
         {page === 'saved' && bookmarks.storage === 'limited' && <p className="partial-notice" role="status">Device storage is full. Some bookmarks have only their original text saved.</p>}
         {feedError && <div className="feed-error" role="alert"><Info aria-hidden="true" size={24} /><h2>The feed could not be loaded</h2><button className="secondary-button" onClick={() => { void load(true); void archiveFeed.load(); }}><RefreshCw aria-hidden="true" size={15} />Try again</button>{bookmarkCount > 0 && <a className="text-button" href="#saved">Open bookmarks</a>}</div>}
         {page === 'feed' && archiveFeed.failed && !feedError && <div className="partial-notice" role="status"><Info aria-hidden="true" size={15} />Archive unavailable.<button className="text-button" onClick={() => archiveFeed.load()}>Retry</button></div>}
-        {(guessMode ? shown.filter(post => playable.has(post.id)) : shown).map(renderPost)}
-        {guessMode && shown.length > playable.size && <details className="other-rounds">
-          <summary>Reviews without a guessing round <span>{shown.length - playable.size}</span></summary>
-          {shown.filter(post => !playable.has(post.id)).map(renderPost)}
-        </details>}
+        {shown.map(renderPost)}
         {!loadingFeed && !feedError && !(page === 'feed' && archiveFeed.failed) && !shown.length && <div className="empty-feed">
           <h2>{emptyTitle}</h2>
           {refining && (page === 'feed' || bookmarkCount > 0) ? <button className="secondary-button" onClick={() => setView({query: '', media: false})}>Clear filters</button> :

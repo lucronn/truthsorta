@@ -15,6 +15,7 @@ from .free_review import (PIPELINE_VERSION, ReviewPlan, GroundedReview, _PLAN, _
                           finish_review, free_review, routine_review, validate_evidence,
                           _bounded_evidence, evidence_cache_key, evidence_queries)
 from .images import image_identities
+from .reviewer_learning import with_reviewer_checks
 from .review_evidence import clean_review_input
 from .settings import get_settings, get_review_settings
 
@@ -113,7 +114,8 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
 
     store = ResultCache(get_settings().cache_path)
     plans, items, identities, plan_keys = {}, {}, {}, {}
-    config = {"version": PIPELINE_VERSION, "provider": cfg.provider, "model": cfg.model, "plan": _PLAN,
+    plan_prompt = with_reviewer_checks(_PLAN)
+    config = {"version": PIPELINE_VERSION, "provider": cfg.provider, "model": cfg.model, "plan": plan_prompt,
               "schema": ReviewPlan.model_json_schema()}
     for key, body in text.items():
         items[key], identities[key] = _identity(body)
@@ -128,7 +130,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
     progress(list(text), "planning")
     if missing:
         try:
-            values = _batch_generate(_PLAN, missing, ReviewPlan, tokens=4400 * len(missing), cfg=cfg)
+            values = _batch_generate(plan_prompt, missing, ReviewPlan, tokens=4400 * len(missing), cfg=cfg)
             for key in missing:
                 try:
                     plan = ReviewPlan.model_validate(values.get(key))
@@ -175,7 +177,7 @@ def batch_review(bodies, complete, progress=lambda keys, phase: None, *, cfg=Non
         return
     progress(list(payload), "reviewing")
     try:
-        values = _batch_generate(_SYSTEM + _EVIDENCE_RULES,
+        values = _batch_generate(with_reviewer_checks(_SYSTEM + _EVIDENCE_RULES),
                                  payload, GroundedReview, tokens=8500 * len(payload), cfg=cfg)
     except ServiceError as exc:
         for key in payload:

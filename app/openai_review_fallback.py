@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .budget import remaining
 from .contextual_rebuttal import VAGUE_COMPARISON, classify_saved, contextualize, legacy_candidates
 from .cache import cache_key
+from .reviewer_learning import with_reviewer_checks
 from .errors import CacheError, ServiceError
 from .evidence import fetch_document
 from .review_corrections import presidential_verdict
@@ -58,8 +59,10 @@ def _reserve_request(quota, pace_rate):
 
 def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
                    endpoint="https://api.openai.com/v1/responses", fast=False, groups=(), on_usage=None,
-                   fast_reasoning="medium", pace_rate=False):
+                   fast_reasoning="medium", pace_rate=False, include_reviewer_checks=True):
     """Use the same durable quota for structured reviews and web searches."""
+    if include_reviewer_checks:
+        instructions = with_reviewer_checks(instructions)
     messages = [_input_message(payload, images), *(_input_message(item, media) for item, media in groups)]
     body = {"model": cfg.model, "instructions": instructions, "input": messages,
             "reasoning": {"effort": get_settings().reasoning if cfg.provider == "agent" else "low"},

@@ -204,7 +204,7 @@ test('Home withholds pending work and opens the saved report from the reviewed p
   await expect(engagement.locator('dd')).toHaveText(['1,250', '3,400', '21,800']);
 });
 
-test('quick filters, media-only badge, score reveal and share image work together', async ({page}, info) => {
+test('quick filters, a media-only badge, community ratings and sharing work together', async ({page}, info) => {
   const major = review(posts[0].content_text, 0, 'disputed');
   Object.assign(major.harm!, {score: 68, level: 'high'});
   major.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
@@ -244,31 +244,12 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   await expect(cards).toHaveCount(1);
   await page.getByRole('button', {name: 'High Harm', exact: true}).click();
   await expect(cards.getByTestId('harm-meter')).toContainText('68/100');
-  await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
-  await expect(cards.getByTestId('harm-meter')).toHaveCount(0);
-  await expect(cards.getByTestId('passage-highlight')).toHaveCount(0);
-  await expect(cards.getByTestId('actual-truth')).toHaveCount(0);
-  await expect(cards.locator('.fact-badge')).toHaveCount(0);
-  await expect(cards.getByTestId('ranked-teaching')).toHaveCount(0);
-  await expect(cards.getByRole('button', {name: 'Review & sources'})).toHaveCount(0);
-  await expect(cards.getByRole('button', {name: 'Share as image'})).toBeVisible();
-  const concealedDownload = page.waitForEvent('download');
-  await cards.getByRole('button', {name: 'Share as image'}).click();
-  expect((await concealedDownload).suggestedFilename()).toBe('truthsorta-501.png');
-  const concealedText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' ').replace(/\s+/g, ' '));
-  expect(concealedText).toContain(posts[0].content_text);
-  expect(concealedText).not.toMatch(/Harm score|Factuality:|68\/100|White Jesus|The Actual Truth/i);
-  const slider = cards.getByRole('slider', {name: 'Guess the harm level'});
-  await slider.press('End');
-  await slider.press('ArrowLeft');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'High');
-  await cards.getByRole('button', {name: 'Submit guess'}).click();
+  const community = cards.getByRole('group', {name: 'Community harm rating'});
+  await expect(community.getByRole('button')).toHaveCount(4);
+  await community.getByRole('button', {name: 'Low'}).press('Enter');
+  await expect(community.getByRole('button', {name: 'Low'})).toHaveAccessibleDescription('1 rating');
   await expectCardRatings(cards, '68/100', 'Disputed');
   await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: Rebuke');
-  await expect(cards.getByText('Editorial level · High · Your guess High · Match')).toBeVisible();
-  const consensus = cards.getByRole('region', {name: 'Public consensus'});
-  await expect(consensus.getByRole('listitem')).toHaveCount(5);
-  await expect(consensus.getByRole('listitem').filter({hasText: 'High'})).toContainText('1 · 100%');
   const pendingDownload = page.waitForEvent('download');
   await cards.getByRole('button', {name: 'Share as image'}).click();
   const download = await pendingDownload;
@@ -279,6 +260,9 @@ test('quick filters, media-only badge, score reveal and share image work togethe
   expect(png.readUInt32BE(16)).toBe(880);
   expect(png.readUInt32BE(20)).toBeGreaterThan(350);
   expect(png.readUInt32BE(20)).toBeLessThan(850);
+  const receiptText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' '));
+  expect(receiptText).toContain('68/100');
+  expect(receiptText).toContain('Factuality: Disputed');
 });
 
 test('full post cards carry through bookmarks and archive, and replies export under their own author', async ({page}) => {
@@ -680,47 +664,106 @@ test('screenshot text preserves speaker, uncertainty, and claim details', async 
   await expect(claim.locator('.quote-attribution')).toHaveText('Screenshot transcript · @jane');
   await expect(claim.locator('.claim-quote')).toHaveText('CLAIM: The bridge reopened in July 2024.');
   await page.getByRole('button', {name: 'Close review'}).click();
-  await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
-  const noRound = page.locator('.other-rounds > summary');
-  if (await noRound.isVisible()) await noRound.click();
-  await expect(transcript.getByTestId('passage-highlight')).toHaveCount(0);
+  await card.getByRole('group', {name: 'Community harm rating'}).getByRole('button', {name: 'Moderate'}).click();
+  await expect(card.getByText(/You chose Moderate/)).toBeVisible();
+  await expect(transcript.getByTestId('passage-highlight')).toHaveCount(1);
   await expect(transcript).toContainText('The bridge reopened in July 2024.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
-test('revealing without guessing is read-only and a reload retains the first level', async ({page}) => {
+test('an anonymous rating survives reload and one click moves the same vote', async ({page}) => {
   const stats = await mockAPI(page, {savedReads: true});
-  const toggle = page.getByRole('button', {name: 'Guess the Score', exact: true});
   const card = page.locator('#post-501');
-  const slider = card.getByRole('slider', {name: 'Guess the harm level'});
-  const results = card.getByRole('region', {name: 'Public consensus'});
+  const ratings = card.getByRole('group', {name: 'Community harm rating'});
+  const high = ratings.getByRole('button', {name: 'High', exact: true});
+  const none = ratings.getByRole('button', {name: 'None', exact: true});
   await page.goto('/');
-  await card.waitFor();
-  await toggle.click();
-  await expect(slider).toHaveAttribute('min', '1');
-  await expect(slider).toHaveAttribute('max', '5');
-  await expect(results).toHaveCount(0);
-  await card.getByRole('button', {name: 'Reveal review', exact: true}).click();
-  await expect(results.getByText('No guesses yet.')).toBeVisible();
-  await expect(results.getByRole('list', {name: 'Guess distribution'})).toHaveCount(0);
-  expect(stats.guessSubmissions).toHaveLength(0);
-  expect(stats.guessReads).toBe(1);
-
-  await toggle.click();
-  await toggle.click();
-  await slider.press('End');
-  await card.getByRole('button', {name: 'Submit guess'}).click();
-  await expect(results.getByText('Most guessed · Critical')).toBeVisible();
+  await expect(ratings.getByText('No ratings yet')).toBeVisible();
+  expect(stats.ratingSubmissions).toHaveLength(0);
+  expect(stats.ratingLookups.flat()).toContain('501');
+  expect(await page.evaluate(() => localStorage.getItem('truthsorta-rating-browser'))).toBeNull();
+  await high.click();
+  await expect(high).toHaveAttribute('aria-pressed', 'true');
+  await expect(high).toHaveAccessibleDescription(/1 rating.*most severe/);
+  await expect(ratings.getByText('1 community rating · You chose High')).toBeVisible();
 
   await page.reload();
-  await card.waitFor();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await slider.press('Home');
-  await card.getByRole('button', {name: 'Submit guess'}).click();
-  await expect(results.getByText(/Your guess Critical/)).toBeVisible();
-  await expect(results.getByText('1 guess', {exact: true})).toBeVisible();
-  expect(stats.guessSubmissions).toHaveLength(2);
-  expect(stats.guessSubmissions[0].browser_id).toBe(stats.guessSubmissions[1].browser_id);
-  expect(stats.guessSubmissions[1].level).toBe('none');
+  await expect(high).toHaveAttribute('aria-pressed', 'true');
+  await none.press('Space');
+  await expect(none).toBeFocused();
+  await expect(none).toHaveAttribute('aria-pressed', 'true');
+  await expect(high).toHaveAccessibleDescription(/0 ratings/);
+  await expect(ratings.getByText('1 community rating · You chose None')).toBeVisible();
+  await none.click();
+  expect(stats.ratingSubmissions.map(vote => vote.level)).toEqual(['high', 'none']);
+  expect(stats.ratingSubmissions[0].browser_id).toBe(stats.ratingSubmissions[1].browser_id);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test('failed count lookups can retry, and a failed change preserves the confirmed community vote', async ({page}) => {
+  await mockAPI(page, {savedReads: true});
+  let readsFail = true;
+  await page.route('**/api/community/ratings/lookup', route => readsFail
+    ? route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}}) : route.fallback());
+  await page.goto('/');
+  const group = page.locator('#post-501').getByRole('group', {name: 'Community harm rating'});
+  await expect(group).toContainText('Ratings unavailable.');
+  await expect(group.getByText('No ratings yet')).toHaveCount(0);
+  readsFail = false;
+  await group.getByRole('button', {name: 'Retry ratings'}).click();
+  await expect(group).toContainText('No ratings yet');
+  const low = group.getByRole('button', {name: 'Low'});
+  await low.click();
+  await expect(low).toHaveAttribute('aria-pressed', 'true');
+  const failOneVote = '**/api/community/ratings/501';
+  await page.route(failOneVote, route => route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}}), {times: 1});
+  const high = group.getByRole('button', {name: 'High'});
+  await high.click();
+  await expect(group.getByRole('status')).toContainText('Couldn’t confirm your rating.');
+  await expect(low).toHaveAttribute('aria-pressed', 'true');
+  await expect(high).toHaveAttribute('aria-pressed', 'false');
+  await high.click();
+  await expect(group).toContainText('1 community rating · You chose High');
+  await expect(group).not.toContainText('Couldn’t confirm');
+});
+
+test('a vote can finish before the first count lookup without losing the saved selection', async ({page}) => {
+  const stats = await mockAPI(page, {savedReads: true});
+  let finishLookup!: () => void;
+  const gate = new Promise<void>(resolve => { finishLookup = resolve; });
+  const lookupPath = '**/api/community/ratings/lookup';
+  await page.route(lookupPath, async route => {
+    const {item_ids} = route.request().postDataJSON() as {item_ids: string[]};
+    await gate;
+    const zero = {total: 0, counts: {none: 0, low: 0, moderate: 0, high: 0}, your_rating: null};
+    return route.fulfill({json: {items: Object.fromEntries(item_ids.map(id => [id, zero]))}});
+  });
+  const started = page.waitForRequest(lookupPath);
+  await page.goto('/');
+  await started;
+  const ratings = page.locator('#post-501').getByRole('group', {name: 'Community harm rating'});
+  await ratings.getByRole('button', {name: 'High'}).click();
+  await expect(ratings).toContainText('1 community rating · You chose High');
+  const finished = page.waitForResponse(lookupPath);
+  finishLookup();
+  await (await finished).finished();
+  await expect(ratings.getByRole('button', {name: 'High'})).toHaveAttribute('aria-pressed', 'true');
+  expect(stats.ratingSubmissions).toHaveLength(1);
+});
+
+test('a browser that blocks identity storage can read ratings and gets an actionable voting error', async ({page}) => {
+  const stats = await mockAPI(page, {savedReads: true});
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'truthsorta-rating-browser') throw new DOMException('Fixture blocks storage', 'SecurityError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await page.goto('/');
+  const ratings = page.locator('#post-501').getByRole('group', {name: 'Community harm rating'});
+  await expect(ratings).toContainText('No ratings yet');
+  await ratings.getByRole('button', {name: 'None'}).click();
+  await expect(ratings.getByRole('status')).toHaveText('Allow browser storage to save your rating.');
+  expect(stats.ratingSubmissions).toHaveLength(0);
 });

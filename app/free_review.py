@@ -27,6 +27,7 @@ from .harm import _LEVEL_THRESHOLDS
 from .models import Verdict
 from .review_assertions import SCREENSHOT_TRANSCRIPTION, transcripts_for_images
 from .review_corrections import presidential_verdict
+from .reviewer_learning import with_reviewer_checks
 from .review_evidence import anchor_findings, clean_review_input
 from .review_guidance import IMPLICIT_CLAIM_PLANNING, MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY
 from .review_models import (
@@ -581,7 +582,7 @@ def _free_review(body, cfg, candidates, images, started):
     identity = {**item, "images": image_identities(body.image_urls)}
     item["presidential_post"] = body.presidential_post
     plan_type = VisualReviewPlan if images else ReviewPlan
-    plan_prompt = _PLAN + _VISUAL_PLAN_RULES + SCREENSHOT_TRANSCRIPTION if images else _PLAN
+    plan_prompt = with_reviewer_checks(_PLAN + _VISUAL_PLAN_RULES + SCREENSHOT_TRANSCRIPTION if images else _PLAN)
 
     def plan_key(candidate):
         return cache_key("free-review-plan", {"version": PIPELINE_VERSION, "provider": candidate.provider,
@@ -601,7 +602,7 @@ def _free_review(body, cfg, candidates, images, started):
     evidence = _bounded_evidence(evidence, queries)
     evidence_payload, catalog = evidence_passages(evidence)
     system = _VISION_SYSTEM if images else _SYSTEM
-    prompt = system + _EVIDENCE_RULES
+    prompt = with_reviewer_checks(system + _EVIDENCE_RULES)
     schema = GroundedReview.model_json_schema()
     schema["properties"]["claims"].update(minItems=len(plan.claims), maxItems=len(plan.claims))
     if catalog:
@@ -709,7 +710,7 @@ def _research_presidential_claims(data, evidence, body, cfg, *, exclude=()):
         # This is a claim-only research step. The initial review already
         # assessed the post and its images. It remains usable on quota failure.
         remaining(18)
-        wire = _generate(_RECHECK, {"claims": payload, "context": body.context, "text": body.text, "presidential_post": True},
+        wire = _generate(with_reviewer_checks(_RECHECK), {"claims": payload, "context": body.context, "text": body.text, "presidential_post": True},
                          [], ClaimResearchResult, cap=18, tokens=2600, cfg=cfg)
     except ServiceError:
         return data, [], list(audits.values())

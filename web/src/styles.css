@@ -114,6 +114,3 @@ summary { touch-action: manipulation; }
 .bookmark-note { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
 .bookmark-note button, .archive-parent-link { min-height: 44px; }
 .archive-parent-link { display: inline-flex; align-items: center; margin-inline: 1.25rem; color: var(--link); }
-.other-rounds { border-block-start: 1px solid var(--line); }
-.other-rounds > summary { cursor: pointer; padding: .9rem 1.25rem; font-size: .875rem; font-weight: 600; }
-.other-rounds > summary span { margin-inline-start: .35rem; font-variant-numeric: tabular-nums; color: var(--muted); }

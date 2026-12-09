@@ -22,6 +22,7 @@ from .agent import analyze_thread
 from .api_docs import DESCRIPTION, HEALTH_EXAMPLE, TAGS, HealthReport
 from .budget import work_budget
 from .comment_selection import CandidatePage, candidates
+from .community_ratings import CommunityVote, RatingLookup, RatingSummaries, RatingSummary, lookup_ratings, record_rating
 from .editorial import (
     Editorial, FeedFilter, SavedComment, SavedFeed, SavedPost, saved_archive_comment, saved_archive_post,
     saved_editorial, saved_editorial_feed,
@@ -44,6 +45,7 @@ from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchStat
 from .review_models import ItemReview, ReviewRequest
 from .rankings import Rankings, saved_rankings
 from .ranking_snapshot import RankingSnapshot
+from .second_analysis_store import AnalysisState, SecondAnalysisWorker, analysis_state
 from .session import get_access_token, session_status
 from .settings import get_settings, get_review_candidates, get_review_settings, get_openai_review_fallback
 from .truth_client import Descendants, TruthClient, TruthClientError
@@ -278,10 +280,13 @@ def create_app() -> FastAPI:
     reader = Path(reader_path).resolve() if reader_path and not cfg.relay_base else None
     hall = RankingSnapshot(lambda: _local(saved_rankings))
 
+    critic = SecondAnalysisWorker()
+
     @asynccontextmanager
     async def lifespan(app):
         workers = ReviewWorkers()
         if not get_settings().relay_base:
+            critic.start()
             workers.start()
         warmer = asyncio.create_task(hall.maintain()) if reader else None
         try:
@@ -292,6 +297,7 @@ def create_app() -> FastAPI:
                 with suppress(asyncio.CancelledError):
                     await warmer
             workers.stop()
+            critic.stop()
 
     app = FastAPI(title="TruthSorta API", version="0.5.0", lifespan=lifespan,
                   description=DESCRIPTION, openapi_tags=TAGS)
@@ -379,7 +385,56 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await _local(saved_archive_comment, post_id, comment_id)
 
-    @app.get("/editorial/posts/{post_id}/guesses", response_model=GuessConsensus, tags=["Reader guesses"])
+    async def second_reading(request, response, post_id, comment_id=None):
+        if get_settings().relay_base:
+            result = await _relay(request)
+            result.headers["Cache-Control"] = "no-store"
+            return result
+        submit = request.method == "POST"
+        result = await _local(analysis_state, post_id, comment_id, submit=submit)
+        response.headers["Cache-Control"] = "no-store"
+        if result.status == "processing":
+            if submit:
+                critic.wake.set()
+                response.status_code = 202
+            response.headers["Retry-After"] = str(result.retry_after_seconds)
+        return result
+
+    @app.get("/editorial/posts/{post_id}/second-analysis", response_model=AnalysisState,
+             tags=["Feed and saved reviews"], summary="Read a post's saved second analysis")
+    @app.post("/editorial/posts/{post_id}/second-analysis", response_model=AnalysisState,
+              tags=["Feed and saved reviews"], summary="Prepare a post's second analysis", responses={202: {"model": AnalysisState}})
+    async def post_second_analysis(request: Request, response: Response, post_id: StatusID):
+        return await second_reading(request, response, post_id)
+
+    @app.get("/editorial/posts/{post_id}/comments/{comment_id}/second-analysis", response_model=AnalysisState,
+             tags=["Feed and saved reviews"], summary="Read a reply's saved second analysis")
+    @app.post("/editorial/posts/{post_id}/comments/{comment_id}/second-analysis", response_model=AnalysisState,
+              tags=["Feed and saved reviews"], summary="Prepare a reply's second analysis", responses={202: {"model": AnalysisState}})
+    async def comment_second_analysis(request: Request, response: Response, post_id: StatusID, comment_id: StatusID):
+        return await second_reading(request, response, post_id, comment_id)
+
+    @app.post("/community/ratings/lookup", response_model=RatingSummaries, tags=["Community harm ratings"],
+              summary="Read community counts and an optional browser's current ratings")
+    async def read_community_ratings(request: Request, response: Response, body: RatingLookup):
+        if get_settings().relay_base:
+            relayed = await _relay(request, body=body.model_dump(mode="json", exclude_none=True))
+            relayed.headers["Cache-Control"] = "no-store"
+            return relayed
+        response.headers["Cache-Control"] = "no-store"
+        return await _local(lookup_ratings, body)
+
+    @app.post("/community/ratings/{item_id}", response_model=RatingSummary, tags=["Community harm ratings"],
+              summary="Set a browser's harm rating on a published post or reply")
+    async def submit_community_rating(request: Request, response: Response, item_id: StatusID, body: CommunityVote):
+        if get_settings().relay_base:
+            relayed = await _relay(request, body=body.model_dump(mode="json"))
+            relayed.headers["Cache-Control"] = "no-store"
+            return relayed
+        response.headers["Cache-Control"] = "no-store"
+        return await _local(record_rating, item_id, body)
+
+    @app.get("/editorial/posts/{post_id}/guesses", response_model=GuessConsensus, tags=["Legacy predictions"], deprecated=True)
     async def read_harm_guesses(request: Request, response: Response, post_id: StatusID):
         if get_settings().relay_base:
             relayed = await _relay(request)
@@ -388,7 +443,7 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         return await _local(guess_consensus, post_id)
 
-    @app.post("/editorial/posts/{post_id}/guesses", response_model=RecordedGuess, tags=["Reader guesses"])
+    @app.post("/editorial/posts/{post_id}/guesses", response_model=RecordedGuess, tags=["Legacy predictions"], deprecated=True)
     async def submit_harm_guess(request: Request, response: Response, post_id: StatusID, guess: HarmGuess):
         if get_settings().relay_base:
             relayed = await _relay(request, body=guess.model_dump(mode="json"))

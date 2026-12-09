@@ -19,6 +19,7 @@ from .models import (
     AgentHarmBatch, AgentHarmItem, BriefContent, HARM_ORDINAL,
     HarmScore, InputCoverage, ThreadBrief,
 )
+from .reviewer_learning import with_reviewer_checks
 from .settings import get_settings
 from .text import clean_text
 
@@ -208,7 +209,7 @@ def analyze_thread(*, post_text: str, comments: list[str] | None = None,
                 continue
             try:
                 data, model, latency = _llm_json(
-                    system=_BRIEF_SYSTEM, user=build_user_prompt(post_text=post_text, comments=comments, post_meta=post_meta),
+                    system=with_reviewer_checks(_BRIEF_SYSTEM), user=build_user_prompt(post_text=post_text, comments=comments, post_meta=post_meta),
                     images=images, schema=BriefContent, max_tokens=1200,
                 )
                 try:
@@ -308,7 +309,7 @@ def score_texts_agent(texts: list[str], *, use_cache: bool = True) -> list[HarmS
                     reason = None
                     try:
                         data, model, _ = _llm_json(
-                            system=_HARM_SYSTEM,
+                            system=with_reviewer_checks(_HARM_SYSTEM),
                             user=json.dumps({"items": [{"i": i, "text": _clip(text, cfg.harm_chars)} for i, text in enumerate(values)]}, ensure_ascii=False),
                             schema=AgentHarmBatch, max_tokens=min(6000, 256 + 100 * len(chunk)),
                         )

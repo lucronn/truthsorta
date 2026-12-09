@@ -113,7 +113,7 @@ test('the Hasan example keeps each saved qualification and identifies the single
   expect(text).toContain(`truthsorta.com/#post-${announcement.id}?review=overview`);
 });
 
-test('native sharing receives every PNG page and a concealed review stays off the images', async ({page}) => {
+test('native sharing receives every PNG page and the editorial score after a community vote', async ({page}) => {
   const saved = review(original, 0, 'disputed');
   saved.has_scored_evidence = true;
   saved.fact_check!.content_harm.findings = [];
@@ -121,7 +121,9 @@ test('native sharing receives every PNG page and a concealed review stays off th
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [item], next_cursor: null}}));
   await page.addInitScript(captureReceiptPaints);
   await page.goto('/');
-  await page.getByRole('button', {name: 'Guess the Score'}).click();
+  const rating = page.locator('#post-501').getByRole('group', {name: 'Community harm rating'}).getByRole('button', {name: 'High'});
+  await rating.click();
+  await expect(rating).toHaveAttribute('aria-pressed', 'true');
   type SharingWindow = Window & {sharedNames?: string[]};
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'canShare', {value: (data: ShareData) => data.files?.every(file => file.type === 'image/png')});
@@ -134,11 +136,12 @@ test('native sharing receives every PNG page and a concealed review stays off th
   const {names, paints} = await page.evaluate(() => ({names: (window as SharingWindow).sharedNames!, paints: (window as RecordedWindow).receiptPaints}));
   expect(names).toEqual(names.map((_, index) => `truthsorta-501-${String(index + 1).padStart(String(names.length).length, '0')}.png`));
   expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
-  expect(paints.some(row => /\d+\/100/.test(row.text) || ['Harm score', 'Content harm', 'The Actual Truth', 'In brief', 'White Jesus says'].includes(row.text))).toBe(false);
+  expect(paints.some(row => /42\/100/.test(row.text))).toBe(true);
+  expect(paints.map(row => row.text).join(' ')).toContain('Factuality: Disputed');
   expect(paints.filter(row => row.text === 'truthsorta.com/#post-501?review=overview')).toHaveLength(names.length);
 });
 
-test('image-only shares distinguish saved screenshot wording from the posting account and withhold it with the review', async ({page}) => {
+test('image-only shares distinguish saved screenshot wording from the posting account and retain it after a vote', async ({page}) => {
   const image = {...posts[1], content_text: ''};
   const saved = review('', 1, 'disputed');
   saved.has_post_claim = true;
@@ -167,16 +170,15 @@ test('image-only shares distinguish saved screenshot wording from the posting ac
   expect(reviewed.text).toContain('Some text is uncertain');
   expect(reviewed.text).toContain(caption);
   expect(reviewed.text).toContain('@realDonaldTrump');
-  await page.getByRole('button', {name: 'Guess the Score'}).click();
-  const ineligible = page.locator('.other-rounds > summary');
-  if (await ineligible.isVisible()) await ineligible.click();
-  const concealed = await exportImage();
-  expect(concealed.name).toBe('truthsorta-500.png');
-  expect(concealed.text).toContain('Media attachment. See the original post.');
-  expect(concealed.text).not.toMatch(/Screenshot transcript|archivist|Harm score|The Actual Truth|\[unclear\]/);
+  const vote = page.getByRole('group', {name: 'Community harm rating'}).getByRole('button', {name: 'None'});
+  await vote.click();
+  await expect(vote).toHaveAttribute('aria-pressed', 'true');
+  const rated = await exportImage();
+  expect(rated.name).toBe(reviewed.name);
+  expect(rated.text).toBe(reviewed.text);
   saved.fact_check!.screenshot_transcripts = [];
   await page.reload();
-  await page.getByRole('button', {name: 'Guess the Score', exact: true}).click();
+  await expect(vote).toHaveAttribute('aria-pressed', 'true');
   const withoutTranscript = await exportImage();
   expect(withoutTranscript.name).toBe('truthsorta-500.png');
   expect(withoutTranscript.text).toContain('Media attachment. See the original post.');

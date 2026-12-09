@@ -1,4 +1,6 @@
 """Conservative persistent call accounting; never bypass quota with another key."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 import math
 import time
@@ -8,6 +10,18 @@ from zoneinfo import ZoneInfo
 from .cache import ResultCache
 from .errors import ServiceError
 from .settings import get_review_settings, get_settings
+
+
+_second_reader = ContextVar("second_reader", default=False)
+
+
+@contextmanager
+def second_reader_capacity():
+    token = _second_reader.set(True)
+    try:
+        yield
+    finally:
+        _second_reader.reset(token)
 
 
 class QuotaError(ServiceError):
@@ -68,6 +82,14 @@ class ReviewQuota(ResultCache):
         minute = db.execute("SELECT at FROM review_calls WHERE scope=? AND at>? ORDER BY at", (self.scope, now - 60)).fetchall()
         if len(minute) >= cfg.requests_per_minute:
             raise QuotaError("review_rate_limited", minute[0][0] + 60 - now)
+        # Under sustained load let a waiting reader use one of the existing
+        # OpenAI slots. The total minute/day allowances still apply to everyone.
+        if (self.scope == "openai_fallback" and not _second_reader.get() and cfg.requests_per_minute > 1
+                and len(minute) == cfg.requests_per_minute - 1
+                and db.execute("SELECT 1 FROM sqlite_schema WHERE name='second_analysis_jobs'").fetchone()
+                and db.execute("""SELECT 1 FROM second_analysis_jobs WHERE priority=1 AND attempts<3
+                    AND ready_at<=? LIMIT 1""", (now + 2,)).fetchone()):
+            raise QuotaError("review_rate_limited", 2)
         if cfg.tokens_per_day:
             used = db.execute("SELECT coalesce(sum(tokens),0) FROM review_tokens WHERE scope=? AND at>=?", (self.scope, start)).fetchone()[0]
             if used + max(1, tokens) > cfg.tokens_per_day:
