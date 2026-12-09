@@ -47,6 +47,15 @@ def release_backoffs(store):
         db.execute("UPDATE jobs SET retry_at=0 WHERE owner IS NULL")
 
 
+def test_rereading_identical_source_preserves_original_citation_record():
+    digest = hashlib.sha256(RECORD.encode()).hexdigest()
+    fact = draft(sources=[dict(url=SOURCE, title="Council meeting record")],
+                 evidence_audit=[dict(url=SOURCE, kind="page", retrieved_at="2026-11-01", content_sha256=digest)])
+    doc = EvidenceDocument(url=SOURCE, title="Later copy of the meeting record", text=RECORD, retrieved_at="2026-12-06")
+    passages = list(editor._catalog(fact, [doc], []).values())
+    assert passages and all(p.audit == fact.evidence_audit[0] and p.source == fact.sources[0] for p in passages)
+
+
 def test_captionless_video_cannot_be_published_as_a_reviewed_claim_free_post():
     body = original(text="", media_present=True, context="Author: @realDonaldTrump. ")
     candidate = draft(verdict="no_verifiable_claim")

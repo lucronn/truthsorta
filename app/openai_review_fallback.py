@@ -40,10 +40,26 @@ def _input_message(payload, images):
     return {"role": "user", "content": content}
 
 
+def _reserve_request(quota, pace_rate):
+    if not pace_rate:
+        quota.reserve()
+        return
+    deadline = time.monotonic() + remaining(90)
+    while True:
+        try:
+            quota.reserve()
+            return
+        except QuotaError as exc:
+            delay = exc.retry_after
+            if exc.code not in {"review_rate_limited", "review_openai_rate_limited"} or time.monotonic() + delay > deadline:
+                raise
+            time.sleep(delay)
+
+
 def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, schema=None, search=False,
-                   endpoint="https://api.openai.com/v1/responses", fast=False, groups=(), on_usage=None):
+                   endpoint="https://api.openai.com/v1/responses", fast=False, groups=(), on_usage=None,
+                   fast_reasoning="medium", pace_rate=False):
     """Use the same durable quota for structured reviews and web searches."""
-    timeout = remaining(cap)
     messages = [_input_message(payload, images), *(_input_message(item, media) for item, media in groups)]
     body = {"model": cfg.model, "instructions": instructions, "input": messages,
             "reasoning": {"effort": get_settings().reasoning if cfg.provider == "agent" else "low"},
@@ -54,9 +70,10 @@ def request_openai(instructions, payload, images, model, *, cfg, cap, tokens, sc
         body.update(tools=[{"type": "web_search", "search_context_size": "medium"}], tool_choice="required",
                     max_tool_calls=4, include=["web_search_call.action.sources"])
     if fast:
-        body.update(service_tier="priority", reasoning={"effort": "medium"})
+        body.update(service_tier="priority", reasoning={"effort": fast_reasoning})
     quota = ReviewQuota(cfg)
-    quota.reserve()
+    _reserve_request(quota, pace_rate)
+    timeout = remaining(cap)
     try:
         with _http_client(http2=False, follow_redirects=False, trust_env=False, timeout=timeout) as client:
             response = client.post(endpoint, json=body,
