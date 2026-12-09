@@ -84,8 +84,8 @@ export function claimQuote(claim: string, original: string, hasImages = false): 
 
 
 const uncertainOCR = /\[unclear\]/i;
-export const screenshotAttribution = (transcript: ScreenshotTranscript) =>
-  `Screenshot transcript · ${transcript.speaker || 'Speaker not visible'}`;
+export const screenshotAttribution = (transcript: ScreenshotTranscript, imageNumber?: number) =>
+  `${imageNumber ? `Image ${imageNumber} · ` : ''}Screenshot transcript · ${transcript.speaker || 'Speaker not visible'}`;
 
 export function screenshotClaimQuote(claim: string, transcripts: ScreenshotTranscript[]) {
   const assertion = claim.replace(/^[^.!?]{1,95}\b(?:asserts?|claims?|alleges?|states?|says?|reports?|writes?|said|reported|claimed|reads?)\s*(?:that\s+|:\s*)/i, '');

@@ -1,4 +1,3 @@
-import { cardVerdict, claimTallies, publicExplanation } from './claimResearch';
 import { commenterBadges } from './commenterBadges';
 import { imageEvidencePassages } from './passageAnnotations';
 import { ImageEvidence, Media } from './PostContent';
@@ -6,13 +5,10 @@ import { safeUrl } from './text';
 import { rankingCategoryNames, type HarmFinding, type Post, type RankingContext, type ReviewEntry } from './types';
 
 export function RankingDetails({ context }: { context: RankingContext }) {
-  const {entry, category, tags} = context;
-  const fact = entry.review.fact_check;
+  const {entry, category, tags, tieBreak} = context;
   const isPravda = category === 'untruthful';
   const isComment = category === 'commenters';
   const score = entry.review.harm?.score;
-  const rationale = publicExplanation((isPravda ? fact?.explanation : fact?.content_harm.rationale) || '');
-  const claims = fact ? claimTallies(fact).filter(group => ['disputed', 'mixed', 'unverifiable'].includes(group.verdict)) : [];
   const pattern = isComment && entry.commenter_pattern;
   const badge = pattern && commenterBadges[pattern.kind];
   const replyTo = entry.parent?.account.acct || entry.parent?.account.username;
@@ -20,17 +16,15 @@ export function RankingDetails({ context }: { context: RankingContext }) {
   return <section className="review-context rank-reason" aria-labelledby="ranking-reason-title">
     <h3 id="ranking-reason-title">Why it ranked</h3>
     <p className="ranking-position">#{entry.rank} · {rankingCategoryNames[category]}</p>
-    {isPravda ? <>
-      <p>{fact && <>{cardVerdict(fact, true).label} · </>}<strong>{entry.factuality_points}/60</strong> factuality risk</p>
-      <p>Pravda ranks posts by factuality risk from sourced disputed and mixed claims.</p>
-    </> : <p>{isComment ? 'This account ranks by the combined harm of its highest-scoring reviewed reply' : 'Posts rank by combined harm'}{score != null && <> (<strong>{score}/100</strong>)</>}.</p>}
-    {rationale && <p>{rationale}</p>}
-    {!!claims.length && <p><strong>Claim findings</strong> · {claims.map(group => `${group.indices.length} ${group.label}`).join(' · ')}</p>}
-    {isComment && <p>{replyTo && <>Reply to @{replyTo} · </>}{entry.harmful_comments} harmful {entry.harmful_comments === 1 ? 'comment' : 'comments'} in the reviewed sample</p>}
+    {isPravda ? <p><strong>{entry.factuality_points}/60</strong> factuality risk from sourced disputed or mixed claims.</p>
+      : <p><strong>{score}/100</strong> combined harm{isComment && <> for this account’s highest-scoring reviewed reply{replyTo && <> to @{replyTo}</>}</>}.</p>}
+    {tieBreak && <p>{isPravda ? `Equal risk scores are ordered by combined harm (here, ${score}/100).`
+      : `Equal harm scores are ordered by factuality risk (here, ${entry.factuality_points}/60).`}
+      {tieBreak === 'id' && <> Both scores are tied. Higher {isComment ? 'reply' : 'post'} IDs rank first. This ID is {entry.item.id}.</>}</p>}
+    {isComment && <p>{entry.harmful_comments} qualifying {entry.harmful_comments === 1 ? 'reply' : 'replies'} in this account’s reviewed sample.</p>}
     {pattern && badge && <div className="review-commenter-pattern">
-      <h4><span lang="la">{badge.name}</span> · {badge.label}</h4>
+      <h4>Reply pattern · <span lang="la">{badge.name}</span> ({badge.translation})</h4>
       <p>{badge.evidence} · {pattern.count}{pattern.kind !== 'recurring_harm' && ` of ${entry.harmful_comments}`}</p>
-      <p>{badge.glossary}</p>
     </div>}
     {!!tags?.length && <ul className="review-editorial-tags" role="list" aria-label="Editorial tags">{tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
   </section>;

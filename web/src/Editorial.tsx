@@ -1,12 +1,15 @@
-import { ChevronRight, History, Info, LoaderCircle } from 'lucide-react';
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, History, Info, LoaderCircle, X } from 'lucide-react';
 import wordPolicy from '../../app/editorial_word_policy.json' with { type: 'json' };
 import { harmLevelForScore, severityInk, severityLabel } from './severity';
-import type { ArchiveCallback, ArchiveStats, EditorialSnapshot, Level, PatternCount, Post, WordUsage } from './types';
+import { reviewHash } from './readerLinks';
+import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
+import type { ArchiveCallback, ArchiveStats, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
 
 export const editorialTags = ['Repeat Claim', 'ALL CAPS Alert', 'Act of God'] as const;
 export type EditorialTag = typeof editorialTags[number];
 
-const wordExclusions = new Set(wordPolicy.excluded_caps);
+const wordExclusions = new Set([...wordPolicy.excluded_caps, ...wordPolicy.function_words]);
 const trumpSignature = new RegExp(wordPolicy.signature, 'gi');
 
 export function postTags(post: Post, callback?: ArchiveCallback): EditorialTag[] {
@@ -25,11 +28,14 @@ const dates = new Intl.DateTimeFormat(undefined, {
   month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
 });
 
-function weekRange(startsOn: string) {
-  const start = new Date(startsOn);
-  const end = new Date(start);
+function weekEnd(startsOn: string) {
+  const end = new Date(startsOn);
   end.setUTCDate(end.getUTCDate() + 6);
-  return dates.formatRange(start, end);
+  return end;
+}
+
+function weekRange(startsOn: string, through?: string | null) {
+  return dates.formatRange(new Date(startsOn), through ? new Date(through) : weekEnd(startsOn));
 }
 
 const callbackLabels = {
@@ -41,31 +47,71 @@ const callbackLabels = {
 
 export function CallbackLink({ callback }: { callback: ArchiveCallback }) {
   return <a className="archive-callback" href={`#post-${callback.post_id}`}>
-    <History aria-hidden="true" size={16} /><span><strong>{callbackLabels[callback.relation]}</strong><time dateTime={callback.posted_at}>{dates.format(new Date(callback.posted_at))}</time></span><ChevronRight aria-hidden="true" size={15} />
+    <History aria-hidden="true" size={16} /><span><strong>{callbackLabels[callback.relation]}</strong>
+      {callback.claim_excerpt && <span className="callback-claim">{callback.claim_excerpt}</span>}<time dateTime={callback.posted_at}>{dates.format(new Date(callback.posted_at))}</time></span><ChevronRight aria-hidden="true" size={15} />
   </a>;
 }
 
-function PatternList({ title, entries, unit }: { title: string; entries: PatternCount[]; unit: string }) {
+type Sample = {title: string; ids: string[]; section?: 'harm' | 'facts'};
+const Samples = createContext<{posts: Record<string, ExamplePost>; open: (sample: Sample) => void} | null>(null);
+
+function Metric({ ids, title, section, className, children }: {ids?: string[]; title: string; section?: Sample['section']; className?: string; children: ReactNode}) {
+  const samples = useContext(Samples);
+  const available = ids?.filter(id => samples?.posts[id]);
+  if (!samples || !available?.length) return <span className={className}>{children}</span>;
+  return <button type="button" className={`recap-metric ${className || ''}`} aria-description={`View example posts for ${title}`}
+    aria-haspopup="dialog" onClick={modalTrigger(() => samples.open({title, section, ids: available}))}>{children}</button>;
+}
+
+function ExampleDialog({ sample, posts, onClose }: {sample: Sample; posts: Record<string, ExamplePost>; onClose: () => void}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useModal(ref);
+  return <dialog ref={ref} className="recap-examples" aria-labelledby="recap-examples-title" onCancel={onClose} onClick={dismissOnBackdrop(onClose)}>
+    <header><h2 id="recap-examples-title">{sample.title}</h2>
+      <button type="button" className="icon-button" aria-label="Close examples" onClick={onClose}><X size={20} aria-hidden="true" /></button></header>
+    <p>Example {sample.ids.length === 1 ? 'post' : 'posts'}</p>
+    <ul>{sample.ids.filter(id => posts[id]).map(id => {
+      const post = posts[id];
+      const archive = sample.section ? reviewHash(id, undefined, sample.section) : `#post-${id}`;
+      return <li key={id}><a href={post.reviewed ? archive : `https://truthsocial.com/@realDonaldTrump/posts/${id}`}
+        target={post.reviewed ? undefined : '_blank'} rel={post.reviewed ? undefined : 'noreferrer'}>
+        <span>{post.excerpt || `Post ${id}`}</span>
+        <small><time dateTime={post.posted_at}>{dates.format(new Date(post.posted_at))}</time> · {post.reviewed ? sample.section ? 'Archived review' : 'Archived post' : 'Original on Truth Social'}</small>
+      </a></li>;
+    })}</ul>
+  </dialog>;
+}
+
+function counted(count: number, unit: string) {
+  return `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+function PatternList({ title, entries, unit }: { title: string; entries: PatternCount[]; unit: 'post' | 'mention' }) {
   if (!entries.length) return null;
-  return <div className="recap-patterns"><h4>{title}</h4><ul>{entries.map(({label, count}) => <li key={label}>{label}<span>{count} {count === 1 ? unit : `${unit}s`}</span></li>)}</ul></div>;
+  return <div className="recap-patterns"><h4>{title}</h4><ul>{entries.map(({label, count, post_count, example_ids}) =>
+    <li key={label}><Metric className="recap-pattern-row" title={`${label} · ${counted(count, unit)}`} ids={example_ids}>
+      <strong>{label}</strong><span>{counted(count, unit)}{unit === 'mention' && post_count != null && ` · ${counted(post_count, 'post')}`}</span>
+    </Metric></li>)}</ul></div>;
 }
 
 function TopTerms({ usage }: { usage: WordUsage }) {
   const maximum = usage.terms[0]?.count || 1;
   return <section className="recap-words" aria-labelledby="top-terms-heading">
-    <h2 id="top-terms-heading">Trump’s most-used terms</h2>
-    <p>Mentions in {usage.text_posts.toLocaleString()} saved {usage.text_posts === 1 ? 'post' : 'posts'} with text over eight weeks.</p>
+    <h2 id="top-terms-heading">Frequently mentioned political terms and names</h2>
+    <p>Eight weeks · <Metric title="Text posts in the eight-week sample" ids={usage.example_ids}>{counted(usage.text_posts, 'archived post')} with text</Metric></p>
     {usage.terms.length ? <ol className="recap-term-list">
-      {usage.terms.map(({label, count}) => <li key={label}>
-        <span>{label}</span><strong>{count.toLocaleString()}</strong>
-        <span className="recap-term-bar" aria-hidden="true"><i style={{width: `${(count / maximum) * 100}%`}} /></span>
+      {usage.terms.map(({label, count, post_count, example_ids}) => <li key={label}>
+        <Metric className="recap-term-row" title={`${label} · ${counted(count, 'mention')}`} ids={example_ids}>
+          <strong>{label}</strong><span>{counted(count, 'mention')}{post_count != null && ` · ${counted(post_count, 'post')}`}</span>
+          <span className="recap-term-bar" aria-hidden="true"><i style={{width: `${(count / maximum) * 100}%`}} /></span>
+        </Metric>
       </li>)}
     </ol> : <p>No recurring terms found in this sample.</p>}
   </section>;
 }
 
 const claimVerdicts = [
-  ['supported', 'Supported'], ['mixed', 'Mixed'], ['disputed', 'Disputed'], ['unverifiable', 'Unverifiable'],
+  ['supported', 'Supported'], ['mixed', 'Mixed'], ['disputed', 'Disputed'], ['unverifiable', 'Insufficient evidence'],
 ] as const;
 const percent = new Intl.NumberFormat(undefined, {style: 'percent', maximumFractionDigits: 1});
 
@@ -75,26 +121,27 @@ function shareLabel(fraction: number) {
   return percent.format(fraction);
 }
 
-function CountDistribution({ entries, total, label }: {
-  entries: (PatternCount & {color?: string})[]; total: number; label: string;
+function CountDistribution({ entries, total, label, unit, section }: {
+  entries: (PatternCount & {color?: string})[]; total: number; label: string; unit: string; section: 'harm' | 'facts';
 }) {
   return <ul className="recap-counts" aria-label={label}>
-    {entries.map(({label, count, color}) => {
+    {entries.map(({label, count, color, example_ids}) => {
       const fraction = count / total;
-      return <li key={label}>
+      return <li key={label}><Metric className="recap-count-row" ids={example_ids} section={section} title={`${label} · ${count.toLocaleString()} of ${counted(total, unit)}`}>
         <span>{label}</span>
         <span className="recap-count-track" aria-hidden="true"><i style={{width: `${fraction * 100}%`, backgroundColor: color}} /></span>
         <strong>{count.toLocaleString()}</strong><span className="recap-share">{shareLabel(fraction)}</span>
-      </li>;
+      </Metric></li>;
     })}
   </ul>;
 }
 
 function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
-  const verdictCounts = claimVerdicts.map(([verdict, label]) => ({label, count: stats.claim_verdicts[verdict]}));
+  const sample = stats.samples || {};
+  const verdictCounts = claimVerdicts.map(([verdict, label]) => ({label, count: stats.claim_verdicts[verdict], example_ids: sample[verdict]}));
   const claimCount = verdictCounts.reduce((sum, entry) => sum + entry.count, 0);
   const harmCounts = (Object.keys(severityLabel) as Level[]).map(level => ({
-    label: severityLabel[level], count: stats.harm_levels[level], color: severityInk(level),
+    label: severityLabel[level], count: stats.harm_levels[level], color: severityInk(level), example_ids: sample[level],
   }));
   const postRange = stats.oldest_post && stats.newest_post &&
     dates.formatRange(new Date(stats.oldest_post), new Date(stats.newest_post));
@@ -104,32 +151,35 @@ function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
       {postRange && <span>{postRange}</span>}
     </header>
     {stats.observed_posts === 0 ? <p>No dated posts in the archive yet.</p> :
-      <p><strong>{stats.reviewed_posts.toLocaleString()} of {stats.observed_posts.toLocaleString()}</strong> dated {stats.observed_posts === 1 ? 'post' : 'posts'} reviewed.</p>}
+      <p><Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()}</Metric> of <Metric ids={sample.observed} title="Dated archive posts">{counted(stats.observed_posts, 'dated post')}</Metric> reviewed.</p>}
     {stats.reviewed_posts > 0 && <div className="recap-archive-panels">
       <section aria-labelledby="archive-harm-heading">
         <h3 id="archive-harm-heading">Harm scores</h3>
         {stats.scored_posts > 0 ? <>
-          {stats.median_harm != null && <p className="recap-stat-value"><strong>{stats.median_harm.toLocaleString()}<small>/100</small></strong> median score</p>}
-          <p>{stats.scored_posts.toLocaleString()} of {stats.reviewed_posts.toLocaleString()} reviewed {stats.reviewed_posts === 1 ? 'post' : 'posts'} had evidence for a score.</p>
-          <CountDistribution entries={harmCounts} total={stats.scored_posts} label="Scored posts by harm level" />
+          {stats.median_harm != null && <p className="recap-stat-value"><Metric ids={sample.median} section="harm" title="Posts at the median harm score"><strong>{stats.median_harm.toLocaleString()}<small>/100</small></strong></Metric> median score</p>}
+          <p><Metric ids={sample.scored} section="harm" title="Posts with harm scores">{counted(stats.scored_posts, 'scored post')}</Metric> of <Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()} reviewed</Metric></p>
+          <CountDistribution entries={harmCounts} total={stats.scored_posts} label="Scored posts by harm level" unit="scored post" section="harm" />
         </> : <p>No reviewed posts have an evidence-backed harm score.</p>}
       </section>
       <section aria-labelledby="archive-claims-heading">
         <h3 id="archive-claims-heading">Factual claims</h3>
         {claimCount > 0 ? <>
-          <p className="recap-stat-value"><strong>{claimCount.toLocaleString()}</strong> {claimCount === 1 ? 'claim' : 'claims'} assessed</p>
-          <p>{stats.posts_with_disputed_claims.toLocaleString()} of {stats.posts_with_claims.toLocaleString()} {stats.posts_with_claims === 1 ? 'post' : 'posts'} with assessed claims had at least one disputed claim.</p>
-          <CountDistribution entries={verdictCounts} total={claimCount} label="Assessed claims by verdict" />
+          <p className="recap-stat-value"><Metric ids={sample.claims} section="facts" title="Posts with assessed claims"><strong>{claimCount.toLocaleString()}</strong></Metric> individual {claimCount === 1 ? 'claim' : 'claims'} assessed</p>
+          <CountDistribution entries={verdictCounts} total={claimCount} label="Assessed claims by verdict" unit="individual claim" section="facts" />
+          <p className="recap-post-rate">Posts with at least one dispute<br/>
+            <Metric ids={sample.disputed} section="facts" title="Posts with at least one disputed claim">{stats.posts_with_disputed_claims.toLocaleString()} ({shareLabel(stats.posts_with_disputed_claims / stats.posts_with_claims)})</Metric>
+            {' of '}<Metric ids={sample.claims} section="facts" title="Posts with assessed claims">{counted(stats.posts_with_claims, 'post')} with assessed claims</Metric>
+          </p>
         </> : <p>No factual claims were assessed in these reviews.</p>}
       </section>
     </div>}
   </section>;
 }
 
-function AverageHarm({ score }: { score: number }) {
+function AverageHarm({ score, period, ids }: { score: number; period: string; ids?: string[] }) {
   const level = harmLevelForScore(score);
   return <div className="recap-score">
-    <span><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]} Harm</span>
+    <Metric ids={ids} section="harm" title={`Average harm · ${period}`}><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]}</Metric>
     <div className="recap-meter" aria-hidden="true">
       <i style={{width: `${score}%`, backgroundColor: severityInk(level)}} />
     </div>
@@ -137,30 +187,47 @@ function AverageHarm({ score }: { score: number }) {
 }
 
 export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot | null; error: boolean; onRetry: () => void }) {
+  const [sample, setSample] = useState<Sample | null>(null);
   const weeks = data?.weeks ?? [];
   const emptyWeeks = weeks.filter(week => week.observed === 0);
-  return <section className="weekly-recap" aria-label="Weekly recap">
+  const through = data?.archive_stats?.newest_post?.slice(0, 10);
+  const firstDate = data?.archive_stats?.oldest_post?.slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const beforeCoverage = (week: RecapWeek) => firstDate && weekEnd(week.starts_on).toISOString().slice(0, 10) < firstDate;
+  const posts = data?.examples || {};
+  return <Samples.Provider value={{posts, open: setSample}}><section className="weekly-recap" aria-label="Weekly recap">
     {!data && (error ?
       <div className="feed-error" role="alert"><Info aria-hidden="true" size={21} /><h2>The recap couldn’t be loaded.</h2><button className="secondary-button" onClick={onRetry}>Try again</button></div> :
       <div className="thread-loading" role="status"><LoaderCircle aria-hidden="true" size={17} className="spin" />Loading the recap…</div>)}
-    {data?.archive_stats && <ArchiveOverview stats={data.archive_stats} />}
     {data && !data.archive_stats && !weeks.length && <p className="recap-empty">No dated posts in the archive yet.</p>}
-    {weeks.length > 0 && <section aria-labelledby="recap-weeks-heading">
-      <h2 id="recap-weeks-heading" className="recap-weeks-heading">Latest eight weeks</h2>
-      {weeks.filter(week => week.observed > 0).map(week => <section className="recap-week" key={week.starts_on}>
-        <div className="recap-week-label"><h3>{weekRange(week.starts_on)}</h3>
-          <span>{week.reviewed} of {week.observed} reviewed{week.scored != null && week.scored !== week.reviewed && ` · ${week.scored} scored`}</span>
+    {weeks.length > 0 && <section aria-label="Latest eight weeks">
+      {weeks.filter(week => week.observed > 0).map(week => {
+        const latest = week === weeks[0];
+        const end = weekEnd(week.starts_on).toISOString().slice(0, 10);
+        const currentWeek = latest && through && week.starts_on <= today && today <= end;
+        const period = weekRange(week.starts_on, latest && through && through >= week.starts_on && through <= end ? through : undefined);
+        return <section className={`recap-week${latest ? ' latest-week' : ''}`} key={week.starts_on}>
+        <div className="recap-week-label"><h3>{latest ? currentWeek ? 'Week to date' : 'Latest week' : weekRange(week.starts_on)}</h3>
+          {latest && <span>{through ? <>Data through <time dateTime={through}>{dates.format(new Date(through))}</time> UTC</> : weekRange(week.starts_on)}</span>}
+          {!latest && firstDate && week.starts_on < firstDate && firstDate <= end && <span>Coverage began {dates.format(new Date(firstDate))}</span>}
+          <p className="recap-week-volume">
+            {week.scored != null && <><Metric ids={week.samples?.scored} section="harm" title={`Scored posts · ${period}`}>{week.scored} scored</Metric>{' of '}</>}
+            <Metric ids={week.samples?.observed} title={`Archived posts · ${period}`}>{week.observed} archived</Metric> · <Metric ids={week.samples?.reviewed} title={`Reviewed posts · ${period}`}>{week.reviewed} reviewed</Metric>
+          </p>
         </div>
-        {week.average_harm != null && <AverageHarm score={week.average_harm} />}
+        {week.average_harm != null && <AverageHarm score={week.average_harm} period={period} ids={week.samples?.scored} />}
         {!!(week.themes.length || week.uppercase_words.length) && <details className="recap-disclosure"><summary>Themes &amp; uppercase words</summary>
           <div className="recap-pattern-grid"><PatternList title="Themes" entries={week.themes} unit="post" /><PatternList title="Uppercase words" entries={week.uppercase_words} unit="mention" /></div>
         </details>}
-      </section>)}
+      </section>;})}
       {emptyWeeks.length > 0 && <details className="recap-empty-weeks">
-        <summary>{emptyWeeks.length} {emptyWeeks.length === 1 ? 'week' : 'weeks'} with no archived posts</summary>
-        <ul>{emptyWeeks.map(week => <li key={week.starts_on}><time dateTime={week.starts_on}>{weekRange(week.starts_on)}</time></li>)}</ul>
+        <summary>{counted(emptyWeeks.length, 'week')} {emptyWeeks.every(beforeCoverage) ? 'before archive coverage' : 'with no archived posts'}</summary>
+        <ul>{emptyWeeks.map(week => <li key={week.starts_on}><time dateTime={week.starts_on}>{weekRange(week.starts_on)}</time>
+          {beforeCoverage(week) && !emptyWeeks.every(beforeCoverage) && ' · Before coverage'}</li>)}</ul>
       </details>}
     </section>}
     {data?.word_usage && <TopTerms usage={data.word_usage} />}
-  </section>;
+    {data?.archive_stats && <ArchiveOverview stats={data.archive_stats} />}
+    {sample && <ExampleDialog sample={sample} posts={posts} onClose={() => setSample(null)} />}
+  </section></Samples.Provider>;
 }

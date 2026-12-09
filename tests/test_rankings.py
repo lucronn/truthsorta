@@ -1,12 +1,15 @@
+import asyncio
 import json
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from conftest import seed_historical_result
 from app.models import PostItem
-from app.rankings import saved_rankings
+from app.rankings import Rankings, saved_rankings
+from app.ranking_snapshot import RankingSnapshot
 from app.review_models import FactReview
 from app.review_registry import ReviewRegistry, observed_input
 from test_api import install_relay
@@ -101,6 +104,16 @@ def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
     assert all(row.review.fact_check.cached for row in rows)
 
 
+def test_saturated_harm_scores_use_risk_then_highest_numeric_id():
+    store = ReviewRegistry()
+    for post_id, verdict in [(18, "disputed"), (19, "disputed"), (100, "supported")]:
+        save(store, item(post_id), score=100, verdict=verdict)
+    rows = saved_rankings(store).harmful_posts
+    assert [row.review.harm.score for row in rows] == [100, 100, 100]
+    assert [row.item.id for row in rows] == ["19", "18", "100"]
+    assert rows[0].factuality_points == rows[1].factuality_points > rows[2].factuality_points
+
+
 def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_order():
     store = ReviewRegistry()
     first, second, third = [item(id) for id in (1, 2, 3)]
@@ -164,6 +177,45 @@ def test_alias_only_and_invalid_result_accounted_for():
     result = saved_rankings(store)
     assert [e.item.id for e in result.harmful_posts] == ["1"]
     assert result.coverage.excluded_reviews == 1
+
+
+def test_slow_ranking_refresh_is_shared_and_keeps_the_last_complete_list_readable():
+    async def exercise():
+        started, release = asyncio.Event(), asyncio.Event()
+        builds = 0
+
+        async def build():
+            nonlocal builds
+            builds += 1
+            started.set()
+            await release.wait()
+            if builds == 3:
+                raise ValueError("invalid snapshot")
+            return Rankings(generated_at=str(builds))
+
+        snapshots = RankingSnapshot(build)
+        first = asyncio.create_task(snapshots.read())
+        await started.wait()
+        second = asyncio.create_task(snapshots.read())
+        await asyncio.sleep(0)
+        release.set()
+        assert await first is await second
+        assert builds == 1
+        snapshots.updated_at -= 10
+        started.clear()
+        release.clear()
+        update = asyncio.create_task(snapshots.read(refresh=True))
+        await started.wait()
+        assert (await asyncio.wait_for(snapshots.read(), 1)).generated_at == "1"
+        release.set()
+        assert (await update).generated_at == "2"
+        assert builds == 2
+        snapshots.updated_at -= 10
+        with pytest.raises(ValueError):
+            await snapshots.read(refresh=True)
+        assert (await snapshots.read()).generated_at == "2"
+
+    asyncio.run(exercise())
 
 
 def test_rankings_endpoint_and_relay(monkeypatch):

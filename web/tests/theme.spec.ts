@@ -73,7 +73,7 @@ test('the OS theme reaches the feed, open replies and review controls without a 
   await expect(replies).toHaveCount(2);
   const reply = replies.first();
   const nav = page.getByRole('navigation', {name: /^(Main|Mobile) navigation$/});
-  const search = page.getByRole('searchbox', {name: 'Search loaded posts'});
+  const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
   const mark = post.getByTestId('passage-highlight').first().getByRole('button');
   const score = post.getByTestId('harm-meter');
   const opener = post.getByRole('button', {name: 'Review & sources'});
@@ -142,6 +142,8 @@ test('Hall of Claims rows use the same surface and keep the factuality ratings d
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({colorScheme: scheme});
     await expect(ratings).toHaveText(['no', 'Sorta true']);
+    await expect(cards.first().locator('.card-fact-trigger')).toHaveAccessibleDescription('Disputed');
+    await expect(cards.last().locator('.card-fact-trigger')).toHaveAccessibleDescription('Mixed evidence');
     await expectDividedRows(cards);
     for (const card of await cards.all()) {
       await expectFlatCard(card);

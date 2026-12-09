@@ -76,12 +76,19 @@ def is_trump_account(item: PostItem) -> bool:
     return (item.account.acct or "").lower() == "realdonaldtrump" or item.account.id == "107780257626128497"
 
 
+# Shared with the archive query so SQLite can use its partial index for keyset paging.
+ARCHIVED_POST = "CASE WHEN json_valid({column}) THEN json_extract({column},'$.item_type') END='post'"
+
+
 class ReviewRegistry(ResultCache):
     def __init__(self, path=None, **kwargs):
         super().__init__(path or get_settings().cache_path, **kwargs)
         with self._connection(write=True) as db:
             db.execute("""CREATE TABLE IF NOT EXISTS observed_items (
                 item_id TEXT PRIMARY KEY, input_json TEXT NOT NULL, observed_at REAL NOT NULL)""")
+            db.execute(f"""CREATE INDEX IF NOT EXISTS archive_post_order
+                ON observed_items(length(item_id) DESC, item_id DESC)
+                WHERE {ARCHIVED_POST.format(column='input_json')}""")
             db.execute("""CREATE TABLE IF NOT EXISTS review_aliases (
                 input_key TEXT PRIMARY KEY, result_key TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS item_reviews (

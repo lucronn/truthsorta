@@ -1,10 +1,13 @@
 import { christianJudgment, leadingChristianObservation, verdictLabels } from './ChristianAlignment';
 import { screenshotAttribution } from './claimQuote';
+import { publicExplanation, reportedScope, reportSentences } from './claimResearch';
+import { reviewHash } from './readerLinks';
+import { numberedImages } from './reviewImages';
 import { completedReview, displayHarm, factBrief, factualityRating, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
-import { cleanText } from './text';
+import { cleanText, safeUrl } from './text';
 import { severityLabel, severityPalette } from './severity';
-import { rankingCategoryNames, type Post, type Review } from './types';
+import { rankingCategoryNames, type Post, type Review, type Source } from './types';
 
 const width = 880;
 const padding = 40;
@@ -19,17 +22,19 @@ const linkColor = '#e0c9ff';
 const rule = '#493950';
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const singleImageHeight = 1_500;
-const continuationHeight = singleImageHeight - 155; // Space for OCR attribution and the numbered footer.
 
 export interface ReceiptOptions {
   kind?: 'post' | 'comment';
   parent?: Post | null;
   rank?: number;
   ranking?: 'untruthful' | 'harmful' | 'commenters';
+  factualityPoints?: number;
 }
 type Row = {line: string; font: string; color: string; x: number; y: number};
 type Fill = {x: number; y: number; w: number; h: number; color: string};
 type TranscriptCredit = {from: number; to: number; label: string; uncertain: boolean};
+type PageContext = { verdict: string; correction: string; limitation: string; source?: Source; rank: string; url?: string;
+  evidenceStart: number; evidenceEnd: number };
 
 function lineWrap(context: CanvasRenderingContext2D, value: string, available: number, maxLines: number) {
   const lines: string[] = [];
@@ -102,8 +107,8 @@ function originalLines(ctx: CanvasRenderingContext2D, text: string): string[] {
   return lines;
 }
 
-function pageEnds(ctx: CanvasRenderingContext2D, rows: Row[], height: number, together: [number, number][]) {
-  if (height <= singleImageHeight) return [height];
+function pageEnds(ctx: CanvasRenderingContext2D, rows: Row[], height: number, together: [number, number][], continuationHeight: number) {
+  if (height <= continuationHeight) return [height];
   const breaks: number[] = [];
   const groups = together.filter(([top, end]) => end - top <= continuationHeight);
   const boundaries = groups.flat();
@@ -135,9 +140,20 @@ function pageEnds(ctx: CanvasRenderingContext2D, rows: Row[], height: number, to
 }
 
 async function renderPages(ctx: CanvasRenderingContext2D, rows: Row[], fills: Fill[], height: number,
-  together: [number, number][], credits: TranscriptCredit[], name: string, author: string) {
-  const ordered = height > singleImageHeight ? [...rows].sort((a, b) => a.y - b.y) : rows;
-  const ends = pageEnds(ctx, ordered, height, together);
+  together: [number, number][], credits: TranscriptCredit[], name: string, author: string, context: PageContext) {
+  const font = `500 23px ${sans}`;
+  ctx.font = font;
+  const wrap = (value: string) => value ? lineWrap(ctx, value, contentWidth, Infinity).lines : [];
+  const identity = wrap([context.rank, context.verdict].filter(Boolean).join(' · '));
+  const evidence = [...wrap(context.correction), ...wrap(context.limitation),
+    ...wrap(context.source ? `Source · ${context.source.title} (${new URL(context.source.url).hostname.replace(/^www\./, '')})` : '')];
+  const footer = context.url ? ['Review and sources', ...wrap(context.url)] : [];
+  const footerHeight = footer.length ? 36 + footer.length * 29 : 0;
+  const continuedHeight = credits.reduce((max, credit) => Math.max(max, wrap(credit.label).length * 29 + (credit.uncertain ? 30 : 0) + 12), 0);
+  const ordered = [...rows].sort((a, b) => a.y - b.y);
+  const carryHeight = 38 + (identity.length + evidence.length) * 29 + continuedHeight;
+  const ends = height + footerHeight <= singleImageHeight ? [height]
+    : pageEnds(ctx, ordered, height, together, singleImageHeight - carryHeight - footerHeight - 58);
   const multipart = ends.length > 1;
   const files: File[] = [];
   let start = 0;
@@ -145,20 +161,20 @@ async function renderPages(ctx: CanvasRenderingContext2D, rows: Row[], fills: Fi
   for (const [index, end] of ends.entries()) {
     const {canvas} = ctx;
     const continued = credits.find(credit => credit.from < start && credit.to > start);
-    const inset = continued ? (continued.uncertain ? 90 : 60) : multipart ? 24 : 0;
-    canvas.height = end - start + inset + (multipart ? 65 : 0);
+    ctx.font = font;
+    const hasEvidence = context.evidenceStart >= start && context.evidenceEnd <= end;
+    const carry = multipart ? [...(start > 0 ? identity : []), ...(!hasEvidence ? evidence : [])] : [];
+    const transcript = continued ? [...wrap(continued.label), ...(continued.uncertain ? ['Some text is uncertain'] : [])] : [];
+    const inset = multipart ? 24 + (carry.length + transcript.length) * 29 + (carry.length ? 12 : 0) : 0;
+    canvas.height = end - start + inset + footerHeight + (multipart ? 58 : 0);
     ctx.textBaseline = 'top';
     ctx.fillStyle = paper;
     ctx.fillRect(0, 0, width, canvas.height);
-    if (continued) {
-      ctx.font = `600 25px ${sans}`;
-      ctx.fillStyle = linkColor;
-      ctx.fillText(lineWrap(ctx, continued.label, contentWidth, 1).lines[0], padding, 15);
-      if (continued.uncertain) {
-        ctx.fillStyle = muted;
-        ctx.fillText('Some text is uncertain', padding, 46);
-      }
-    }
+    ctx.font = font;
+    ctx.fillStyle = ink;
+    carry.forEach((line, i) => ctx.fillText(line, padding, 12 + i * 29));
+    ctx.fillStyle = linkColor;
+    transcript.forEach((line, i) => ctx.fillText(line, padding, 12 + (carry.length + i) * 29));
     for (const fill of fills) {
       const top = Math.max(start, fill.y);
       const bottom = Math.min(end, fill.y + fill.h);
@@ -171,6 +187,14 @@ async function renderPages(ctx: CanvasRenderingContext2D, rows: Row[], fills: Fi
       ctx.font = row.font;
       ctx.fillStyle = row.color;
       ctx.fillText(row.line, row.x, inset + row.y - start);
+    }
+    if (footer.length) {
+      const top = inset + end - start;
+      ctx.fillStyle = rule;
+      ctx.fillRect(padding, top, contentWidth, 2);
+      ctx.font = font;
+      ctx.fillStyle = linkColor;
+      footer.forEach((line, i) => ctx.fillText(line, padding, top + 14 + i * 29));
     }
     if (multipart) {
       ctx.font = `500 25px ${sans}`;
@@ -293,11 +317,13 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     }
   }
   let y = 88;
+  let ratingLabel = '';
   if (fact) {
     const rating = factualityRating(post, fact, options.ranking === 'untruthful');
-    const label = `Factuality: ${rating.label}`;
-    put(label, metaFont, ink, right - measure(label, metaFont), y);
-    y += 32;
+    const label = options.ranking === 'untruthful' && rating.label === 'Sorta true' ? 'Mixed evidence'
+      : rating.label === 'no' ? 'Disputed' : rating.label;
+    ratingLabel = `Factuality: ${label}`;
+    y = block(ratingLabel, metaFont, ink, padding, y, contentWidth, Infinity, 32);
   }
   if (reading && reading.scoreState !== 'assessed') {
     y = block('Limited assessment', metaFont, muted, padding, y, contentWidth, 1, 34) + 2;
@@ -307,9 +333,14 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   fills.push({x: padding, y, w: contentWidth, h: 2, color: rule});
   y += 14;
 
+  let rankLabel = '';
   if (options.rank !== undefined) {
     const category = options.ranking ? ` · ${rankingCategoryNames[options.ranking]}` : '';
-    y = block(`Hall of Claims${category} · #${options.rank}`, labelFont, linkColor, padding, y, contentWidth, 1, 34) + 4;
+    const risk = options.factualityPoints ?? saved?.harm_composition?.factuality_risk;
+    const metric = options.ranking === 'untruthful' && risk != null ? `Factuality risk ${risk}/60` :
+      saved?.harm ? `${kind === 'comment' ? 'Reply harm' : 'Harm'} ${saved.harm.score}/100` : '';
+    rankLabel = [`Hall of Claims${category} · #${options.rank}`, metric].filter(Boolean).join(' · ');
+    y = block(rankLabel, labelFont, linkColor, padding, y, contentWidth, Infinity, 34) + 4;
   }
   const handle = post.account.acct || post.account.username;
   const author = handle ? `@${handle}` : post.account.display_name || 'Unknown author';
@@ -318,7 +349,8 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const original = cleanText(post.content_text);
   const attachment = post.media_attachments?.[0];
   const media = attachment?.type === 'video' ? 'Video attachment. ' : attachment ? 'Media attachment. ' : '';
-  const transcripts = !original.trim() && attachment ? fact?.screenshot_transcripts?.filter(item => cleanText(item.text).trim()) : undefined;
+  const transcripts = fact?.screenshot_transcripts?.filter(item => cleanText(item.text).trim()).sort((a, b) => a.image_index - b.image_index) ?? [];
+  const imageNumbers = transcripts.length ? numberedImages(post) : [];
   const originalLabel = kind === 'comment' ? 'Original comment' : 'Original post';
   put(originalLabel, labelFont, ink, padding, y);
   const handleX = padding + measure(originalLabel, labelFont) + 18;
@@ -330,12 +362,14 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   if (!inlineAuthor) y = block(author, metaFont, muted, padding, y, contentWidth, Infinity, 31) + 5;
   const parentHandle = options.parent?.account.acct || options.parent?.account.username;
   if (kind === 'comment' && parentHandle) y = block(`In reply to @${parentHandle}`, metaFont, muted, padding, y, contentWidth, Infinity, 31) + 5;
-  const bodies = transcripts?.length ? transcripts.map(transcript => ({text: cleanText(transcript.text), transcript}))
-    : [{text: original.trim() ? original : `${media}See the original ${kind}.`, transcript: undefined}];
+  const bodies = [
+    ...(original.trim() || !transcripts.length ? [{text: original.trim() ? original : `${media}See the original ${kind}.`, transcript: undefined}] : []),
+    ...transcripts.map(transcript => ({text: cleanText(transcript.text), transcript})),
+  ];
   let finalLine = y;
   for (const [index, {text, transcript}] of bodies.entries()) {
     const groupStart = index === 0 ? 0 : y;
-    const attribution = transcript && screenshotAttribution(transcript);
+    const attribution = transcript && screenshotAttribution(transcript, imageNumbers[transcript.image_index] || transcript.image_index + 1);
     if (attribution) {
       y = block(attribution, labelFont, linkColor, padding, y + 5, contentWidth, Infinity, 31);
       if (transcript.uncertain) y = block('Some text is uncertain', metaFont, muted, padding, y, contentWidth, 1, 31);
@@ -361,29 +395,66 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   together.push([finalLine, y]);
 
   const notesStart = y;
+  let correction = '';
+  let limitation = '';
+  let primarySource: Source | undefined;
   if (fact) {
-    const finding = factBrief(fact, saved).shown[0];
+    const checked = factBrief(fact, saved).shown;
+    const finding = checked[0];
     const briefTop = y;
     const inset = padding + 20;
     const briefWidth = right - inset - 15;
     const note = reading?.note;
-    put(finding ? 'The Actual Truth' : note?.label || 'In brief', labelFont, linkColor, inset, y + 11);
-    y = block(finding?.report || note?.text || fact.summary, `600 30px ${sans}`, ink, inset, y + 44, briefWidth, 4, 36);
-    const source = finding?.links[0] || (note?.sources[0] && [note.sources[0].url, note.sources[0].title]);
-    if (source) {
-      const [href, title] = source;
-      const sourceX = inset + measure('Source', metaFont) + 13;
-      const available = briefWidth - (sourceX - inset);
-      ctx.font = metaFont;
-      const sourceText = lineWrap(ctx, title, available, 2).truncated ? new URL(href).hostname : title;
-      y += 4;
-      put('Source', metaFont, muted, inset, y);
-      y = block(sourceText, metaFont, linkColor, sourceX, y, available, 2, 31);
+    const scoped = finding && reportedScope(fact, finding.index);
+    const selected = scoped ? checked : checked.slice(0, 1);
+    const reports = selected.map(result => ({text: result.report, sources: result.sources.slice(0, 1)}));
+    const research = fact.claim_research?.find(check => check.rebuttal && check.claim_index === (finding?.index ?? note?.claimIndices?.[0]));
+    if (research?.rebuttal) {
+      const rebuttal = research.rebuttal;
+      const points = [rebuttal.baseline, ...rebuttal.counter_context].filter(point => !!point);
+      if (points.length) {
+        reports.splice(0, 1, {text: points.map(point => `${point.publisher} ${point.verb} ${point.fact.replace(/\.+$/, '')}.`).join(' '),
+          sources: points.flatMap(point => safeUrl(point.source_url) ? [{url: point.source_url, title: point.title}] : [])});
+      }
+      limitation = rebuttal.framing;
     }
+    if (!reports.length) reports.push({text: note?.text || publicExplanation(fact.summary), sources: note?.sources ?? []});
+    primarySource = reports[0].sources[0];
+    correction = reports[0].text;
+    if (scoped) {
+      limitation = reportSentences(fact.summary).find(s => /\b(?:do(?:es)? not|unconfirmed|unverified|no independent)\b/i.test(s)) || scoped.qualification;
+    } else limitation ||= reading?.scoreLimit || '';
+    const cited = new Map<string, Source>();
+    put(finding || research ? 'The Actual Truth' : note?.label || 'In brief', labelFont, linkColor, inset, y + 11);
+    y += 46;
+    if (fact.claims.length > selected.length && selected.length > 0) {
+      const coverage = `Selected finding · claim ${finding!.index + 1} of ${fact.claims.length}`;
+      y = block(coverage + (!research?.rebuttal && finding!.sources.length > 1 ? ` · 1 of ${finding!.sources.length} sources` : ''),
+        metaFont, muted, inset, y, briefWidth, Infinity, 29) + 4;
+    }
+    for (const report of reports) {
+      for (const source of report.sources) cited.set(source.url, source);
+      y = block(report.text, `600 27px ${sans}`, ink, inset, y, briefWidth, Infinity, 33) + 7;
+    }
+    if (limitation && !reports.some(report => report.text.includes(limitation) || !!scoped && report.text.includes(scoped.qualification))) {
+      y = block(limitation, metaFont, muted, inset, y, briefWidth, Infinity, 31) + 5;
+    }
+    for (const doc of cited.values()) {
+      const domain = new URL(doc.url).hostname.replace(/^www\./, '');
+      y = block(`Source · ${domain}`, metaFont, muted, inset, y, briefWidth, Infinity, 29);
+      y = block(doc.title, metaFont, linkColor, inset, y, briefWidth, Infinity, 30) + 4;
+    }
+    if (correction.length > 700) correction = reportSentences(correction)[0] || correction;
+    if (!limitation) {
+      limitation = reportSentences(reports[0].text).slice(1).find(sentence =>
+        /\b(?:but|however|unverified|unconfirmed|unknown|unclear|do(?:es)? not|did not|has not|is not|could not|cannot|insufficient|no evidence)\b/i.test(sentence)) || '';
+    }
+    if (correction.includes(limitation)) limitation = '';
     y += 12;
     fills.push({x: padding, y: briefTop, w: contentWidth, h: y - briefTop, color: panel});
     fills.push({x: padding, y: briefTop, w: 5, h: y - briefTop, color: '#9f84c0'});
   }
+  const notesEnd = y;
 
   const teaching = saved?.christlike;
   const signal = teaching && leadingChristianObservation(teaching.signals);
@@ -394,36 +465,18 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     y += 14;
     put('White Jesus says', labelFont, ink, padding, y);
     put(verdict, metaFont, muted, right - measure(verdict, metaFont), y + 2);
-    y = block(signal.behavior, `600 26px ${sans}`, ink, padding, y + 34, contentWidth, 2, 30);
     const wording = verse ? `“${verse.quote}”` : signal.scripture.teaching;
-    y = block(wording, `400 28px ${verse ? serif : sans}`, ink, padding, y + 3, contentWidth, verse ? Infinity : 3, 33);
-    y = block(verse ? `${verse.label} (WEB)` : signal.scripture.reference, metaFont, linkColor, padding, y + 2, contentWidth, 2, 28);
-    if (signal.application && signal.application !== signal.behavior) {
-      y = block(cleanText(signal.application), metaFont, muted, padding, y + 4, contentWidth, 3, 29);
-    }
+    y = block(wording, `400 28px ${verse ? serif : sans}`, ink, padding, y + 38, contentWidth, Infinity, 33);
+    y = block(verse ? `${verse.label} (WEB)` : signal.scripture.reference, metaFont, linkColor, padding, y + 2, contentWidth, Infinity, 28);
   }
-  const host = window.location.hostname;
-  const reviewHost = host.endsWith('.trycloudflare.com') ? host : 'truthsorta.com';
   const archiveID = kind === 'comment' ? options.parent?.id : post.id;
-  const reviewUrl = archiveID ? `${reviewHost}/#post-${archiveID}` : options.rank ? `${reviewHost}/#hall-of-claims` : undefined;
-  if (reviewUrl && saved) {
-    y += 14;
-    fills.push({x: padding, y, w: contentWidth, h: 2, color: rule});
-    y += 12;
-    const footerLabel = !archiveID ? 'Hall of Claims' : kind === 'comment' ? 'Parent post and replies' : 'Review and sources';
-    put(footerLabel, labelFont, ink, padding, y);
-    const urlWidth = measure(reviewUrl, metaFont);
-    if (measure(footerLabel, labelFont) + 20 + urlWidth <= contentWidth) {
-      put(reviewUrl, metaFont, linkColor, right - urlWidth, y + 2);
-      y += 31;
-    } else {
-      y = block(reviewUrl, metaFont, linkColor, padding, y + 34, contentWidth, Infinity, 29);
-    }
-  }
+  const reviewUrl = archiveID ? `truthsorta.com/${reviewHash(archiveID, kind === 'comment' ? post.id : undefined)}` : undefined;
 
   const name = `truthsorta-${post.id}`;
   together.push([notesStart, y + 26]);
-  const files = await renderPages(ctx, rows, fills, y + 26, together, credits, name, author);
+  const rank = rankLabel || (harm ? `Harm ${harm.score}/100 · ${severityLabel[harm.level]}` : '');
+  const files = await renderPages(ctx, rows, fills, y + 26, together, credits, name, author,
+    {verdict: ratingLabel, correction, limitation, source: primarySource, rank, url: reviewUrl, evidenceStart: notesStart, evidenceEnd: notesEnd});
   try {
     if (navigator.canShare?.({files}) && navigator.share) {
       await navigator.share({files, title: 'TruthSorta receipt'});

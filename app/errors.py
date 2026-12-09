@@ -24,6 +24,7 @@ MESSAGES = {
     "truth_failed": (502, "Truth upstream request failed."),
     "truth_invalid_response": (502, "Truth returned an invalid response."),
     "post_not_found": (404, "Post not found."),
+    "comment_not_found": (404, "No published reply found for this post."),
     "session_unavailable": (502, "Truth session is unavailable."),
     "session_unauthorized": (502, "Truth session was rejected after refresh."),
     "relay_failed": (502, "Feed relay is unavailable."),
