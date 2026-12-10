@@ -91,6 +91,11 @@ Once research is returned, use it or explain the actual evidentiary limit. For a
 claim without a completed search note, supply its final claim_index, the zero-based index of the
 relevant executed query, and the passage IDs actually considered in checked_limits. Otherwise use [].
 Absence is not contradiction. Never remove an attributable assertion just because it is unresolved.
+For a claim_research_amendment to a previously signed card, use original_claim_indexes
+to identify the proposed changes. Recheck each against its passages and the rest of the
+post. Preserve previously reviewed findings outside those indices. If only one proposed
+amendment falls short, restore that slot from original_target_findings and assess the
+others individually. A previously documented evidence limit is a completed check.
 For revise, set only changed sections, with null for others. A non-null claims array describes
 the COMPLETE final claim order: keep an existing claim with its original_index and null revision;
 omit an invented claim, or supply a revision (null original_index for a new claim). Quote an actual
@@ -133,19 +138,29 @@ def _catalog(fact, bundle, queries):
     for q in fact.evidence_quotes:
         if q.source_url in sources and q.source_url in audits:
             passages[q.source_url, q.quote] = Passage(sources[q.source_url], audits[q.source_url], q.quote)
-    for doc in bundle.documents:
+    from .claim_research_terra import _exact_quote
+    for doc in (bundle.documents if isinstance(bundle, EvidenceBundle) else bundle):
         digest = hashlib.sha256(doc.text.encode()).hexdigest()
         if doc.url in audits and digest != audits[doc.url].content_sha256:
             continue  # A saved citation must continue to identify the same document.
-        audit = EvidenceAudit(url=doc.url, kind=doc.kind, retrieved_at=doc.retrieved_at, content_sha256=digest)
-        source = Source(url=doc.url, title=doc.title)
+        audit = audits.get(doc.url) or EvidenceAudit(
+            url=doc.url, kind=doc.kind, retrieved_at=doc.retrieved_at, content_sha256=digest)
+        source = sources.get(doc.url) or Source(url=doc.url, title=doc.title)
         chunks = [s for s in source_passages(doc.text) if len(s) >= 10]
         for i in rank_passages(chunks, queries)[:4]:
-            passages[doc.url, chunks[i]] = Passage(source, audit, chunks[i])
+            chunk = chunks[i]
+            raw = _exact_quote(doc.text, chunk)
+            if raw is None:
+                # Normalization may expand in raw text beyond the quote limit.
+                # Shorten at word boundaries, then map back to a real span.
+                prefix = chunk[:240].rsplit(' ', 1)[0]
+                raw = _exact_quote(doc.text, prefix)
+            if raw is not None:
+                passages[doc.url, raw] = Passage(source, audit, raw)
     return {f"P{i}": p for i, p in enumerate(passages.values(), 1)}
 
 
-def _apply(body, draft, decision, catalog):
+def _apply(body, draft, decision, catalog, restoration_prior=None):
     """Keep unchanged evidence and remap all claim-indexed metadata when the list changes."""
     data = draft.model_dump(exclude={"final_review"})
     changed = []
@@ -158,7 +173,7 @@ def _apply(body, draft, decision, catalog):
     for p in catalog.values():
         sources[p.source.url], audits[p.source.url] = p.source, p.audit
     if decision.claims is not None:
-        indices, same_assertion, preserved, claims, quotes = {}, {}, {}, [], []
+        indices, same_assertion, preserved, restored, claims, quotes = {}, {}, {}, {}, [], []
         for idx, slot in enumerate(decision.claims):
             old = slot.original_index
             if old is not None:
@@ -186,6 +201,19 @@ def _apply(body, draft, decision, catalog):
             quotes.extend(EvidenceQuote(claim_index=idx, source_url=p.source.url, quote=p.text) for p in selected)
             if old is not None and rev.assertion == draft.claims[old].claim:
                 same_assertion[old] = idx
+            # Restore saved notes only for an exact restoration of the original
+            # finding and its bound evidence. Never import a prior conclusion
+            # into a newly worded, newly sourced, or differently graded claim.
+            if restoration_prior is not None and old is not None and old < len(restoration_prior.claims):
+                previous = restoration_prior.claims[old]
+                old_quotes = {(q.source_url, q.quote) for q in restoration_prior.evidence_quotes
+                              if q.claim_index == old and q.source_url in previous.source_urls}
+                new_quotes = {(p.source.url, p.text) for p in selected}
+                old_audits = {a.url: a.content_sha256 for a in restoration_prior.evidence_audit}
+                if (claims[-1] == previous and old_quotes == new_quotes and
+                        all(u not in old_audits or (u in audits and audits[u].content_sha256 == old_audits[u])
+                            for u in previous.source_urls)):
+                    restored[old] = idx
             # Wording-only edits to an explanation retain the saved research trail.
             if old is not None and (rev.assertion, rev.verdict, set(urls)) == (
                     draft.claims[old].claim, draft.claims[old].verdict, set(draft.claims[old].source_urls)):
@@ -202,6 +230,15 @@ def _apply(body, draft, decision, catalog):
                     if note.get("scope"):
                         note["scope"]["claim_index"] = preserved[old]
                     notes.append(note)
+            if restoration_prior is not None:
+                for original_note in getattr(restoration_prior, field):
+                    old = original_note.claim_index
+                    if old in restored and old not in preserved:
+                        note = original_note.model_dump()
+                        note["claim_index"] = restored[old]
+                        if note.get("scope"):
+                            note["scope"]["claim_index"] = restored[old]
+                        notes.append(note)
             data[field] = notes
         if data["review_fallback"]:
             resolved = data["review_fallback"]["resolved_claim_indices"]
@@ -315,7 +352,7 @@ def _research_sources(queries, *, on_usage=None):
     return EvidenceBundle(documents=docs)
 
 
-def _inspect(body, draft, store, ask=None, load_images=None, research=None):
+def _inspect(body, draft, store, ask=None, load_images=None, research=None, amendment=None, amendment_check=None, initial_documents=(), restoration_prior=None):
     from .free_review import image_parts
     from .review import compose_saved_review
     incoming_hash = content_hash(draft)
@@ -326,9 +363,11 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
                "draft": draft.model_dump(exclude=_VOLATILE),
                "card": card.model_dump(include={"harm", "harm_composition", "christlike", "has_post_claim",
                                                "has_scored_evidence", "highlight_recheck_required"})}
+    if amendment is not None:
+        payload["claim_research_amendment"] = amendment
     ask = ask or _ask
     images = (load_images or image_parts)(body) if body.item_id else [{"image_url": url} for url in body.image_urls]
-    catalog = _catalog(draft, EvidenceBundle(), [])
+    catalog = _catalog(draft, initial_documents, [])
     queries = []
     repaired = requested_research = False
     def needs_followup(answer):
@@ -337,7 +376,7 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
         if queries or requested_research or (answer.claims is None and not draft.pending_research()):
             return False
         try:
-            candidate, _ = _apply(body, draft, answer, catalog)
+            candidate, _ = _apply(body, draft, answer, catalog, restoration_prior)
             return bool(candidate.pending_research())
         except (ValueError, ServiceError):
             return False
@@ -354,14 +393,20 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
             else:
                 key = cache_key("card-source-search", {"version": POLICY}, {"subject": subject_hash(body), "queries": queries})
                 bundle = _stage(key, "card-source-search", EvidenceBundle, lambda: _research_sources(queries), store=store)
-            catalog = _catalog(draft, bundle, queries)
+            extra = _catalog(draft, bundle, queries)
+            existing = {(p.source.url, p.text) for p in catalog.values()}
+            for passage in extra.values():
+                identity = (passage.source.url, passage.text)
+                if identity not in existing:
+                    catalog[f"P{len(catalog) + 1}"] = passage
+                    existing.add(identity)
             payload["research_complete"] = {"queries": queries, "documents": len(bundle.documents),
                                             "instruction": "Make the final decision from these sources and the original."}
             continue
         try:
             if decision.action == "research":
                 raise ValueError("Research has completed. Return approve or revise.")
-            result, changed = _apply(body, draft, decision, catalog)
+            result, changed = _apply(body, draft, decision, catalog, restoration_prior)
             pending = result.pending_research()
             if pending and not queries and not requested_research:
                 payload["gaps_to_research"] = pending
@@ -386,6 +431,12 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
                         status="inconclusive", sources_reviewed=len({catalog[p].source.url for p in limit.reviewed_passages}))
                 result = result.model_copy(update={"claim_research": list(notes.values())})
                 changed = sorted(set(changed) | {"claim_research"})
+            signed = result.model_copy(update={"final_review": FinalCardReview(model=MODEL, service_tier="fast",
+                policy=POLICY, item_id=body.item_id, checked_at=_now(), outcome="revised" if changed else "approved",
+                changed_fields=changed, subject_hash=subject_hash(body), draft_hash=incoming_hash,
+                result_hash=content_hash(result))})
+            if amendment_check and not amendment_check(signed):
+                raise ValueError("Keep every original assertion verbatim. Preserve settled verdicts, source URLs, quotes and audits. Every new factual verdict needs a directly cited passage.")
         except (ValueError, ServiceError) as exc:
             if repaired:
                 raise ServiceError("agent_invalid_response") from None
@@ -393,20 +444,26 @@ def _inspect(body, draft, store, ask=None, load_images=None, research=None):
             payload["validation_feedback"] = (str(exc.errors()[0]["msg"]) if isinstance(exc, ValidationError) else str(exc))[:300]
             repaired = True
             continue
-        return result.model_copy(update={"final_review": FinalCardReview(model=MODEL, service_tier="fast",
-            policy=POLICY, item_id=body.item_id, checked_at=_now(), outcome="revised" if changed else "approved", changed_fields=changed,
-            subject_hash=subject_hash(body), draft_hash=incoming_hash, result_hash=content_hash(result))})
+        return signed
 
 
-def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=None, load_images=None, research=None) -> FactReview:
+def finalize_card(body: ReviewRequest, draft: FactReview, store=None, *, ask=None, load_images=None, research=None,
+                  amendment=None, amendment_check=None, initial_documents=(), restoration_prior=None) -> FactReview:
     if draft.provider == "local" and body.item_type == "comment" and routine_review(body) is not None:
         return draft  # This exact routine phrase is filtered before any card is produced.
-    if valid_final_review(body, draft):
+    if valid_final_review(body, draft) and (amendment_check is None or amendment_check(draft)):
         return draft
-    key = cache_key("sol-final-review", {"policy": POLICY, "model": MODEL},
+    policy = {"policy": POLICY, "model": MODEL}
+    if amendment is not None:
+        policy["amendment"] = amendment
+    if restoration_prior is not None:
+        policy["restoration_prior"] = content_hash(restoration_prior)
+    if initial_documents:
+        policy["initial_documents"] = [(d.url, hashlib.sha256(d.text.encode()).hexdigest()) for d in initial_documents]
+    key = cache_key("sol-final-review", policy,
                     {"subject": subject_hash(body), "draft": content_hash(draft)})
     result = _stage(key, "sol-final-review", FactReview,
-                    lambda: _inspect(body, draft, store, ask, load_images, research), store=store)
-    if not valid_final_review(body, result):
+                    lambda: _inspect(body, draft, store, ask, load_images, research, amendment, amendment_check, initial_documents, restoration_prior), store=store)
+    if not valid_final_review(body, result) or (amendment_check is not None and not amendment_check(result)):
         raise ServiceError("agent_invalid_response")
     return result
