@@ -64,6 +64,12 @@ def presidential_verdict(body: ReviewRequest, fact: FactReview) -> FactReview:
         return fact
     nonfactual = {"opinion", "satire"}
     if not fact.claims:
+        if (fact.fact_check_status == "no_verifiable_claim" and body.media_present and
+                not body.text.strip() and not body.image_urls and not fact.images_included):
+            return fact.model_copy(update={
+                "verdict": "unverifiable", "fact_check_status": "insufficient_evidence",
+                "explanation": "The review had no caption, transcript or assessed images for this attachment.",
+            })
         if fact.fact_check_status == "no_verifiable_claim" or fact.verdict in nonfactual and _assessed_no_assertion(body, fact):
             return fact.model_copy(update={"verdict": "no_verifiable_claim", "fact_check_status": "no_verifiable_claim"})
         if fact.verdict in nonfactual:

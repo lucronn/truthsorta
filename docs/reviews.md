@@ -52,6 +52,12 @@ On the production host, `./scripts/backfill-sol-reviews.zsh install` starts the 
 
 The runner reads saved posts and replies. Up to 16 cards share an editorial prompt and schema. Each card has its own images, passages and validated decision. Replies can share their parent text, and identical research queries reuse retrieved documents. Cards already signed by Sol take no additional editorial calls. The previous review stays readable until the new revision commits. The feed warmer runs independently.
 
+## Expanding presidential post history
+
+On the relay, `.venv/bin/python -m app.post_history run --target 500 --state-dir data/post-history-500` starts before the oldest saved presidential post. An explicit `--before POST_ID` sets a different starting point. The collector records its boundary and selected IDs before queueing work. Reuse the same arguments to resume. It respects feed backoff and the existing provider limits while reviewing posts already collected. Supplemental workers accept only selected post IDs and share the final Sol review across cards. Use `status --state-dir data/post-history-500` in place of `run` to see how many originals have been collected and reviewed.
+
+The reader's weekly recap also reports coverage over all dated original posts. The median and harm bands use completed reviews with evidence for a score, including valid zero scores. The factuality figures count attributable claims with a sourced verdict or a completed inconclusive search. A post with several disputed assertions counts once in the disputed-post figure. The eight-week word lists omit the author's own name and signature.
+
 ## OpenAI fallback
 
 Set `REVIEW_OPENAI_FALLBACK=1` on the relay to use GPT-6.1 Terra when existing

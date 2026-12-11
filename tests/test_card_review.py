@@ -47,6 +47,30 @@ def release_backoffs(store):
         db.execute("UPDATE jobs SET retry_at=0 WHERE owner IS NULL")
 
 
+def test_rereading_identical_source_preserves_original_citation_record():
+    digest = hashlib.sha256(RECORD.encode()).hexdigest()
+    fact = draft(sources=[dict(url=SOURCE, title="Council meeting record")],
+                 evidence_audit=[dict(url=SOURCE, kind="page", retrieved_at="2026-11-01", content_sha256=digest)])
+    doc = EvidenceDocument(url=SOURCE, title="Later copy of the meeting record", text=RECORD, retrieved_at="2026-12-06")
+    passages = list(editor._catalog(fact, [doc], []).values())
+    assert passages and all(p.audit == fact.evidence_audit[0] and p.source == fact.sources[0] for p in passages)
+
+
+def test_captionless_video_cannot_be_published_as_a_reviewed_claim_free_post():
+    body = original(text="", media_present=True, context="Author: @realDonaldTrump. ")
+    candidate = draft(verdict="no_verifiable_claim")
+    # Covers an older saved assessment and a new editorial revision removing its last claim.
+    assert not review.compose_saved_review(body, candidate, persist_grade=False).publishable
+    revised, _ = editor._apply(body, candidate, decision("revise", claims=[]), {})
+    assert revised.fact_check_status == "insufficient_evidence" and revised.verdict == "unverifiable"
+    caption = body.model_copy(update={"text": "Thank you for attending."})
+    assert review.compose_saved_review(caption, candidate, persist_grade=False).publishable
+    image = body.model_copy(update={"image_urls": ["https://example.org/photo.jpg"]})
+    assessed = candidate.model_copy(update={"images_included": 1,
+        "content_harm": candidate.content_harm.model_copy(update={"images_assessed": True})})
+    assert review.compose_saved_review(image, assessed, persist_grade=False).publishable
+
+
 def test_sol_corrects_quoted_harm_before_publication_and_read_is_free(monkeypatch):
     body = original(text='She wrote "hang the judge." I condemn that threat.', item_type="comment", post_id="10")
     initial = draft(summary="The commenter threatens a judge.")
@@ -102,6 +126,30 @@ def test_final_editor_researches_gap_and_saves_an_actual_source_passage(monkeypa
     assert final.evidence_audit[0].content_sha256 == hashlib.sha256(RECORD.encode()).hexdigest()
     assert review.saved_review(body.item_id).harm_composition.factuality_risk > 0
     assert final.final_review.draft_hash == editor.content_hash(first)
+
+
+def test_editor_repairs_search_notes_using_the_claim_order_after_its_edits():
+    body, first = original(), draft()
+    slot = claim_edit("unverifiable", ids=())
+    seen = []
+
+    def decide(payload, images):
+        if "research_complete" not in payload:
+            return decision("research", queries=["Elm Bridge opening council minutes"])
+        if "validation_feedback" in payload:
+            seen.append(payload["validation_feedback"])
+            assert payload["outstanding_after_edits"] == {0: "Elm Bridge opened in 2015."}
+            assert payload["candidate_edits"]["checked_limits"][0]["claim_index"] == 1
+            index = 0
+        else:
+            index = 1
+        return decision("revise", claims=[slot],
+                        checked_limits=[dict(claim_index=index, query_index=0, reviewed_passages=[])])
+
+    final = editor.finalize_card(body, first, ReviewRegistry(), ask=decide, research=lambda _: EvidenceBundle())
+    assert seen and "each of [0]" in seen[0] and "supplied [1]" in seen[0]
+    assert editor.valid_final_review(body, final)
+    assert not final.pending_research() and final.claim_research[0].query == "Elm Bridge opening council minutes"
 
 
 @pytest.mark.parametrize("invalid", [
@@ -199,12 +247,34 @@ def test_responses_transport_verifies_model_and_tier(monkeypatch, response_model
 def test_search_fallback_accepts_only_urls_the_search_tool_returned(monkeypatch):
     monkeypatch.setattr(editor, "retrieve", lambda *a, **kw: EvidenceBundle())
     found = set()
-    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=[SOURCE]), found))
-    monkeypatch.setattr(editor, "fetch_document", lambda *a: EvidenceDocument(url=SOURCE, title="Minutes", text=RECORD, retrieved_at="2026-12-06"))
+    selection = [SOURCE, "https://archive.example.org/never-returned"]
+    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=selection), found))
+    fetched = []
+    def fetch(url, title, queries):
+        fetched.append(url)
+        return EvidenceDocument(url=url, title="Minutes", text=RECORD, retrieved_at="2026-12-06")
+    monkeypatch.setattr(editor, "fetch_document", fetch)
     with pytest.raises(ServiceError, match="invalid result"):
         SEARCH(["bridge minutes"])
+    assert not fetched
     found.add(SOURCE)
+    selection.append(SOURCE)
     assert SEARCH(["bridge minutes"]).documents[0].text == RECORD
+    assert fetched == [SOURCE]
+
+
+def test_search_matches_tracking_variants_but_fetches_the_actual_returned_record(monkeypatch):
+    actual = SOURCE + "?record=17&utm_source=search"
+    suggestions = [SOURCE + "?record=17#minutes", SOURCE + "?record=18", SOURCE + "/other?record=17"]
+    monkeypatch.setattr(editor, "retrieve", lambda *a, **kw: EvidenceBundle())
+    monkeypatch.setattr(editor, "request_openai", lambda *a, **kw: (editor.SearchSources(urls=suggestions), {actual}))
+    fetched = []
+    def fetch(url, title, queries):
+        fetched.append(url)
+        return EvidenceDocument(url=url, title="Minutes", text=RECORD, retrieved_at="2026-12-06")
+    monkeypatch.setattr(editor, "fetch_document", fetch)
+    assert [doc.url for doc in SEARCH(["council record 17"]).documents] == [actual]
+    assert fetched == [actual]
 
 
 def test_identical_words_on_distinct_cards_get_distinct_editorial_decisions(monkeypatch):

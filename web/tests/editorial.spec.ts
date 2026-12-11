@@ -3,7 +3,8 @@ import { test, expect } from '@playwright/test';
 import { fixtureComment, mockAPI, posts, review } from './fixtures';
 import { expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
-import type { EditorialSnapshot, RankingEntry } from '../src/types';
+import { postTags } from '../src/Editorial';
+import type { ArchiveStats, EditorialSnapshot, RankingEntry } from '../src/types';
 
 const old = {...posts[0], id: '418', created_at: '2026-11-19T12:00:00Z'};
 const editorial: EditorialSnapshot = {
@@ -19,6 +20,110 @@ const editorial: EditorialSnapshot = {
     })),
   ],
 };
+
+const archiveStats: ArchiveStats = {
+  observed_posts: 126, reviewed_posts: 45, scored_posts: 36, median_harm: 31.5,
+  harm_levels: {none: 5, low: 10, medium: 13, high: 7, critical: 1},
+  posts_with_claims: 18, posts_with_disputed_claims: 7,
+  claim_verdicts: {supported: 12, mixed: 5, disputed: 9, unverifiable: 2},
+  oldest_post: '2025-04-08T09:00:00Z', newest_post: '2026-11-29T15:00:00Z',
+};
+
+test('archive overview distinguishes dated posts, scored posts and assessed claims', async ({page, isMobile}, info) => {
+  await mockAPI(page);
+  await page.route('**/api/editorial', route => route.fulfill({json: {...editorial, archive_stats: archiveStats}}));
+  await page.goto('/#weekly-recap');
+  const archive = page.getByRole('region', {name: 'Trump’s post archive'});
+  await expect(archive.getByText(/Apr 8, 2025.+Nov 29, 2026/)).toBeVisible();
+  await expect(archive.getByText('45 of 126 dated posts reviewed.')).toBeVisible();
+  const harm = archive.getByRole('region', {name: 'Harm scores'});
+  await expect(harm.getByText('31.5/100 median score')).toBeVisible();
+  await expect(harm.getByText('36 of 45 reviewed posts had evidence for a score.')).toBeVisible();
+  const levels = harm.getByRole('list', {name: 'Scored posts by harm level'});
+  await expect(levels.getByRole('listitem')).toHaveCount(5);
+  await expect(levels.getByRole('listitem').filter({hasText: 'Moderate'}).locator('strong')).toHaveText('13');
+  await expect(levels.getByText('36.1%')).toBeVisible();
+  const claims = archive.getByRole('region', {name: 'Factual claims'});
+  await expect(claims.getByText('28 claims assessed')).toBeVisible();
+  await expect(claims.getByText('7 of 18 posts with assessed claims had at least one disputed claim.')).toBeVisible();
+  const verdicts = claims.getByRole('list', {name: 'Assessed claims by verdict'});
+  await expect(verdicts.getByRole('listitem')).toHaveCount(4);
+  await expect(verdicts.getByRole('listitem').filter({hasText: 'Disputed'}).locator('strong')).toHaveText('9');
+  await expect(verdicts.getByText('32.1%')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Latest eight weeks'}).getByText('3 of 10 reviewed · 2 scored')).toBeVisible();
+  const harmBox = (await harm.boundingBox())!;
+  const claimBox = (await claims.boundingBox())!;
+  if (isMobile) expect(claimBox.y).toBeGreaterThanOrEqual(harmBox.y + harmBox.height);
+  else expect(claimBox.y).toBe(harmBox.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({path: info.outputPath('archive-stats.png'), fullPage: true});
+  await page.emulateMedia({colorScheme: 'dark', reducedMotion: 'reduce'});
+  await page.screenshot({path: info.outputPath('archive-stats-dark.png'), fullPage: true});
+});
+
+test('archive distinguishes missing evidence, a zero harm score and an empty archive', async ({page}) => {
+  const stats: ArchiveStats = {
+    observed_posts: 1, reviewed_posts: 1, scored_posts: 0, median_harm: null,
+    harm_levels: {none: 0, low: 0, medium: 0, high: 0, critical: 0},
+    posts_with_claims: 0, posts_with_disputed_claims: 0,
+    claim_verdicts: {supported: 0, mixed: 0, disputed: 0, unverifiable: 0},
+    oldest_post: '2026-11-29T15:00:00Z', newest_post: '2026-11-29T15:00:00Z',
+  };
+  await mockAPI(page);
+  await page.route('**/api/editorial', route => route.fulfill({json: {weeks: [], callbacks: {}, archive_stats: stats}}));
+  await page.goto('/#weekly-recap');
+  const archive = page.getByRole('region', {name: 'Trump’s post archive'});
+  await expect(archive).toContainText('1 of 1 dated post reviewed.');
+  await expect(archive).toContainText('No reviewed posts have an evidence-backed harm score.');
+  await expect(archive).toContainText('No factual claims were assessed in these reviews.');
+  await expect(archive.getByRole('list')).toHaveCount(0);
+  Object.assign(stats, {scored_posts: 1, median_harm: 0});
+  stats.harm_levels.none = 1;
+  await page.reload();
+  await expect(archive.getByText('0/100 median score')).toBeVisible();
+  await expect(archive.getByRole('listitem').filter({hasText: 'Minimal'})).toContainText('100%');
+  Object.assign(stats, {observed_posts: 0, reviewed_posts: 0, scored_posts: 0, median_harm: null, oldest_post: null, newest_post: null});
+  stats.harm_levels.none = 0;
+  await page.reload();
+  await expect(page.getByText('No dated posts in the archive yet.')).toHaveCount(1);
+  await expect(archive.getByRole('list')).toHaveCount(0);
+  await expect(archive).not.toContainText('median');
+});
+
+test('rare verdicts and large counts stay readable with enlarged text on a narrow screen', async ({page}) => {
+  const stats: ArchiveStats = {
+    ...archiveStats, observed_posts: 16000, reviewed_posts: 12500, scored_posts: 12345, median_harm: 0,
+    harm_levels: {none: 12344, low: 0, medium: 0, high: 0, critical: 1},
+    posts_with_claims: 10300, posts_with_disputed_claims: 1,
+    claim_verdicts: {supported: 11999, mixed: 0, disputed: 1, unverifiable: 0},
+  };
+  await mockAPI(page);
+  await page.route('**/api/editorial', route => route.fulfill({json: {weeks: [], callbacks: {}, archive_stats: stats}}));
+  await page.setViewportSize({width: 320, height: 568});
+  await page.goto('/#weekly-recap');
+  await page.addStyleTag({content: 'html { font-size: 200%; }'});
+  const verdicts = page.getByRole('list', {name: 'Assessed claims by verdict'});
+  await expect(verdicts.getByText('11,999')).toBeVisible();
+  await expect(verdicts.getByRole('listitem').filter({hasText: 'Supported'})).toContainText('>99.9%');
+  await expect(verdicts.getByRole('listitem').filter({hasText: 'Disputed'})).toContainText('<0.1%');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+test('ALL CAPS tags exclude the author’s name and attached signature', () => {
+  const tags = (text: string) => postTags({...posts[0], content_text: text});
+  const words = 'TRADE JOBS COSTS PRICES';
+  for (const signature of [
+    'President DONALD J. TRUMP', 'PRESIDENT DONALD JOHN TRUMP', 'President DJT https://example.org/NEWS',
+    'THANK YOU FOR YOUR ATTENTION TO THIS MATTER! PRESIDENT DJT', 'D.J.T.', '@REALDONALDTRUMP', 'TRUMP’S',
+    'SINCERELY YOURS, PRESIDENT DJT', 'RESPECTFULLY, @REALDONALDTRUMP.',
+    'DONALD J. TRUMP, THE 47TH PRESIDENT OF THE UNITED STATES',
+  ]) expect(tags(`${words}.\n\n${signature}`)).not.toContain('ALL CAPS Alert');
+  expect(tags(`${words} @NEWS / www.example.test/HEADLINES`)).not.toContain('ALL CAPS Alert');
+  expect(tags(`${words} TODAY! President DONALD J. TRUMP`)).toContain('ALL CAPS Alert');
+  expect(tags('THE PRESIDENT WANTS LOWER PRICES.')).toContain('ALL CAPS Alert');
+  expect(tags('THANK YOU FOR YOUR ATTENTION TO THIS MATTER!')).not.toContain('ALL CAPS Alert');
+  expect(tags('THE REPORT CALLED ATTENTION TO THIS MATTER.')).toContain('ALL CAPS Alert');
+});
 
 test('Home withholds pending work and opens the saved report from the reviewed post', async ({page}, info) => {
   await mockAPI(page, {savedFirstOnly: true, delay: 4000});
@@ -387,6 +492,7 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   expect(stats.feedCalls).toBe(1);
   expect(stats.ids).not.toContain('418');
   await page.getByRole('link', {name: 'Weekly recap', exact: true}).filter({visible: true}).click();
+  await expect(page.getByRole('region', {name: 'Trump’s post archive'})).toHaveCount(0);
   const terms = page.getByRole('region', {name: 'Trump’s most-used terms'});
   await expect(terms.getByText('9 saved posts with text', {exact: false})).toBeVisible();
   await expect(terms.getByRole('listitem').first()).toHaveText('biden6');

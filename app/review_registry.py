@@ -261,9 +261,9 @@ class ReviewRegistry(ResultCache):
         if not saved:
             raise CacheError("cache_busy")
 
-    def publish_card(self, body, claim, draft):
+    def publish_card(self, body, claim, draft, *, ask=None):
         from .card_review import finalize_card
-        final = finalize_card(body, draft, self)
+        final = finalize_card(body, draft, self, ask=ask)
         if not self.complete(claim, final, "sourced-review", body=body):
             raise CacheError("cache_busy")
         return final

@@ -51,12 +51,13 @@ def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
     store = ReviewRegistry()
     first = trump(
         600, "The they this. They say ILLEGALS, dumocrats, radicals and Biden’s. "
-        "He met with Starmer at the Golf Course and spoke about tariffs. biden https://example.org/illegals www.example.org/biden @radicals",
+        "He met with Starmer at the Golf Course and spoke about tariffs. biden https://example.org/illegals www.example.org/biden @radicals "
+        "She has my Complete and Total Endorsement.",
         "2026-11-23T10:00:00Z",
     )
     second = trump(
         601, "THE the they this. Illegals and DUMOCRATS; radicals and Biden. "
-        "We met Starmer by the Course, and starmer discussed TARIFFS.",
+        "We met Starmer by the Course, and starmer discussed TARIFFS. He has my Total and Complete Endorsement.",
         "2026-11-25T10:00:00Z",
     )
     outside_window = trump(602, "biden Biden ilLegals", "2026-08-01T10:00:00Z")
@@ -70,9 +71,73 @@ def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
     usage = TestClient(create_app()).get("/editorial").json()["word_usage"]
     assert usage["text_posts"] == 2
     assert [(t["label"], t["count"]) for t in usage["terms"]] == [
-        ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("illegals", 2),
+        ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("endorsement", 2), ("illegals", 2),
         ("radicals", 2), ("tariffs", 2),
     ]
+
+
+def test_names_and_formal_signatures_never_enter_word_or_uppercase_frequencies():
+    store = ReviewRegistry()
+    posts = [
+        "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER! President DONALD J. TRUMP",
+        "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER! President DJT https://example.org/signature",
+        "BIDEN and TARIFFS, according to Donald John Trump’s announcement. D. J. T.",
+        "BIDEN and TARIFFS. Sincerely, Donald J. Trump, 47th President of the United States of America.",
+        "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER! @realDonaldTrump",
+        "BIDEN and TARIFFS. https://example.org/Donald/BIDEN @Donald.FRAUD",
+        "BIDEN and TARIFFS. THANK YOU FOR YOUR ATTENTION TO THIS MATTER!",
+        "BIDEN and TARIFFS. SIGNED, #DONALDJTRUMP",
+    ]
+    for n, text in enumerate(posts):
+        save(store, item(800 + n, text=text), score=0, verdict="supported")
+    data = saved_editorial(store)
+    assert {p.label: p.count for p in data.word_usage.terms} == {"biden": 8, "tariffs": 8}
+    assert {p.label: p.count for p in data.weeks[0].uppercase_words} == {"BIDEN": 8, "TARIFFS": 8}
+    assert saved_archive_post("800", store).item.content_text == posts[0]
+
+
+def test_all_archive_metric_denominators_include_scored_zero_and_exclude_unfinished_reviews():
+    store = ReviewRegistry()
+    save(store, trump(721, "Jobs rose in July.", "2026-07-01T08:00:00Z"), score=0, verdict="supported")
+    save(store, item(722), score=55, verdict="disputed")
+    save(store, item(723), score=0, verdict="unverifiable")
+    save(store, item(724), score=50, verdict="unverifiable", research="incomplete")
+    save(store, item(725, "another"), score=95)
+    save(store, item(726), parent=item(722), score=95)
+    unseen = item(727)
+    store.observe([observed_input(unseen)], [unseen])
+    data = saved_editorial(store)
+    stats = data.archive_stats
+    assert (stats.observed_posts, stats.reviewed_posts, stats.scored_posts) == (5, 3, 2)
+    assert (stats.harm_levels, stats.median_harm) == (
+        {"none": 1, "low": 0, "medium": 0, "high": 0, "critical": 1}, 50)
+    assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 1}
+    assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (3, 1)
+    assert stats.oldest_post.month == 7 and sum(w.observed for w in data.weeks) == 4
+
+
+def test_joint_image_claim_does_not_count_plain_photo_description_in_factuality_stats():
+    from app.review_models import FactReview
+    from test_reader import SOURCE, detailed_harm, fact_content
+
+    store = ReviewRegistry()
+    post = item(738, text="The bridge cost $4 million.")
+    post = type(post).model_validate({**post.model_dump(), "media_attachments": [{"type": "image", "url": "https://example.com/bridge.jpg"}]})
+    body = observed_input(post)
+    store.observe([body], [post])
+    claims = [
+        {"claim": text, "verdict": verdict, "explanation": "Fixture assessment.", "source_urls": [SOURCE]}
+        for text, verdict in [("The image shows a bridge.", "supported"), ("The bridge cost $4 million.", "disputed"),
+                              ("The sign reads “The bridge opened in 2018.”", "mixed")]]
+    fact = FactReview(**fact_content(claims=claims, content_harm=detailed_harm(images=True, score=0)),
+                      model="fixture", checked_at="2026-11-26T10:00:00Z", verification_method="web_sources",
+                      sources_checked=True, images_included=1, latency_ms=1)
+    key = "fixture:image:738"
+    seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
+    store.remember(body, key)
+    stats = saved_editorial(store).archive_stats
+    assert stats.posts_with_claims == stats.posts_with_disputed_claims == 1
+    assert stats.claim_verdicts == {"supported": 0, "mixed": 1, "disputed": 1, "unverifiable": 0}
 
 
 def test_archive_routes_reject_changed_reviews_and_non_posts():

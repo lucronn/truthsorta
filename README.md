@@ -31,7 +31,7 @@ Open **Top 20** for saved rankings of untruthful posts, harmful posts, and uniqu
 | POST | `/reviews/batch` | Return saved reviews immediately; queue missing observed IDs |
 | POST | `/reviews/lookup` | Read saved results and background progress without inference |
 | GET | `/reviews/{id}` | Read a saved assessment |
-| GET | `/editorial` | Eight weeks of patterns and earlier-claim links from saved Trump reviews |
+| GET | `/editorial` | All-archive harm and factuality statistics, eight weeks of word counts, and earlier-claim links for Trump's posts |
 | GET | `/editorial/feed` | Paginate saved Trump reviews by checkable claims or high harm |
 | GET | `/editorial/posts/{id}` | Read a reviewed Trump post and its evidence from the saved archive |
 | POST | `/review` | Single-item review, explicit source refresh or local regrade |

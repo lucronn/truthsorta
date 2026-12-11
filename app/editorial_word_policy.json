@@ -1,0 +1,11 @@
+{
+  "signature": "(?<!\\w)(?:(?:thank\\s+you\\s+for\\s+your\\s+attention\\s+to\\s+this\\s+matter|sincerely(?:\\s+yours)?|signed|respectfully(?:\\s+yours)?|yours\\s+truly)[\\s!.,:—–-]+)?(?:(?:(?:the\\s+)?(?:45th(?:\\s*(?:and|&)\\s*47th)?\\s+|47th\\s+)?president(?:\\s+of\\s+the\\s+united\\s+states(?:\\s+of\\s+america)?)?)[\\s,:—–-]+)?[@#]?(?:(?:real)?donald(?:j(?:ohn)?)?trump\\b|donald(?:\\s+(?:john|j\\.?))?\\s+trump|d\\.?\\s*j\\.?\\s*t\\b\\.?|donald\\b|trump\\b)(?!\\w)(?:'s\\b)?(?:[\\s,–—-]+(?:(?:the\\s+)?(?:45th(?:\\s*(?:and|&)\\s*47th)?\\s+|47th\\s+)?president(?:\\s+of\\s+the\\s+united\\s+states(?:\\s+of\\s+america)?)?)(?=\\s*(?:$|[.!?,;\\n])))?|(?<!\\w)thank\\s+you\\s+for\\s+your\\s+attention\\s+to\\s+this\\s+matter(?=[\\s.!?…”\"')\\]]*$)",
+  "excluded_caps": [
+    "USA",
+    "USD",
+    "FBI",
+    "ICE",
+    "GDP",
+    "NATO"
+  ]
+}

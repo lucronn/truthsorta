@@ -11,7 +11,7 @@ from .cache import ResultCache, cache_key
 from .errors import ServiceError
 from .evidence import EvidenceBundle, retrieve
 from .free_review import (PIPELINE_VERSION, ReviewPlan, GroundedReview, _PLAN, _EVIDENCE_RULES,
-                          _generate, _stage, _now, assemble_review, evidence_passages,
+                          _generate, _response_schema, _stage, _now, assemble_review, evidence_passages,
                           finish_review, free_review, routine_review, validate_evidence,
                           _bounded_evidence, evidence_cache_key, evidence_queries)
 from .images import image_identities
@@ -28,7 +28,7 @@ class BatchEnvelope(BaseModel):
 
 
 def _batch_generate(prompt, payload, model, *, tokens, cfg=None):
-    schema = model.model_json_schema()
+    prompt, schema = _response_schema(prompt, model, cfg)
     defs = schema.pop("$defs", {})
     wrapper = {"type": "object", "additionalProperties": False, "required": ["items"],
                "properties": {"items": {"type": "array", "minItems": len(payload), "maxItems": len(payload),

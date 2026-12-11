@@ -200,17 +200,18 @@ def _saved_chart_claim(assertion: str, explanation: str) -> bool:
                 and bool(_NEGATION.search(assertion)) == bool(_NEGATION.search(observation)))
 
 
-def _audited_policy_graphic(fact: FactReview) -> bool:
+def _audited_policy_claims(fact: FactReview) -> set[int]:
     # The legacy planner sometimes saved the policy bullet without a prefix
     # or transcript. Require both the original review's description of the
     # graphic and a source passage explicitly tied to that specific subject.
     description = " ".join([fact.summary, fact.content_harm.rationale, *fact.content_harm.limitations])
     if not (fact.sources_checked and fact.verification_method == "web_sources" and _POLICY_GRAPHIC.search(description)):
-        return False
+        return set()
     topics = {word for word in _claim_tokens(description) if len(word) > 3} - {
         "achieved", "claimed", "claims", "graphic", "image", "post", "achievement", "achievements",
         "administration", "policy", "president", "government", "record", "reports", "sources", "political"}
     audited = {audit.url for audit in fact.evidence_audit if audit.content_sha256}
+    indices = set()
     for quote in fact.evidence_quotes:
         if quote.claim_index >= len(fact.claims) or quote.source_url not in audited:
             continue
@@ -218,33 +219,37 @@ def _audited_policy_graphic(fact: FactReview) -> bool:
         if (claim.verdict in {"supported", "mixed", "disputed"} and quote.source_url in claim.source_urls
                 and _POLICY_ACTION.search(claim.claim) and not _VISUAL_DESCRIPTION.match(claim.claim)
                 and topics.intersection(_claim_tokens(claim.claim))):
-            return True
-    return False
+            indices.add(quote.claim_index)
+    return indices
 
 
-def post_has_claim(body: ReviewRequest, fact: FactReview) -> bool:
-    """Classify saved claim presence without rechecking sources or media."""
+def post_claim_indices(body: ReviewRequest, fact: FactReview) -> set[int]:
+    """Locate individual assertions attributed to the post in its saved review."""
     if body.item_type != "post" or fact.fact_check_status == "no_verifiable_claim":
-        return False
-    assertions = []
-    for claim in fact.claims:
-        if claim.verdict not in {"opinion", "satire"} and (assertion := clean_assertion(claim.claim)):
-            assertions.append((assertion, claim.explanation))
+        return set()
+    assertions = {i: (assertion, claim.explanation) for i, claim in enumerate(fact.claims)
+                  if claim.verdict in {"supported", "disputed", "mixed", "unverifiable"}
+                  and (assertion := clean_assertion(claim.claim))}
     if not assertions:
-        return False
+        return set()
     caption = _LINK.sub("", body.text).strip()
     if not body.media_present and not body.image_urls:
-        return bool(_claim_tokens(caption))
+        return set(assertions) if _claim_tokens(caption) else set()
     passages = [(line, _claim_tokens(line)) for line in re.split(r"(?<=[.!?])\s+|\n+", caption) if line]
     assessed_image = body.image_urls and fact.images_included and fact.content_harm.images_assessed
     if not assessed_image:
-        return any(_caption_supports(assertion, line, tokens) for assertion, _ in assertions for line, tokens in passages)
+        return {i for i, (assertion, _) in assertions.items()
+                if any(_caption_supports(assertion, line, tokens) for line, tokens in passages)}
     for transcript in transcripts_for_images(fact.screenshot_transcripts, len(body.image_urls)):
         if transcript.uncertain and "[unclear]" not in transcript.text.casefold():
             continue
         passages.extend((line, _claim_tokens(line)) for line in transcript.text.splitlines() if "[unclear]" not in line.casefold())
     chart = _CHART.search(fact.summary) or _CHART.search(fact.content_harm.rationale)
-    present = any(_visual_assertion(assertion)
+    present = {i for i, (assertion, explanation) in assertions.items() if _visual_assertion(assertion)
                   or any(_caption_supports(assertion, line, tokens) for line, tokens in passages)
-                  or (chart and _saved_chart_claim(assertion, explanation)) for assertion, explanation in assertions)
-    return present or _audited_policy_graphic(fact)
+                  or (chart and _saved_chart_claim(assertion, explanation))}
+    return present | _audited_policy_claims(fact)
+
+
+def post_has_claim(body: ReviewRequest, fact: FactReview) -> bool:
+    return bool(post_claim_indices(body, fact))
