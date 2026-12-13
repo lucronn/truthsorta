@@ -3,7 +3,7 @@ import type { ClaimResearch, FactReview, ReviewVerdict, Source, Verdict } from '
 
 const labels: Record<ReviewVerdict, string> = {
   supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence',
-  opinion: 'Unverifiable opinion', satire: 'Satire', unverifiable: 'Pending review',
+  opinion: 'Unverifiable opinion', satire: 'Satire', unverifiable: 'Unresolved',
   no_verifiable_claim: 'No checkable claim identified',
 };
 
@@ -88,6 +88,13 @@ export function cardVerdict(fact: FactReview, pravda = false): {label: string; v
   }
 
   const label = factVerdict(fact);
+  if (fact.verdict === 'unverifiable' && fact.claims.some(claim => claim.verdict === 'unverifiable')
+      && fact.claims.some(claim => claim.verdict !== 'unverifiable')) {
+    const groups = claimTallies(fact);
+    const unresolved = groups.filter(group => group.verdict === 'unverifiable').reduce((sum, group) => sum + group.indices.length, 0);
+    const outcomes = groups.filter(group => group.verdict !== 'unverifiable').map(group => `${group.indices.length} ${group.label}`);
+    return {verdict: 'unverifiable', label: [...outcomes, `${unresolved} unresolved`].join(' · ')};
+  }
   if (label === labels.supported && fact.claims.every(claim => claim.verdict === 'supported')) {
     const scope = fact.claims.map((_, index) => reportedScope(fact, index)).find(Boolean);
     if (scope) return {verdict: 'supported', label: scope.label};

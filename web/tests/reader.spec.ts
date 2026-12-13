@@ -17,7 +17,7 @@ test('claim labels distinguish opinion, open verification and completed public r
   expect(factVerdict(fact)).toBe('Insufficient public data');
   expect(claimExplanation(claim, check)).toBe(limit);
   check.status = 'incomplete';
-  expect(factVerdict(fact)).toBe('Pending review');
+  expect(factVerdict(fact)).toBe('Unresolved');
   expect(claimExplanation(claim, check)).toBe('Awaiting source verification. ' + limit);
   expect(claimExplanation(claim)).toBe('Awaiting source verification. ' + limit);
   expect(researchedVerdict('opinion')).toBe('Unverifiable opinion');
@@ -131,6 +131,10 @@ test('a partial grade explains its scope on request and attributes the baseline 
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);
   await expect(card.getByRole('link', {name: 'Fixture mission budget'})).toHaveCount(0);
   await expect(card).not.toContainText('The passage ranks costs without defining the missions being compared.', {useInnerText: true});
+  const byline = card.getByRole('heading', {name: posts[0].account.display_name, exact: true});
+  if (info.project.name === 'mobile') {
+    expect(await byline.evaluate(el => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(2);
+  }
   const help = card.getByRole('button', {name: 'Explain partial review'});
   if (info.project.name === 'mobile') await help.tap(); else await help.hover();
   const tooltip = page.getByRole('tooltip');
@@ -139,7 +143,7 @@ test('a partial grade explains its scope on request and attributes the baseline 
   await expect(tooltip).toContainText('This score covers only harm the review could document.');
   await expect(tooltip).toContainText('The passage ranks costs without defining the missions being compared.');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  if (info.project.name === 'mobile') await card.getByRole('heading', {name: posts[0].account.display_name, exact: true}).tap();
+  if (info.project.name === 'mobile') await byline.tap();
   else await page.keyboard.press('Escape');
   await expect(tooltip).toHaveCount(0);
   await card.getByTestId('harm-meter').click();
@@ -147,7 +151,7 @@ test('a partial grade explains its scope on request and attributes the baseline 
   await expect(detail.getByRole('region', {name: 'Detailed harm score'})).toContainText('Factuality: Disputed');
   const summary = detail.getByTestId('actual-truth');
   await expect(summary.getByText('Baseline documented', {exact:true})).toBeVisible();
-  await expect(summary.getByRole('link', {name: 'Fixture mission budget'})).toHaveAttribute('href', url);
+  await expect(detail.getByRole('region', {name: 'Sources', exact: true}).getByRole('link', {name: 'Fixture mission budget'})).toHaveAttribute('href', url);
   const claim = detail.locator('.claim').nth(1);
   await expect(claim.getByText('Baseline documented', {exact:true})).toBeVisible();
   await expect(claim.locator('.contextual-rebuttal')).toContainText('Fixture Audit Office reported the cost of one mission.');
@@ -296,7 +300,7 @@ test('unassessed media and a documented claim with an unscored harm review have 
   await mockAPI(page, {savedReads: true, savedReviews: {'500': absent, '501': assessed}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], missing], next_cursor: null}}));
   await page.goto('/');
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   const media = page.locator('#post-500');
   await expect(media.getByTestId('harm-meter')).toHaveText('Assessment limits');
   await expect(media.locator('.fact-badge')).toHaveText('Unassessed');
@@ -365,7 +369,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
   await noOverflow(page);
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
   await page.getByRole('searchbox', { name: 'Search reviewed archive' }).fill('inspiring');
@@ -417,6 +421,14 @@ test('keyboard readers can skip navigation, change post types and clear their se
   await page.getByRole('button', { name: 'Clear search' }).press('Enter');
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('');
+
+  await mediaTab.press('Enter');
+  await page.getByRole('button', { name: 'High harm', exact: true }).press('Enter');
+  await search.fill('unmatched phrase');
+  await page.getByRole('button', { name: 'Show all reviewed posts' }).press('Enter');
+  await expect(postsTab).toBeFocused();
+  await expect(page).toHaveURL(/#home\?filter=reviewed$/);
+  await expect(page.getByRole('button', { name: 'All reviewed', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('all hundred comments get a queued review and details work', async ({ page }, info) => {
@@ -482,7 +494,7 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
   }
   await meter.focus(); await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toHaveAccessibleName('Post review · @realDonaldTrump');
+  await expect(dialog).toHaveAccessibleName('Review & sources');
   await expect(dialog.getByRole('region', {name: 'Detailed harm score'})).toBeFocused();
   await expect(dialog.locator('.score-details')).toHaveAttribute('open', '');
   const close = dialog.getByRole('button', { name: 'Close review' });

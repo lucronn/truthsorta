@@ -13,6 +13,15 @@ The reader SHALL present the original item, essential result and available evide
 - **WHEN** a reader inspects a completed post or comment
 - **THEN** the original, score or assessment limit, sources, sharing, and keyboard- and touch-accessible details remain available without repeated introductory copy.
 
+#### Scenario: Follow a passage into the same report
+- **WHEN** a reader opens a score, a fact verdict, a card review, or a highlighted passage of a post or reply
+- **THEN** one Review & sources dialog opens for that item. A passage initially shows only its original words or attributed image description, applicable findings, and cited sources. The reader can switch to the whole review in the same dialog.
+- **AND** the passage URL can reopen the saved evidence. Navigating within the report never stacks another dialog. Closing it restores the originating control when it is still on the page.
+
+#### Scenario: Scan a card with completed but unresolved claims
+- **WHEN** a saved review contains both supported claims and claims the public evidence did not settle
+- **THEN** the card shows the saved outcomes without implying a review job is still running.
+
 ### Requirement: A reading grounded in the saved record
 The reader SHALL surface an attributable finding, a checked claim, a contextual observation, or a specific evidentiary limitation. It SHALL distinguish assessed zero harm from missing visual or factual evidence.
 

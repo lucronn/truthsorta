@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Info, LoaderCircle, RefreshCw } from 'lucide-react';
 import { editorialTags, postTags, type EditorialTag } from './Editorial';
 import { RankedCard } from './RankedCard';
-import { stamp, type ReviewSection } from './ReviewCard';
+import { stamp } from './ReviewCard';
+import type { ReviewTarget } from './readerLinks';
 import { fetchRankings, reviewKey, reviews } from './api';
 import { commenterBadges } from './commenterBadges';
 import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
@@ -30,7 +31,7 @@ function tieBreaker(row: RankingEntry, rows: RankingEntry[], tab: Tab): RankingC
 
 export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }: {
   entries: Map<string, ReviewEntry>; callbacks?: Record<string, ArchiveCallback>;
-  onDetails: (item: Post, parent?: Post, rankingContext?: RankingContext, section?: ReviewSection) => void;
+  onDetails: (item: Post, parent?: Post, rankingContext?: RankingContext, target?: ReviewTarget) => void;
   hash: string; onNavigate: (hash: string) => void;
 }) {
   const {tab, tag} = hallSelection(hash);
@@ -67,8 +68,18 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
   const coverage = data?.coverage;
   const ties = new Map(rows.map(row => [row.item.id, tieBreaker(row, rows, tab)]));
   const tiesPresent = shown.some(row => ties.get(row.item.id));
-  const canFilter = tab !== 'commenters' && rows.length > 0;
+  const availableTags = !data || tab === 'commenters' ? [] : editorialTags.map(value => ({
+    value, count: rows.filter(row => labels.get(row.item.id)?.includes(value)).length,
+  })).filter(({value, count}) => count > 0 || value === tag);
   const canJump = shown.length >= 6;
+  const rankJump = canJump && <select aria-label="Jump to rank" value="" onChange={event => {
+    const card = document.getElementById(`ranked-item-${event.target.value}`);
+    card?.focus({preventScroll: true});
+    card?.scrollIntoView({block: 'start'});
+  }}>
+    <option value="" disabled>Jump to rank</option>
+    {shown.map(row => <option key={row.item.id} value={row.item.id}>#{row.rank}</option>)}
+  </select>;
   const changed = rows.some(row => { const current = entries.get(reviewKey(row.item, row.parent || undefined))?.result; return current?.fact_check && (current.harm?.score !== row.review.harm?.score || current.fact_check.checked_at !== row.review.fact_check?.checked_at); });
   return <section className="rankings-view" aria-label="Hall of Claims rankings">
     <div className="ranking-tabs" role="tablist" aria-label="Ranking category">{tabs.map((value, index) => <button key={value} id={`ranking-tab-${value}`} role="tab" aria-selected={value === tab} aria-controls="ranking-results" tabIndex={value === tab ? 0 : -1} onClick={() => select(value)} onKeyDown={event => {
@@ -83,30 +94,21 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
           {data && <p className="ranking-sample" aria-live="polite">
             {tab === 'commenters' && coverage ? <>{rows.length} of {countFormat.format(coverage.harmful_commenters)} qualifying {coverage.harmful_commenters === 1 ? 'account' : 'accounts'} · Highest-scoring reply per account</>
               : tag ? `${shown.length} of ${rows.length} ranked posts` : coverage ? `${rows.length} of ${countFormat.format(coverage.posts_reviewed)} reviewed ${coverage.posts_reviewed === 1 ? 'post' : 'posts'}`
-              : `${rows.length} ranked ${rows.length === 1 ? 'post' : 'posts'}`}
+              : `${rows.length} ranked ${tab === 'commenters' ? 'account' : 'post'}${rows.length === 1 ? '' : 's'}`}
           </p>}
         <button className="icon-button" aria-label="Refresh saved rankings" title="Refresh saved rankings" onClick={() => void load(true)} disabled={loading}><RefreshCw size={18} aria-hidden="true" className={loading ? 'spin' : ''} /></button>
-      {(canFilter || canJump) && <details key={tab} className="ranking-method rank-list-options">
-        <summary>{tag ?? (canFilter ? canJump ? 'Filter & jump' : 'Filter' : 'Jump to rank')}</summary>
+      {availableTags.length > 0 ? <details key={tab} className="ranking-method rank-list-options">
+        <summary>{tag ?? (canJump ? 'Filter & jump' : 'Filter')}</summary>
         <div className="rank-options-body">
-          {canFilter && <div className="editorial-tags rank-tag-filters" role="group" aria-label="Editorial tags">
-            {editorialTags.map(value => {
-              const count = rows.filter(row => labels.get(row.item.id)?.includes(value)).length;
-              return <button key={value} aria-pressed={tag === value} disabled={!count && tag !== value} onClick={() => select(tab, tag === value ? null : value)}>
+          <div className="editorial-tags rank-tag-filters" role="group" aria-label="Editorial tags">
+            {availableTags.map(({value, count}) =>
+              <button key={value} aria-pressed={tag === value} onClick={() => select(tab, tag === value ? null : value)}>
                 {value} <span>{count}</span>
-              </button>;
-            })}
-          </div>}
-          {canJump && <select aria-label="Jump to rank" value="" onChange={event => {
-            const card = document.getElementById(`ranked-item-${event.target.value}`);
-            card?.focus({preventScroll: true});
-            card?.scrollIntoView({block: 'start'});
-          }}>
-            <option value="" disabled>Jump to rank</option>
-            {shown.map(row => <option key={row.item.id} value={row.item.id}>#{row.rank}</option>)}
-          </select>}
+              </button>)}
+          </div>
+          {rankJump}
         </div>
-      </details>}
+      </details> : canJump && <div className="rank-options-body">{rankJump}</div>}
       {data && <details className="ranking-method">
         <summary aria-label="Method and coverage">Method</summary>
         {tiesPresent && !/\bties\b/i.test(data.methodology[tab]) && <p>Ties use {tab === 'untruthful' ? 'higher harm' : 'higher factuality risk'}, then newest {tab === 'commenters' ? 'reply' : 'post'} ID.</p>}
@@ -115,8 +117,7 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
           <div><dt>Comments reviewed</dt><dd><strong>{countFormat.format(coverage.comments_reviewed)}</strong> <small>of {countFormat.format(coverage.comments_observed)} observed</small></dd></div>
           <div><dt>Qualifying accounts</dt><dd><strong>{countFormat.format(coverage.harmful_commenters)}</strong></dd></div>
         </dl>}
-        <p>Up to 20 entries per category. {data.methodology[tab]}</p><p>{data.scope}</p>
-        <p>A partial score covers the harm documented in the available evidence.</p>
+        <p>Up to 20 per category. {data.methodology[tab]}</p><p>{data.scope}</p>
         {tab === 'commenters' && <dl className="rank-badge-key" aria-label="Latin badge glossary">
           {Object.values(commenterBadges).map(badge => <div key={badge.name}>
             <dt><span lang="la">{badge.name}</span> ({badge.translation})</dt>
@@ -130,10 +131,12 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
       {loading && !data && <div className="rankings-loading" role="status"><LoaderCircle aria-hidden="true" size={22} className="spin" /><span>Loading rankings…</span></div>}
       {error && <div className="feed-error" role="alert"><Info aria-hidden="true" size={22} /><h2>The Hall of Claims couldn’t be loaded.</h2>{data && <p>Showing the last loaded list.</p>}<button className="secondary-button" onClick={() => void load(true)}>Try again</button></div>}
       {changed && <p className="ranking-count" role="status">A review changed. Refresh to update the rankings.</p>}
-      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} category={tab} tieBreak={ties.get(row.item.id)}
+      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} category={tab}
         onOpen={section => onDetails(row.item, row.parent || undefined, {entry: row, category: tab, tags: labels.get(row.item.id), tieBreak: ties.get(row.item.id)}, section)} />)}
       {tag && data && rows.length > 0 && shown.length === 0 && <div className="empty-feed"><p>No ranked posts match {tag}.</p><button className="secondary-button" onClick={() => select(tab)}>Clear tag</button></div>}
-      {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen aria-hidden="true" size={30} /><h2>No qualifying {tab === 'commenters' ? 'comments' : 'posts'} yet.</h2><p>{tab === 'untruthful' ? 'No saved posts have a disputed or mixed claim backed by sources.' : tab === 'commenters' ? 'No reviewed replies in this sample qualified for the ranking.' : 'No saved post in this sample met the harm threshold.'}</p></div>}
+      {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen aria-hidden="true" size={30} /><h2>No qualifying {tab === 'commenters' ? 'comments' : 'posts'} yet.</h2>
+        {tab === 'untruthful' && <p>No saved posts have a disputed or mixed claim backed by sources.</p>}
+      </div>}
     </div>
   </section>;
 }
