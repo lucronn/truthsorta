@@ -23,6 +23,17 @@ export function safeUrl(value?: string | null): string | undefined {
   } catch { return undefined; }
 }
 
+/** Identify individual public status permalinks that preserve a speaker's wording. */
+export function isOriginalStatement(rawURL: string) {
+  const href = safeUrl(rawURL);
+  if (!href) return false;
+  const url = new URL(href);
+  const host = url.hostname.replace(/^www\./, '').replace(/\.$/, '');
+  if (url.port) return false;
+  return host === 'trumpstruth.org' && /^\/statuses\/\d+\/?$/.test(url.pathname)
+    || host === 'truthsocial.com' && /^\/@[\w.-]+\/(?:posts\/)?\d+\/?$/.test(url.pathname);
+}
+
 /** Match harmless typography differences, retaining offsets in the original. */
 export function anchoredEvidenceRanges(text: string, excerpt: string, include?: (range: [number, number]) => boolean): [number, number][] {
   const value = cleanText(excerpt).trim();

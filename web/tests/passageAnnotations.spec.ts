@@ -94,6 +94,28 @@ test('supported claims stay neutral unless independently annotated for harm', ()
   expect(passage.claims).toHaveLength(1); expect(passage.signals).toHaveLength(0);
 });
 
+test('a claim-indexed archived excerpt attaches the verdict to one authored sentence and keeps screenshot speakers separate', () => {
+  const sentence = 'Congratulations to Ava Reyes and Omar Cole on their marathon wins in London tonight.';
+  const text = sentence + ' They will be great coaches!';
+  const fact = review(text).fact_check!;
+  const url = 'https://truthsocial.com/@runner/posts/54321';
+  const assertion = 'The post implies that Ava Reyes and Omar Cole each won a marathon in London on the night referenced in the post.';
+  fact.claims = [{claim: assertion, verdict: 'supported', explanation: '', source_urls: [url]}];
+  fact.sources = [{url, title: 'Original post'}];
+  fact.evidence_quotes = [{claim_index: 0, source_url: url, quote: text}];
+  fact.content_harm.findings = [];
+  const matched = () => annotatePassages(text, fact).filter(p => p.claims.length);
+  expect(matched().map(p => [p.text, p.signals])).toEqual([[sentence, []]]);
+  fact.claims[0].verdict = 'disputed';
+  expect(matched().map(p => [p.text, p.signals[0].kind])).toEqual([[sentence, 'misinfo']]);
+
+  const transcript = {image_index: 0, speaker: '@other_runner', text, uncertain: false};
+  fact.screenshot_transcripts = [transcript];
+  expect(matched()).toHaveLength(0);
+  fact.claims[0].claim = '@other_runner says that they will be great coaches.';
+  expect(annotatePassages(text, fact, undefined, transcript).filter(p => p.claims.length).map(p => p.text)).toEqual(['They will be great coaches!']);
+});
+
 test('saved factuality points distinguish yellow, red, and orange even for the same verdict', () => {
   const text = 'County polling places closed early. The chart uses a July label.';
   const fact = review(text).fact_check!;

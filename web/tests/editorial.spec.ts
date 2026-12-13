@@ -200,6 +200,8 @@ test('Home withholds pending work and opens the saved report from the reviewed p
   await expect(report).toContainText('NASA records the lunar landing on July 20, 1969.');
   await expect(page.getByRole('dialog').getByRole('region', {name: 'Sources', exact:true}).getByRole('link', {name: 'Apollo 11 — NASA'})).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
   const engagement = page.getByRole('dialog').getByRole('region', {name: 'Engagement on Truth Social'});
+  await expect(engagement).toBeHidden();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   await expect(engagement.locator('dt')).toHaveText(['Replies', 'ReTruths', 'Likes']);
   await expect(engagement.locator('dd')).toHaveText(['1,250', '3,400', '21,800']);
 });
@@ -236,9 +238,10 @@ test('quick filters, a media-only badge, community ratings and sharing work toge
   await expect(empty.getByTestId('ranked-teaching')).toHaveCount(0);
   await expect(empty).not.toContainText(media.fact_check!.summary);
   await empty.getByTestId('harm-meter').click();
-  await expect(page.getByRole('dialog').getByTestId('actual-truth')).not.toContainText('No checkable claim identified');
-  await expect(page.getByRole('dialog').getByTestId('actual-truth')).toContainText(media.fact_check!.summary);
-  await expect(page.getByRole('region', {name: 'Detailed fact check'})).toContainText('No checkable claim identified');
+  const mediaReview = page.getByRole('dialog').getByTestId('actual-truth');
+  await expect(mediaReview).toContainText('No checkable claim identified', {useInnerText: true});
+  await expect(mediaReview).toContainText('0/100', {useInnerText: true});
+  await expect(mediaReview).toContainText(media.fact_check!.summary, {useInnerText: true});
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'With claims', exact: true}).click();
   await expect(cards).toHaveCount(1);
@@ -302,7 +305,7 @@ test('full post cards carry through bookmarks and archive, and replies export un
     await passage.press('Enter');
     const detail = page.getByRole('dialog', {name: 'Review & sources', exact: true});
     await expect(detail.locator('.selected-passage > span')).toHaveText(highlighted);
-    await expect(detail.locator('.passage-attribution')).toContainText('@realDonaldTrump');
+    await expect(detail.locator('.selected-passage')).toHaveAccessibleName(/@realDonaldTrump/);
     await page.keyboard.press('Escape');
     await expect(passage).toBeFocused();
   }
@@ -355,7 +358,8 @@ test('reviewed framing is reachable from empty filters and a rejected quote cann
   await expect(card.getByTestId('harm-meter')).not.toContainText('/100');
   await card.getByRole('button', {name: 'Review & sources'}).click();
   const detail = page.getByRole('dialog');
-  await expect(detail.getByTestId('actual-truth')).toContainText('Passage in context');
+  await expect(detail.getByTestId('actual-truth')).toContainText('The surrounding wording qualifies or rejects this passage.', {useInnerText: true});
+  await detail.getByText('Review details', {exact: true}).click();
   await expect(detail.getByRole('heading', {name: 'Targets', exact: true})).toHaveCount(0);
   await detail.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'High harm', exact: true}).click();
@@ -363,7 +367,7 @@ test('reviewed framing is reachable from empty filters and a rejected quote cann
   await expect(allReviews).toBeVisible();
 });
 
-test('The Actual Truth separates cited corrections, gaps, and a grounded rhetorical reading', async ({page}) => {
+test('the article preserves sourced corrections, evidence gaps and an attributed reading of the rhetoric', async ({page}) => {
   const wording = 'Only fools question the dates.';
   const first = {...posts[0], content_text: 'Apollo 11 first landed in 1970. ' + wording};
   const checked = review(first.content_text, 0, 'disputed');
@@ -376,7 +380,7 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
   fact.sources.push(secondCitation, contextCitation);
   fact.claims[0].source_urls.push(secondCitation.url);
   fact.claims.push(
-    {claim: 'An unrelated local event was the largest on record.', verdict: 'unverifiable', explanation: 'A speculative detail must stay out of the brief.', source_urls: []},
+    {claim: 'An unrelated local event was the largest on record.', verdict: 'unverifiable', explanation: 'The local register has no comparable attendance figures.', source_urls: []},
     {claim: 'The government also released a briefing.', verdict: 'supported', explanation: 'This statement has only an unsafe link.', source_urls: ['javascript:alert(1)']},
     {claim: 'The mission carried three astronauts.', verdict: 'supported', explanation: 'NASA names the three Apollo 11 crew members.', source_urls: [contextCitation.url]},
   );
@@ -389,6 +393,7 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
     explanation: 'Speculation about private intent.'});
   const unresolved = review(posts[1].content_text, 1, 'unverifiable');
   Object.assign(unresolved.fact_check!, {sources_checked: false, fact_check_status: 'insufficient_evidence'});
+  unresolved.fact_check!.claims[0].explanation = 'The public records reviewed did not establish the reported date.';
   const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': checked, '500': unresolved}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [first, posts[1]], next_cursor: null}}));
 
@@ -399,24 +404,29 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
   await expect(post).not.toContainText('NASA records the lunar landing on July 20, 1969.');
   const initialBatches = stats.batchCalls;
   await post.getByRole('button', {name: 'Review & sources'}).click();
-  const report = page.getByRole('dialog').getByRole('region', {name: 'The Actual Truth', exact: true});
-  await expect(report.getByRole('list', {name: 'Sourced findings'}).locator(':scope > li')).toHaveCount(2);
-  await expect(report.getByText('NASA names the three Apollo 11 crew members.', {exact: false})).toBeVisible();
-  await expect(report).toContainText('NASA records the lunar landing on July 20, 1969.');
-  const citation = page.getByRole('dialog').getByRole('region', {name: 'Sources', exact:true}).getByRole('link', {name: 'Apollo 11 — NASA'});
-  await expect(citation).toHaveCount(1);
-  await expect(citation).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
-  const timeline = page.getByRole('dialog').getByRole('region', {name: 'Sources', exact:true}).getByRole('link', {name: secondCitation.title, exact: true});
-  await expect(timeline).toHaveText(secondCitation.title);
-  await expect(timeline).toHaveAttribute('href', secondCitation.url);
-  await expect(report).toContainText('1 claim awaits source verification. The public records reviewed did not settle 1 claim.');
-  await expect(report).not.toContainText('A speculative detail');
-  await expect(report).not.toContainText('unsafe link');
-  await expect(report.getByRole('heading', {name: 'Framing', exact: true})).toBeVisible();
-  await expect(page.getByRole('dialog').getByRole('region', {name: 'Sources', exact:true}).getByRole('link', {name: contextCitation.title})).toHaveAttribute('href', contextCitation.url);
-  await expect(report).toContainText('dismisses the people asking for evidence');
+  const dialog = page.getByRole('dialog');
+  const report = dialog.getByTestId('actual-truth');
+  const claims = report.locator('.claim');
+  await expect(claims.nth(0)).toContainText('NASA records the lunar landing on July 20, 1969.', {useInnerText: true});
+  await expect(claims.nth(1)).toContainText('Insufficient public data', {useInnerText: true});
+  await expect(claims.nth(1)).toContainText('The local register has no comparable attendance figures.', {useInnerText: true});
+  await expect(report).toContainText('dismisses the people asking for evidence', {useInnerText: true});
   await expect(report.locator('q')).toHaveText(wording);
   await expect(report).not.toContainText('Speculation about private intent');
+  await expect(claims.nth(3)).toBeHidden();
+  await report.getByText('2 more claims', {exact: true}).click();
+  await expect(claims.nth(2)).toContainText(/await(?:s|ing) source verification/i, {useInnerText: true});
+  await expect(claims.nth(3)).toContainText('NASA names the three Apollo 11 crew members.', {useInnerText: true});
+  await expect(report.getByRole('link')).toHaveCount(0);
+  const sources = dialog.getByRole('region', {name: 'Sources', exact: true});
+  await expect(sources.getByRole('listitem')).toHaveCount(3);
+  const citation = sources.getByRole('link', {name: 'Apollo 11 — NASA'});
+  await expect(citation).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
+  const timeline = sources.getByRole('link', {name: secondCitation.title, exact: true});
+  await expect(timeline).toHaveText(secondCitation.title);
+  await expect(timeline).toHaveAttribute('href', secondCitation.url);
+  await expect(sources.getByRole('link', {name: contextCitation.title})).toHaveAttribute('href', contextCitation.url);
+  await expect(dialog.locator('a[href^="javascript:"]')).toHaveCount(0);
   await page.getByRole('button', {name: 'Close review'}).click();
 
   await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
@@ -425,12 +435,41 @@ test('The Actual Truth separates cited corrections, gaps, and a grounded rhetori
   await expect(second.getByTestId('actual-truth')).toHaveCount(0);
   await second.getByRole('button', {name: 'Review & sources'}).click();
   const unavailable = page.getByRole('dialog').getByTestId('actual-truth');
-  await expect(unavailable).toContainText('The public records reviewed did not settle 1 claim.');
-  await expect(unavailable.getByRole('list', {name: 'Sourced findings'})).toHaveCount(0);
+  await expect(unavailable).toContainText('Insufficient public data', {useInnerText: true});
+  await expect(unavailable).toContainText('The public records reviewed did not establish the reported date.', {useInnerText: true});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   expect(stats.batchCalls).toBe(initialBatches);
   expect(stats.reviews).toHaveLength(0);
   expect(stats.freshCalls).toBe(0);
+});
+
+test('a long finding keeps the population restriction beside its conclusion', async ({page}) => {
+  const item = {...posts[0], id: '409', content_text: 'The agency says its staff grew by 10 percent.'};
+  const conclusion = 'The annual report records a 10 percent rise in staff.';
+  const qualification = 'The count covers full-time employees only.';
+  const methodology = 'The agency collected figures from payroll offices and published the underlying table in its final accounting report.';
+  const explanation = [conclusion, methodology,
+    'Separate sections describe staffing changes by department, give the original response rate, and explain the timing of the quarterly survey.',
+    'The data appendix includes the names of each reporting unit, the format of the survey, and a breakdown by broad occupation.', qualification].join(' ');
+  const source = {title: 'Annual staffing report', url: 'https://records.example.org/staffing'};
+  const saved = review(item.content_text);
+  Object.assign(saved.fact_check!, {summary: conclusion, sources: [source],
+    claims: [{claim: item.content_text, verdict: 'supported', explanation, source_urls: [source.url]}]});
+  saved.fact_check!.content_harm.findings = [];
+  await mockAPI(page);
+  await page.route('**/api/editorial/posts/409', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-409?review=overview');
+
+  const dialog = page.getByRole('dialog');
+  const claim = dialog.getByTestId('actual-truth').locator('.claim');
+  const details = dialog.locator('.review-appendix');
+  await expect(details).not.toHaveAttribute('open');
+  await expect(claim).toContainText(conclusion, {useInnerText: true});
+  await expect(claim).toContainText(qualification, {useInnerText: true});
+  await expect(claim).not.toContainText(methodology, {useInnerText: true});
+  await expect(dialog.getByRole('region', {name: 'Sources'}).getByRole('link', {name: source.title})).toHaveAttribute('href', source.url);
+  await details.getByText('Review details', {exact: true}).press('Enter');
+  await expect(details).toContainText(explanation, {useInnerText: true});
 });
 
 test('long shared receipts include the complete original alongside the saved evidence and footer', async ({page}, info) => {
@@ -524,6 +563,7 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   const first = page.locator('#post-501');
   await expect(first.getByRole('link', {name: /Earlier claim with an opposing verdict/})).toHaveCount(0);
   await first.getByRole('button', {name: 'Review & sources'}).click();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   const earlierLink = page.getByRole('dialog').getByRole('link', {name: /Earlier claim with an opposing verdict/});
   await expect(earlierLink).toContainText('The Apollo 11 landing took place in July 1969.');
   await earlierLink.click();
@@ -563,6 +603,7 @@ test('archive callbacks, weekly patterns and Hall tags use saved data', async ({
   await expect(page.getByTestId('ranked-card').getByLabel('Rank 1')).toBeVisible();
   await expect(page.getByTestId('ranked-card')).not.toContainText('Repeat Claim');
   await page.getByTestId('ranked-card').getByRole('button', {name: 'Review & sources'}).click();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   await expect(page.getByRole('dialog').getByRole('list', {name: 'Editorial tags'}).getByText('Repeat Claim', {exact: true})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

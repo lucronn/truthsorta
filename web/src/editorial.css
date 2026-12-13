@@ -79,45 +79,11 @@
 .thread-coverage summary { min-height: 32px; padding-block: 6px; cursor: pointer; }
 .thread-coverage p { padding-block-end: 6px; line-height: 1.5; }
 .thread .comment.capture-card { border-block-start: 1px solid var(--line); }
-.actual-truth {
-  display: grid;
-  gap: 9px;
-  min-width: 0;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--link);
-  border-radius: 9px;
-  background: var(--soft);
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.48;
-  overflow-wrap: anywhere;
-}
-.actual-truth h3 { margin: 0; color: var(--ink); font-size: 14px; }
-.actual-truth-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
-.actual-truth-body { display: grid; gap: 8px; }
-.actual-truth h4 { margin: 0 0 3px; font-size: 12px; color: var(--muted); }
-.actual-truth p { margin: 0; }
-.actual-truth-facts, .actual-truth-sources { margin: 0; padding: 0; list-style: none; }
-.actual-truth-facts { display: grid; gap: 6px; }
-.actual-truth-facts strong, .actual-truth-rhetoric strong {
-  color: var(--link);
-  margin-inline-end: 3px;
-}
-.actual-truth-rhetoric strong { text-transform: capitalize; }
-.actual-truth-rhetoric { padding-top: 7px; border-top: 1px solid var(--line); }
-.actual-truth .actual-truth-gap,
-.actual-truth .actual-truth-quote, .actual-truth-image { color: var(--muted); font-size: 12px; }
-.actual-truth-section .actual-truth-gap, .actual-truth .actual-truth-quote { margin-top: 5px; }
-.actual-truth-sources { display: flex; flex-wrap: wrap; gap: 0 9px; }
-.actual-truth-sources a { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; color: var(--link); font-size: 12px; text-decoration: underline; }
-.actual-truth-sources a svg { flex: none; }
 @media (pointer: coarse) {
-  .actual-truth-sources a, .feed-filters button, .feed-search input,
+  .feed-filters button, .feed-search input,
   .feed-search .icon-button, .thread-coverage summary { min-height: 44px; }
   .feed-search .icon-button { min-width: 44px; }
 }
-.actual-truth :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .media-review-badge {
   width: 100%;

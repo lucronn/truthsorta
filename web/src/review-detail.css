@@ -12,16 +12,66 @@
 .review-dialog .scoped-review .fact-detail { margin-block-start: .6rem; }
 .review-dialog .scoped-review .claim { padding-inline: 0; border: 0; }
 .review-dialog .scoped-review .finding-card { margin-block: .8rem; }
-.review-dialog .review-jumps { gap: 1rem; margin-block: .4rem; }
-.review-dialog .review-jumps > button {
-  flex: initial;
-  min-height: 44px;
-  gap: .35rem;
-  border: 0;
-  padding-inline: .35rem;
-  color: var(--primary);
-  font-size: .875rem;
+.review-dialog .review-article { font-size: 1rem; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+.review-article .article-ratings {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 1.1rem;
+  margin-block: 0 .55rem;
 }
+.article-ratings > button {
+  min-height: 44px;
+  padding: .2rem 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: .875rem;
+  text-align: start;
+}
+.article-ratings > button:hover { text-decoration: underline; text-underline-offset: .2em; }
+.article-ratings .fact-badge,
+.article-ratings .claim-tally > span { background: transparent; border: 0; padding: 0; font-size: .9375rem; }
+.article-ratings .claim-tally { display: inline-flex; flex-wrap: wrap; gap: .1rem .75rem; }
+.review-dialog .review-article .claim,
+.review-dialog .review-article .finding-card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.review-article :is(.claim, .passage-finding) + :is(.claim, .passage-finding) { margin-block-start: 1.2rem; }
+.review-article .claim-card-heading { justify-content: flex-start; align-items: baseline; gap: .35rem; margin-block-end: .3rem; }
+.review-article .claim-card-heading .claim-verdict { border: 0; padding: 0; background: none; }
+.review-article :is(.claim, .article-context) > p { margin: .48rem 0 .8rem; color: inherit; font: inherit; }
+.review-article :is(.claim-original, .selected-evidence) { margin: 0; }
+.review-article :is(.claim-quote, .selected-passage, .article-quote) {
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-inline-start: 2px solid var(--line-strong);
+  margin: .45rem 0 .75rem;
+  padding: .1rem 0 .1rem .9rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.review-article .claim-quote strong, .review-article .selected-passage strong { font-size: .78em; }
+.review-article .article-context .article-limit { color: var(--muted); }
+.review-article .more-claims > summary, .review-appendix > summary {
+  min-height: 44px;
+  padding-block: .65rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.review-article .more-claims { margin-block: .6rem; }
+.review-dialog .review-appendix { margin-block: 1rem .3rem; border-block-start: 1px solid var(--line); }
+.review-dialog .review-appendix > summary { color: var(--muted); font-size: .875rem; }
+.review-appendix .article-claim-notes { margin-block: .6rem; }
+.review-appendix .article-claim-notes h4 { margin-block: .3rem; }
+.review-dialog .article-claim-notes .reviewed-assertion { font-size: .875rem; line-height: 1.5; }
 
 .review-dialog .harm-detail .detail-label h3 {
   display: inline-flex;

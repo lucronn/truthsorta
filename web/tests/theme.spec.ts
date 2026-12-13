@@ -106,8 +106,11 @@ test('the OS theme reaches the feed, open replies and review controls without a 
     const dialogLuminance = luminance((await colors(dialog)).background);
     if (scheme === 'dark') expect(dialogLuminance).toBeLessThan(.18);
     else expect(dialogLuminance).toBeGreaterThan(.75);
-    const harm = dialog.getByRole('region', {name: 'Detailed harm score'});
     await expectContrast(dialog.getByRole('heading', {name: 'Review & sources'}));
+    await expectContrast(dialog.locator('#review-facts .claim p').first());
+    await expectContrast(dialog.getByRole('region', {name: 'Sources'}).getByRole('link').first());
+    await dialog.getByText('Review details', {exact: true}).click();
+    const harm = dialog.getByRole('region', {name: 'Detailed harm score'});
     await expectContrast(harm.locator('.detail-score'));
     await expectContrast(dialog.getByRole('button', {name: 'Close review'}), 3);
     const lit = harm.locator('.meter .lit');

@@ -1,87 +1,176 @@
 import { createContext, useContext, useId, type ReactNode } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { safeUrl } from './text';
-import type { FactReview, Source } from './types';
+import { isOriginalStatement, safeUrl } from './text';
+import type { FactReview, Post, Source } from './types';
+import './review-sources.css';
 
-function documentKey(href: string) {
-  const url = new URL(href);
-  if (!/^#[!/]/.test(url.hash)) url.hash = '';
-  return url.href;
-}
+export { isOriginalStatement } from './text';
 
 interface Selection { claims: number[]; findings: number[] }
 
-function sourceIndex(fact: FactReview, selection?: Selection, extra: Source[] = []) {
-  const documents = new Map<string, Source>();
+interface SourceDocument extends Source {
+  key: string;
+  claims: Set<number>;
+  findings: Set<string>;
+  excerpts: Map<string, {text: string; url: string; claims: Set<number>}>;
+  locations: Map<string, {url: string; title?: string}>;
+}
+
+function documentKey(href: string) {
+  const url = new URL(href);
+  // A section belongs to its document. A hash route can be the document itself.
+  if (!/^#[!/]/.test(url.hash)) url.hash = '';
+  url.search = url.search.slice(1).split('&').filter(field =>
+    !/^utm_(?:source|medium|campaign|term|content)=/i.test(field)).join('&');
+  return url.href;
+}
+
+const outlets = new Map([
+  ['wwno.org', 'WWNO'], ['nasa.gov', 'NASA'], ['trumpstruth.org', 'Trump’s Truth'], ['truthsocial.com', 'Truth Social'],
+]);
+
+function sourceHost(url: URL) {
+  return url.hostname.replace(/^www\./, '').replace(/\.$/, '');
+}
+
+export function publicationLabel(rawURL: string) {
+  const href = safeUrl(rawURL);
+  if (!href) return '';
+  const host = sourceHost(new URL(href));
+  return outlets.get(host) ?? host;
+}
+
+function sourceIndex(fact?: FactReview | null, selection?: Selection, extra: Source[] = []) {
+  const documents = new Map<string, SourceDocument>();
+  const titles = new Map<string, string>();
+  for (const item of fact?.sources ?? []) {
+    const url = safeUrl(item.url);
+    const title = item.title?.trim();
+    if (url && title && !titles.has(documentKey(url))) titles.set(documentKey(url), title);
+  }
   function add(raw: string, title?: string) {
     const url = safeUrl(raw);
     if (!url) return;
     const key = documentKey(url);
-    if (documents.has(key)) return;
-    const saved = fact.sources.find(source => safeUrl(source.url) && documentKey(safeUrl(source.url)!) === key);
-    documents.set(key, {url, title: title?.trim() || saved?.title.trim() || new URL(url).hostname});
+    let doc = documents.get(key);
+    if (!doc) {
+      doc = {key, url, title: title?.trim() || titles.get(key) || publicationLabel(url),
+        claims: new Set(), findings: new Set(), excerpts: new Map(), locations: new Map()};
+      documents.set(key, doc);
+    } else if (title?.trim() && doc.title === publicationLabel(doc.url)) doc.title = title.trim();
+    const hash = new URL(url).hash;
+    if (hash && !/^#[!/]/.test(hash) && hash !== new URL(doc.url).hash) {
+      const label = title?.trim();
+      const previous = doc.locations.get(hash);
+      if (!previous || !previous.title && label && label !== doc.title) doc.locations.set(hash, {url, title: label !== doc.title ? label : undefined});
+    }
+    return doc;
   }
-  const claims = selection?.claims ?? fact.claims.map((_, i) => i);
-  const findings = selection?.findings ?? fact.content_harm.findings.map((_, i) => i);
+  const claims = selection?.claims ?? fact?.claims.map((_, i) => i) ?? [];
+  const findings = selection?.findings ?? fact?.content_harm.findings.map((_, i) => i) ?? [];
   for (const index of claims) {
-    const rebuttal = fact.claim_research?.find(check => check.claim_index === index)?.rebuttal;
-    if (rebuttal?.baseline) add(rebuttal.baseline.source_url, rebuttal.baseline.title);
-    rebuttal?.counter_context.forEach(point => add(point.source_url, point.title));
+    const context = fact?.claim_research?.find(check => check.claim_index === index)?.rebuttal;
+    if (context?.baseline) add(context.baseline.source_url, context.baseline.title)?.claims.add(index + 1);
+    context?.counter_context.forEach(point => add(point.source_url, point.title)?.claims.add(index + 1));
   }
   for (const index of claims) {
-    fact.claims[index]?.source_urls.forEach(url => add(url));
-    fact.evidence_quotes?.filter(quote => quote.claim_index === index).forEach(quote => add(quote.source_url));
+    fact?.claims[index]?.source_urls.forEach(url => add(url)?.claims.add(index + 1));
   }
-  for (const index of findings) fact.content_harm.findings[index]?.source_urls.forEach(url => add(url));
-  if (!selection) fact.sources.forEach(source => add(source.url, source.title));
-  extra.forEach(source => add(source.url, source.title));
+  for (const quote of fact?.evidence_quotes ?? []) {
+    if (!claims.includes(quote.claim_index)) continue;
+    const doc = add(quote.source_url);
+    if (!doc) continue;
+    doc.claims.add(quote.claim_index + 1);
+    const text = quote.quote.trim();
+    const key = text.replace(/\s+/g, ' ');
+    if (text) {
+      const excerpt = doc.excerpts.get(key);
+      if (excerpt) excerpt.claims.add(quote.claim_index + 1);
+      else doc.excerpts.set(key, {text, url: quote.source_url, claims: new Set([quote.claim_index + 1])});
+    }
+  }
+  for (const index of findings) {
+    const finding = fact?.content_harm.findings[index];
+    if (finding) {
+      const label = (finding.status === 'possible' ? 'possible ' : '') + finding.category.replaceAll('_', ' ');
+      finding.source_urls.forEach(url => add(url)?.findings.add(label));
+    }
+  }
+  // Older saved reviews can have a bibliography without per-claim or per-finding citations.
+  if (!selection && !documents.size && !fact?.claim_research?.length && !fact?.evidence_quotes?.length) {
+    fact?.sources.forEach(item => add(item.url, item.title));
+  }
+  extra.forEach(item => add(item.url, item.title));
   return [...documents.values()];
 }
 
-const Sources = createContext<{id: string; documents: Source[]} | null>(null);
+type OriginalItem = Pick<Post, 'id' | 'account' | 'content_text'>;
+const Sources = createContext<{documents: SourceDocument[]; showClaims: boolean; originalItem?: OriginalItem} | null>(null);
 
-export function SourceProvider({fact, selection, extra, children}: {
-  fact?: FactReview | null; selection?: Selection; extra?: Source[]; children: ReactNode;
+export function SourceProvider({fact, selection, extra, originalItem, children}: {
+  fact?: FactReview | null; selection?: Selection; extra?: Source[]; originalItem?: OriginalItem; children: ReactNode;
 }) {
+  return <Sources.Provider value={{documents: sourceIndex(fact, selection, extra), originalItem,
+    showClaims: !!selection || (fact?.claims.length ?? 0) > 1 || !!fact?.content_harm.findings.length}}>{children}</Sources.Provider>;
+}
+
+function sameOriginal(doc: SourceDocument, item?: OriginalItem) {
+  if (!item || !isOriginalStatement(doc.url)) return false;
+  const url = new URL(doc.url);
+  if (sourceHost(url) === 'truthsocial.com') {
+    if (url.pathname.split('/').filter(Boolean).at(-1) !== item.id) return false;
+  } else {
+    const account = (item.account.acct || item.account.username || '').replace(/^@/, '').toLowerCase();
+    if (account !== 'realdonaldtrump' && account !== 'realdonaldtrump@truthsocial.com') return false;
+  }
+  return [...doc.excerpts.values()].some(quote => item.content_text.includes(quote.text));
+}
+
+function claimLabel(claims: Set<number>) {
+  return (claims.size === 1 ? 'Claim ' : 'Claims ') + [...claims].sort((a, b) => a - b).join(', ');
+}
+
+function documentNotes(doc: SourceDocument, showClaims: boolean, compact: boolean) {
+  const outlet = publicationLabel(doc.url);
+  const notes: string[] = [];
+  if (compact || outlet.toLowerCase() !== doc.title.toLowerCase()) notes.push(outlet);
+  if (isOriginalStatement(doc.url)) notes.push(compact ? 'Wording only' : 'Original statement (wording only)');
+  if (showClaims && doc.claims.size) notes.push(claimLabel(doc.claims));
+  if (doc.findings.size) notes.push((doc.findings.size === 1 ? 'Finding' : 'Findings') + ' (' + [...doc.findings].join(', ') + ')');
+  return notes.join(' · ');
+}
+
+function SourceEvidence({doc}: {doc: SourceDocument}) {
+  if (!doc.excerpts.size && !doc.locations.size) return null;
+  return <details className="source-evidence">
+    <summary>{doc.excerpts.size ? doc.excerpts.size === 1 ? 'Evidence excerpt' : 'Evidence excerpts' : 'Cited sections'}</summary>
+    {[...doc.excerpts].map(([key, quote]) => <figure key={key}>
+      <blockquote cite={quote.url}>{quote.text}</blockquote>
+      {quote.claims.size < doc.claims.size && <figcaption>{claimLabel(quote.claims)}</figcaption>}
+    </figure>)}
+    {[...doc.locations].map(([hash, location], index) => <a className="source-location" key={hash} href={location.url} target="_blank" rel="noreferrer">
+      {location.title || (doc.locations.size === 1 ? 'Open cited section' : 'Open cited section ' + (index + 1))}<ArrowUpRight size={13} aria-hidden="true" />
+    </a>)}
+  </details>;
+}
+
+export function SourceList() {
+  const source = useContext(Sources);
   const id = useId();
-  return <Sources.Provider value={{id, documents: fact ? sourceIndex(fact, selection, extra) : []}}>{children}</Sources.Provider>;
-}
-
-export function SourceRefs({urls}: {urls: string[]}) {
-  const source = useContext(Sources);
-  if (!source) return null;
-  const keys = new Set(urls.map(safeUrl).filter((url): url is string => !!url).map(documentKey));
-  const references = source.documents.flatMap((doc, index) => keys.has(documentKey(doc.url)) ? [{doc, index}] : []);
-  if (!references.length) return null;
-  return <sup className="source-refs">{references.map(({doc, index}) =>
-    <button type="button" key={doc.url} title={doc.title} aria-label={`Source ${index + 1}: ${doc.title}`} onClick={() => {
-      const link = document.getElementById(`${source.id}-source-${index}`);
-      const details = link?.closest('details');
-      if (details) details.open = true;
-      link?.focus({preventScroll: true});
-      link?.scrollIntoView({block: 'nearest'});
-    }}>[{index + 1}]</button>)}</sup>;
-}
-
-export function SourceList({visible = 3}: {visible?: number}) {
-  const source = useContext(Sources);
   if (!source?.documents.length) return null;
-  const entries = source.documents.map((doc, index) => {
-    const url = new URL(doc.url);
-    const host = url.hostname.replace(/^www\./, '');
-    const meta = [host === 'trumpstruth.org' && /^\/statuses\/\d+\/?$/.test(url.pathname) ? 'Original statement' : '',
-      doc.title.toLowerCase().replace(/^www\./, '') === host ? '' : host].filter(Boolean).join(' · ');
-    return <li key={doc.url}>
-      <a id={`${source.id}-source-${index}`} href={doc.url} target="_blank" rel="noreferrer">
-        {doc.title}<ArrowUpRight size={14} aria-hidden="true" />
-      </a>
-      {meta && <small>{meta}</small>}
-    </li>;
-  });
-  return <section className="review-sources" aria-label="Sources">
-    <h4>Sources ({entries.length})</h4>
-    <ol>{entries.slice(0, visible)}</ol>
-    {entries.length > visible && <details><summary>Show {entries.length - visible} more {entries.length === visible + 1 ? 'source' : 'sources'}</summary>
-      <ol start={visible + 1}>{entries.slice(visible)}</ol></details>}
+  return <section className="review-sources review-bibliography" aria-label="Sources">
+    <h3>Sources</h3>
+    <ol>{source.documents.map((doc, index) => {
+      const notesID = `${id}-notes-${index}`;
+      const compact = sameOriginal(doc, source.originalItem);
+      const notes = documentNotes(doc, source.showClaims, compact);
+      return <li key={doc.key}>
+        <a className="source-document" href={doc.url} target="_blank" rel="noreferrer" title={compact ? doc.title : undefined} aria-describedby={notes ? notesID : undefined}>
+          {compact ? 'Original statement' : doc.title}<ArrowUpRight size={14} aria-hidden="true" />
+        </a>
+        {notes && <p className="source-notes" id={notesID}>{notes}</p>}
+        <SourceEvidence doc={doc} />
+      </li>;
+    })}</ol>
   </section>;
 }

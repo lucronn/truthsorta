@@ -1,85 +1,102 @@
-import { ShieldCheck } from 'lucide-react';
-import { claimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
-import { claimExplanation, claimVerdict, reportSentences } from './claimResearch';
+import { savedClaimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
+import { articleVerdict, briefFinding, citedSources, claimExplanation, hasConclusionEvidence, reportedScope } from './claimResearch';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { categoryName, type Passage } from './passageAnnotations';
-import { SourceRefs } from './ReviewSources';
+import { isOriginalStatement, publicationLabel } from './ReviewSources';
 import { SearchDetails } from './SearchDetails';
 import { numberedImages } from './reviewImages';
-import { findingPassage } from './reviewStatus';
 import { factualityColor } from './severity';
 import { cleanText } from './text';
 import type { FactReview, HarmFinding, Post, Review } from './types';
 
-function Paraphrase({original, assertion}: {original: string; assertion: string}) {
-  const normalize = (text: string) => text.normalize('NFC').replaceAll('’', "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
-  if (normalize(original) === normalize(assertion)) return null;
-  return <details className="reviewed-assertion explanation-panel"><summary>Reviewer’s paraphrase</summary><p>{assertion}</p></details>;
+function normalized(text: string) {
+  return text.normalize('NFC').replaceAll('’', "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
 }
 
-function ClaimPassage({ claim, item, fact, onShowOriginal }: {
-  claim: string; item: Post; fact: FactReview; onShowOriginal: () => void;
-}) {
-  const original = cleanText(item.content_text);
-  let caption = claimQuote(claim, original, item.media_attachments.some(m => m.type === 'image'));
-  if (caption.scope === 'unmatched') {
-    const match = findingPassage(original, claim) ?? findingPassage(original, claim.replace(/[.!?]$/, ''));
-    if (match?.quote && !match.contextual) caption = {scope: 'passage', text: match.quote};
-  }
-  const image = caption.scope === 'passage' ? undefined : screenshotClaimQuote(claim, fact.screenshot_transcripts || []);
-  const quote = image?.quote || caption;
-  if (quote.scope === 'image') return <div className="claim-original"><div className="quote-attribution">Image claim · reviewer interpretation</div><h4>{claim}</h4></div>;
-  if (quote.scope === 'unmatched') return <div className="claim-original unmatched-claim"><div className="quote-attribution">Reviewed assertion · paraphrase</div><h4>{claim}</h4>{item.media_attachments.some(m => m.type === 'image') && <p className="quote-scope">May refer to an attached image.</p>}{cleanText(item.content_text).trim() && <button className="text-button" onClick={onShowOriginal}>Read original text</button>}</div>;
-  const passage = <blockquote className="claim-quote"><strong>CLAIM: </strong><span>{quote.text}</span></blockquote>;
+export function originalWording(fact: FactReview, index: number, item: Post) {
+  const caption = savedClaimQuote(fact, index, cleanText(item.content_text), item.media_attachments.some(m => m.type === 'image'));
+  const image = caption.scope === 'passage' ? undefined : screenshotClaimQuote(fact.claims[index].claim, fact.screenshot_transcripts || []);
+  return {quote: image?.quote ?? caption, image};
+}
+
+type Wording = ReturnType<typeof originalWording>;
+
+function ClaimPassage({claim, item, wording}: {claim: string; item: Post; wording: Wording}) {
+  const {quote, image} = wording;
+  if (quote.scope !== 'passage') return <div className="claim-original unmatched-claim">
+    <span className="quote-attribution">{quote.scope === 'image' ? 'Image interpretation' : 'Paraphrase'}</span>
+    <p>{claim}</p></div>;
   const number = image && item.media_attachments.filter(media => media.type === 'image').length > 1
     ? numberedImages(item)[image.transcript.image_index] : undefined;
   const account = item.account.acct || item.account.username;
-  return <div className="claim-original"><div className={image ? 'quote-attribution' : 'quote-attribution visually-hidden'}>{image ? screenshotAttribution(image.transcript, number) : account ? `Original wording · @${account}` : 'Original wording'}</div>
+  const attribution = image ? screenshotAttribution(image.transcript, number) : account ? `Original wording · @${account}` : 'Original wording';
+  const passage = <blockquote className="claim-quote" aria-label={attribution}><strong>CLAIM: </strong><span>{quote.text}</span></blockquote>;
+  return <div className="claim-original">{image && <div className="quote-attribution">{attribution}</div>}
     {quote.text.length > 650 ? <details className="long-claim"><summary>CLAIM: Read the original wording ({quote.text.length.toLocaleString()} characters)</summary>{passage}</details> : passage}
     {quote.context && <details className="claim-context explanation-panel"><summary>Preceding context</summary><blockquote>{quote.context}</blockquote></details>}
-    <Paraphrase original={quote.text} assertion={claim} />
   </div>;
+}
+
+function sourcedReport(fact: FactReview, index: number, item: Post) {
+  const claim = fact.claims[index];
+  const research = fact.claim_research?.find(check => check.claim_index === index);
+  if (!hasConclusionEvidence(fact, index)) return research?.status === 'inconclusive'
+    ? 'The records reviewed did not settle this claim.' : 'The saved review provides no supporting source for this claim.';
+  const text = claimExplanation(claim, research);
+  const prefix = /^Independent reporting (?:says|reports)(?: that)?\s+/i;
+  if (!prefix.test(text)) return text;
+  const quotes = fact.evidence_quotes?.filter(quote => quote.claim_index === index && quote.quote.trim()) ?? [];
+  const original = normalized(cleanText(item.content_text));
+  const reporting = citedSources(fact, claim.source_urls).filter(source => !(isOriginalStatement(source.url) &&
+    quotes.some(q => q.source_url === source.url && original.includes(normalized(q.quote)))));
+  if (reporting.length !== 1 || isOriginalStatement(reporting[0].url) || !quotes.some(q => q.source_url === reporting[0].url)) return text;
+  return text.replace(prefix, publicationLabel(reporting[0].url) + ' reported that ');
 }
 
 export function SelectedPassage({passage, attribution, description, showAttribution}: {passage: Passage; attribution: string; description: boolean; showAttribution: boolean}) {
   const contexts = [...new Set(passage.claims.flatMap(c => c.context && c.context !== passage.text ? [c.context] : []))];
   return <section className="selected-evidence" aria-label="Selected passage">
-    <div className={showAttribution ? 'passage-attribution' : 'passage-attribution visually-hidden'}>{attribution}</div>
-    <blockquote className="selected-passage">{!!passage.claims.length && !description && <strong>CLAIM: </strong>}<span>{passage.text}</span></blockquote>
+    {showAttribution && <div className="passage-attribution">{attribution}</div>}
+    <blockquote className="selected-passage" aria-label={attribution}>{!!passage.claims.length && !description && <strong>CLAIM: </strong>}<span>{passage.text}</span></blockquote>
     {contexts.length > 0 && <details className="passage-context"><summary>Preceding context</summary>{contexts.map(context => <blockquote key={context}>{context}</blockquote>)}</details>}
   </section>;
 }
 
-export function ReviewedClaim({item, fact, review, index, passage, sharedUncertainty, onShowOriginal}: {
-  item: Post; fact: FactReview; review: Review; index: number; passage?: Passage; sharedUncertainty: boolean; onShowOriginal: () => void;
+export function ReviewedClaim({item, fact, review, index, passage, wording, continuesQuote, sharedQuote, showVerdict, showReport}: {
+  item: Post; fact: FactReview; review: Review; index: number; passage?: Passage; wording?: Wording; continuesQuote: boolean; sharedQuote: boolean; showVerdict: boolean; showReport: boolean;
 }) {
   const claim = fact.claims[index];
   const research = fact.claim_research?.find(check => check.claim_index === index);
   const points = review.harm_composition?.contributions?.find(c => c.claim_index === index)?.base_points;
-  const explanation = claimExplanation(claim, research);
-  const shared = !passage && sharedUncertainty && claim.verdict === 'unverifiable' && research?.status === 'inconclusive';
-  const [reason, ...context] = shared && explanation !== 'The public records reviewed do not settle this claim.' ? reportSentences(explanation) : [];
-  const quotes = fact.evidence_quotes?.filter(q => q.claim_index === index) ?? [];
+  let explanation = briefFinding(sourcedReport(fact, index, item));
+  const qualification = reportedScope(fact, index)?.qualification;
+  if (qualification && !explanation.includes(qualification)) explanation = [explanation, qualification].filter(Boolean).join(' ');
   return <article className={'claim' + (passage ? ' passage-claim' : '')} aria-label={'Claim ' + (index + 1)}>
-    <div className="claim-card-heading">
-      {!passage && fact.claims.length > 1 && <span>{index + 1} of {fact.claims.length}</span>}
-      <span className={'claim-verdict verdict-' + claim.verdict} style={{color: factualityColor(claim.verdict, points)}}>{claimVerdict(fact, index)}</span>
-    </div>
-    {passage ? <Paraphrase original={passage.text} assertion={claim.claim} />
-      : <ClaimPassage claim={claim.claim} item={item} fact={fact} onShowOriginal={onShowOriginal} />}
-    {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : shared ? <>
-      {reason && <p>{reason}</p>}
-      {context.length > 0 && <details className="claim-assessment explanation-panel"><summary>More on this claim</summary><p>{context.join(' ')}</p></details>}
-    </> : passage || (claim.verdict === 'unverifiable' && research?.status !== 'inconclusive') ? <p>{explanation}</p> :
-      <details className="claim-assessment explanation-panel"><summary>Why this verdict</summary><p>{explanation}</p>
-        {review.harm_composition?.claim_indices.includes(index) && <p className="claim-contribution"><ShieldCheck aria-hidden="true" size={13} />Used in the factuality adjustment</p>}
-      </details>}
-    {!research?.rebuttal && <SourceRefs urls={claim.source_urls} />}
-    {quotes.length > 0 ? <details className="evidence-quotes"><summary>Evidence passages</summary>
-      {quotes.map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><figcaption><SourceRefs urls={[q.source_url]} /></figcaption></figure>)}
-      <SearchDetails research={research} />
-    </details> : <SearchDetails research={research} />}
+    {showVerdict && <div className="claim-card-heading">
+      {fact.claims.length > 1 && <span>{index + 1}.</span>}
+      <span className={'claim-verdict verdict-' + claim.verdict} style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>{articleVerdict(fact, index)}</span>
+    </div>}
+    {wording && !continuesQuote && <ClaimPassage item={item} claim={claim.claim} wording={wording} />}
+    {(sharedQuote || passage && passage.claims.length > 1) && normalized(claim.claim) !== normalized(passage?.text || wording?.quote.text || '') &&
+      <p className="claim-scope"><strong>Paraphrase.</strong> {claim.claim}</p>}
+    {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : showReport && explanation && <p>{explanation}</p>}
   </article>;
+}
+
+export function ClaimNotes({fact, index, item, passage, wording, sharedQuote}: {fact: FactReview; index: number; item: Post; passage?: Passage; wording?: Wording; sharedQuote: boolean}) {
+  const claim = fact.claims[index];
+  const source = passage?.text ?? wording?.quote.text;
+  const paraphrase = !sharedQuote && source && normalized(source) !== normalized(claim.claim) && !(passage && passage.claims.length > 1);
+  const research = fact.claim_research?.find(check => check.claim_index === index);
+  const report = sourcedReport(fact, index, item);
+  const longer = briefFinding(report) !== report;
+  if (!paraphrase && !longer && !research?.query && !research?.scope) return null;
+  return <div className="article-claim-notes">
+    {fact.claims.length > 1 && <h4>Claim {index + 1}</h4>}
+    {paraphrase && <div className="reviewed-assertion"><strong>Paraphrase.</strong> {claim.claim}</div>}
+    {longer && <p>{report}</p>}
+    <SearchDetails research={research} />
+  </div>;
 }
 
 export function ReviewedFinding({finding, verified, passage}: {finding: HarmFinding; verified: boolean; passage?: Passage}) {
@@ -94,7 +111,7 @@ export function ReviewedFinding({finding, verified, passage}: {finding: HarmFind
       <blockquote>{excerpt}</blockquote>
     </>}
     {!unconfirmed && finding.target && <p className="finding-target"><strong>{verified ? 'Target:' : 'Possible target:'}</strong> {finding.target}</p>}
-    <p>{unconfirmed ? 'The saved evidence does not establish that this reading applies to the author’s own words.' : finding.explanation} <SourceRefs urls={finding.source_urls} /></p>
+    <p>{unconfirmed ? 'The saved evidence does not establish that this reading applies to the author’s own words.' : finding.explanation}</p>
     {verified && finding.intent_evidence && <p><strong>Evidence of intent:</strong> {finding.intent_evidence}</p>}
     {verified && finding.campaign_scope && <p className="evidence-note">{({mobilization_call: 'The passage calls for people to take part in harassment.', observed_repetition: 'The review found repeated wording.', documented_campaign: 'The cited sources document campaign activity.'})[finding.campaign_scope]}</p>}
   </article>;
