@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 
 from .agent import _release
 from .budget import wait_for_result, work_budget
@@ -301,6 +302,18 @@ def saved_review(item_id: str, *, historical: bool = False, store=None) -> ItemR
     if not found:
         raise ServiceError("cached_review_missing")
     return compose_saved_review(body, found[1].value, persist_grade=False, grade_store=store)
+
+
+def persist_published_grade(store: ReviewRegistry, body: ReviewRequest) -> None:
+    """Grade the winning revision after publication and any claim-ledger updates."""
+    try:
+        found = store.lookup(body)
+        if found:
+            compose_saved_review(body, found[1].value, grade_store=store)
+    except ServiceError as exc:
+        # Replaying a completed source job on a grade-cache failure would pay
+        # for the same evidence twice. Reads can derive it until the next scan.
+        logging.getLogger(__name__).warning("Grade deferred for %s (%s)", body.item_id, exc.code)
 
 
 def lookup_saved_fact(store, body: ReviewRequest):
