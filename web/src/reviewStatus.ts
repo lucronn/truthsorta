@@ -1,7 +1,7 @@
 import { cleanText } from './text';
 import { findingPassage, rejectsImage, sentenceSegmenter as segmenter } from './passageScope';
 import { claimQuote } from './claimQuote';
-import { cardVerdict, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
+import { cardVerdict, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export { findingPassage, rejectsImage };
@@ -11,7 +11,7 @@ export function completedReview(review?: Review): review is Review & {harm: Harm
   const fact = review.fact_check;
   if (!fact.claims.length && fact.fact_check_status === 'insufficient_evidence') return false;
   const inconclusive = new Set(fact.claim_research?.filter(check => check.status === 'inconclusive').map(check => check.claim_index));
-  return fact.claims.every((claim, index) => claim.verdict !== 'unverifiable' || inconclusive.has(index));
+  return fact.claims.every((claim, index) => claim.verdict !== 'unverifiable' || inconclusive.has(index) || !!claimRiskLabel(review, index));
 }
 
 export interface ReviewNote {
@@ -149,9 +149,18 @@ export function reviewedMaterial(item: Post, fact: FactReview) {
   return {text, words, imagesAssessed, available: !!words || imagesAssessed};
 }
 
-export function factualityRating(item: Post, fact: FactReview, pravda = false) {
+export function factualityRating(item: Post, fact: FactReview, pravda = false, review?: Review | null) {
   if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
     return {label: 'Unassessed', verdict: 'unverifiable' as const};
+  }
+  if (review?.harm_composition?.claim_risks?.length) {
+    const single = fact.claims.length === 1 && claimRiskLabel(review, 0);
+    if (single) return {label: single, verdict: 'unverifiable' as const};
+    const groups = claimTallies(fact, review);
+    if (groups.length) return {
+      label: groups.map(group => group.indices.length + ' ' + group.label).join(' · '),
+      verdict: groups[0].verdict,
+    };
   }
   return cardVerdict(fact, pravda);
 }

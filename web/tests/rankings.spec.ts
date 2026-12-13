@@ -13,7 +13,7 @@ function fixture(): Rankings {
   return {untruthful_posts: [post(0)], harmful_posts: [post(0), post(1)], commenters: [{...post(0), item: comment, parent: posts[0], review: review(comment.content_text, 0, 'opinion'), factuality_points: 0, disputed_claims: 0, harmful_comments: 4, avatar_available: true}],
     coverage: {posts_observed: 4, posts_reviewed: 3, comments_observed: 100, comments_reviewed: 80, excluded_reviews: 21, harmful_commenters: 1, oldest_post: posts[2].created_at, newest_post: posts[0].created_at},
     generated_at: '2026-11-26T12:00:00Z', scope: 'Saved reviews only; first 100 comments per opened thread. Not an all-time ranking.',
-    methodology: {untruthful: 'Sourced disputed and mixed claims only. Unverified claims add no falsehood points.', harmful: 'Combined harm includes content, factuality and authority.', commenters: 'One entry per account, using the highest-harm saved comment. Not a character assessment.'}};
+    methodology: {untruthful: 'Disputed, mixed and unsupported claims rank by factuality risk.', harmful: 'Combined harm includes content, factuality and authority.', commenters: 'One entry per account, using the highest-harm saved comment. Not a character assessment.'}};
 }
 
 async function openArchivedReview(page: Page, {item, review}: RankingEntry) {
@@ -46,6 +46,13 @@ test('a post and its reply keep independent community ratings across the Hall, t
   await expect(ratings('#post-501').getByRole('button', {name: 'Moderate'})).toHaveAttribute('aria-pressed', 'true');
   await home.getByRole('button', {name: 'Bookmark post'}).click();
   await home.getByRole('button', {name: 'Show first 100 comments'}).click();
+  const thread = home.getByTestId('thread');
+  await expect(thread.getByRole('heading', {name: 'Flagged replies 2'})).toBeVisible();
+  const coverage = thread.locator('.thread-coverage');
+  const progress = coverage.getByText('2 of 2 eligible replies reviewed');
+  await expect(progress).toBeHidden();
+  await coverage.locator('summary').click();
+  await expect(progress).toBeVisible();
   await ratings('#comment-800').getByRole('button', {name: 'High'}).click();
   await expectVote('#comment-800', 'High');
   await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
@@ -195,7 +202,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(card).not.toContainText(/Recurrens|Across threads|Why it ranked|4 harmful comments/);
   await expect(card.getByTestId('harm-meter')).toContainText(/reply harm/i);
   await expect(card).toContainText('You are a worthless fool and should be ashamed.');
-  await expect(page.getByText('1 of 1 qualifying account · Highest-scoring reply per account', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 qualifying account', {exact: true})).toBeVisible();
   await page.getByLabel('Method and coverage', {exact: true}).click();
   await expect(page.getByLabel('Review coverage')).toBeVisible();
   await expect(page.getByText('Not a character assessment.', {exact: false})).toBeVisible();
@@ -204,7 +211,7 @@ test('top20 is read only and supports categories, avatars and review details', a
   const reviewButton = card.getByRole('button', {name: 'Review & sources'});
   await expect(reviewButton).toHaveText('Review & sources');
   await card.getByRole('button', {name: 'More actions'}).click();
-  await expect(card.getByRole('link', {name: 'Original on Truth Social'})).toBeVisible();
+  await expect(card.getByRole('link', {name: 'Original reply on Truth Social'})).toBeVisible();
   await card.getByRole('button', {name: 'More actions'}).click();
   await reviewButton.click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -246,13 +253,12 @@ test('top20 navigation and empty/error states stay explicit', async ({page}) => 
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const before = stats.reviews.length;
   await page.getByRole('link', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
-  await expect(page.getByRole('alert')).toContainText('The Hall of Claims couldn’t be loaded.');
+  await expect(page.getByRole('alert')).toContainText('Rankings unavailable');
   fail = false;
   await page.getByRole('button', {name: 'Try again', exact: true}).click();
-  await expect(page.getByText('No qualifying posts yet.')).toBeVisible();
-  await expect(page.getByText('No saved posts have a disputed or mixed claim backed by sources.')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'No qualifying claims'})).toBeVisible();
   await page.getByRole('tab', {name: 'Commenters'}).click();
-  await expect(page.getByText('No qualifying comments yet.')).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'No qualifying replies'})).toBeVisible();
   expect(stats.reviews.length).toBe(before);
   await page.reload();
   await expect(page.getByRole('heading', {name: 'Hall of Claims', exact: true})).toBeVisible();
@@ -563,6 +569,41 @@ test('the image-only ranked comment keeps reviewer descriptions and grounded tar
   await expect(attachments.getByRole('link', {name: 'Open full-size image'})).toHaveAttribute('href', posts[1].media_attachments[0].url);
 });
 
+test('Pravda includes scored unsupported claims, and About explains the presidential editorial standard', async ({page}) => {
+  await mockAPI(page);
+  const data = fixture();
+  const row = data.untruthful_posts[0];
+  const text = row.item.content_text;
+  row.review = review(text, 0, 'unverifiable');
+  row.review.fact_check!.sources = [];
+  row.review.fact_check!.claims[0].source_urls = [];
+  row.review.has_scored_evidence = true;
+  row.review.harm!.score = 27;
+  Object.assign(row.review.harm_composition!, {basis: 'unverifiable', claim_indices: [0], factuality_risk: 15,
+    factuality_adjustment: 15, combined_score: 27, contributions: [{claim_index: 0, verdict: 'unverifiable', base_points: 15, weight: 1, weighted_points: 15}]});
+  Object.assign(row, {factuality_points: 15, disputed_claims: 0, unverified_claims: 1});
+  const pending = structuredClone(row.review);
+  pending.fact_check!.claim_research = [];
+  data.untruthful_posts.push(
+    {...row, rank: 2, item: {...row.item, id: '502'}, review: review(text, 0, 'unverifiable'), factuality_points: 0},
+    {...row, rank: 3, item: {...row.item, id: '503'}, review: pending});
+  await page.route('**/api/rankings', route => route.fulfill({json: data}));
+  await page.goto('/#hall-of-claims');
+  const card = page.getByTestId('ranked-card');
+  await expect(card).toHaveCount(1);
+  await expect(card).toHaveAttribute('id', 'ranked-item-501');
+  await expect(card).toContainText('15/60');
+  await page.getByLabel('Method and coverage').click();
+  await expect(page.getByText(data.methodology.untruthful, {exact: false})).toBeVisible();
+  await page.getByRole('button', {name: 'About the scores', exact: true}).click();
+  const about = page.getByRole('dialog', {name: 'About the scores'});
+  await about.getByText('Score calculation', {exact: true}).press('Enter');
+  await expect(about).toContainText('Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.');
+  await expect(about).toContainText('TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support.');
+  await expect(about).toContainText('The claim starts at 20 points.');
+  await expect(about).toContainText('what the speaker knew or intended requires separate evidence');
+});
+
 test('Pravda shows Sorta true for a sourced mixed claim with no disputes and preserves its detailed finding', async ({page}) => {
   await mockAPI(page);
   const data = fixture();
@@ -684,7 +725,7 @@ test('the first ranked comment stays complete and interactive at 320px', async (
   await page.getByRole('tab', {name: 'Commenters', exact: true}).click();
   const coverage = page.getByLabel('Review coverage');
   await expect(coverage).not.toBeVisible();
-  await expect(page.getByText('1 of 1 qualifying account · Highest-scoring reply per account', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 qualifying account', {exact: true})).toBeVisible();
   await page.getByLabel('Method and coverage', {exact: true}).click();
   await expect(coverage).toBeVisible();
   await expect(coverage).toContainText('12,840 of 18,260 observed');

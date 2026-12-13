@@ -31,10 +31,11 @@ export function CommunityHarmRating({itemID}: {itemID: string}) {
   const selected = summary?.your_rating;
   const message = error ? errors[error] : saving ? 'Saving your rating…' :
     interacted && selected ? `Your rating is ${labels[selected]}.` : '';
-  return <div className="community-rating" role="group" aria-label="Community harm rating" ref={group}>
+  return <div className="community-rating" role="group" aria-label="Community harm rating"
+    aria-description={summary?.total === 0 ? 'No ratings yet' : undefined} ref={group}>
     <div className="community-rating-heading">
       <strong>Rate the harm</strong>
-      {summary && <span>{summary.total ? countLabel(summary.total, true) : 'No ratings yet'}</span>}
+      {!!summary?.total && <span>{countLabel(summary.total, true)}</span>}
     </div>
     <div className="community-rating-options">
       {ratingLevels.map(level => {

@@ -126,7 +126,8 @@ def has_scored_evidence(body, fact, composition) -> bool:
         if not 0 <= index < len(fact.claims):
             continue
         claim = fact.claims[index]
-        if claim.verdict not in {"mixed", "disputed"} or sources.isdisjoint(claim.source_urls):
+        rated = claim.verdict == "unverifiable" and any(r.claim_index == index for r in composition.claim_risks)
+        if not rated and (claim.verdict not in {"mixed", "disputed"} or sources.isdisjoint(claim.source_urls)):
             continue
         linked = [f for f in fact.content_harm.findings if index in f.claim_indices]
         if linked and all(f.evidence_from == "text" and attributable_text(text, f.excerpt) is False for f in linked):

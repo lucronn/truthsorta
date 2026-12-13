@@ -43,7 +43,9 @@
 }
 .review-article :is(.claim, .passage-finding) + :is(.claim, .passage-finding) { margin-block-start: 1.2rem; }
 .review-article .claim-card-heading { justify-content: flex-start; align-items: baseline; gap: .35rem; margin-block-end: .3rem; }
-.review-article .claim-card-heading .claim-verdict { border: 0; padding: 0; background: none; }
+.review-article .claim-card-heading .claim-verdict { border: 0; padding: 0; background: none; letter-spacing: normal; font-weight: 650; }
+.review-dialog .finding-heading h4 { text-transform: none; }
+.review-dialog .finding-heading h4::first-letter { text-transform: uppercase; }
 .review-article :is(.claim, .article-context) > p { margin: .48rem 0 .8rem; color: inherit; font: inherit; }
 .review-article :is(.claim-original, .selected-evidence) { margin: 0; }
 .review-article :is(.claim-quote, .selected-passage, .article-quote) {

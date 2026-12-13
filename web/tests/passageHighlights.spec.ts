@@ -63,11 +63,14 @@ test('a passage ends with its cited documents, matching findings and saved excer
   await expect(dialog.locator('.source-refs:visible')).toHaveCount(0);
   await expect(sources).not.toContainText('Retrieved but uncited');
   const row = sources.getByRole('listitem').filter({has: page.getByRole('link', {name: 'Source document 1', exact: true})});
-  await expect(row).toContainText('Claim 1');
-  await expect(row).toContainText('Finding (misinformation)');
+  const notes = sources.getByRole('button', {name: '1 excerpt', exact: true});
+  await expect(notes).toHaveAttribute('aria-expanded', 'false');
+  await expect(row).not.toContainText('Claim 1');
   const excerpt = row.getByRole('blockquote');
   await expect(excerpt).toBeHidden();
-  await row.getByText('Evidence excerpt', {exact: true}).press('Enter');
+  await notes.press('Enter');
+  await expect(row).toContainText('Claim 1');
+  await expect(row).toContainText('Finding (misinformation)');
   await expect(excerpt).toHaveText('Table of bridge costs.');
   await expect(row.getByRole('link', {name: 'Open cited section'})).toHaveAttribute('href', urls[0] + '#table');
   await expect(sources).not.toContainText('A different passage from the same record.');
@@ -192,7 +195,7 @@ test('attachments keep the correct image, speaker, wording and uncertain transcr
   await toggle.press('Enter');
   await expect(third.getByRole('blockquote')).toHaveText('The signed figure is [unclear].');
   await expect(third.getByText('Some text is uncertain')).toBeVisible();
-  await expect(third.getByText('Screenshot transcript · Speaker not visible')).toBeVisible();
+  await expect(third.getByText('Speaker not visible', {exact: true})).toBeVisible();
   await expect(third).not.toContainText('Wording for image');
   await expect(page.getByRole('figure', {name: 'Image 4', exact: true}).locator('details')).not.toHaveAttribute('open');
 });
@@ -343,7 +346,8 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   const tentative=card.getByTestId('passage-highlight').filter({hasText:possible});
   await expect(tentative).toHaveClass(/uncertain-passage/);
   await tentative.click();
-  await expect(dialog.getByText('Possible interpretation · medium confidence')).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: 'Possible dog whistle'})).toBeVisible();
+  await expect(dialog.locator('.passage-finding')).toContainText('medium confidence');
   expect(await dialog.locator('.scoped-review').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.screenshot({path:info.outputPath('possible-passage.png')});

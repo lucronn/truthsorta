@@ -137,7 +137,9 @@ def test_claims_filter_recognizes_an_audited_policy_graphic_without_inventing_a_
                       evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "The agency removed the regulations."}],
                       evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-26", "content_sha256": "a" * 64, "kind": "page"}])
     assert post_has_claim(body, fact)
-    assert not review.compose_saved_review(body, fact, persist_grade=False).publishable
+    rated = review.compose_saved_review(body, fact, persist_grade=False)
+    assert rated.publishable and rated.fact_check.pending_research() == {1: "Transport costs fell."}
+    assert rated.harm_composition.claim_risks[0].editorial_label == "unsupported"
     assert not post_has_claim(body, fact.model_copy(update={"evidence_audit": []}))
     assert not post_has_claim(body, fact.model_copy(update={"summary": "An uncaptioned photo of an agency building."}))
     payload = fact.model_dump()

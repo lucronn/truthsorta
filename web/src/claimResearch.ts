@@ -1,5 +1,17 @@
 import { safeUrl } from './text';
-import type { ClaimResearch, FactReview, ReviewVerdict, Source, Verdict } from './types';
+import type { ClaimResearch, FactReview, Review, ReviewVerdict, Source, Verdict } from './types';
+
+function claimRisk(review: Review | undefined | null, index: number) {
+  if (review?.fact_check?.claims[index]?.verdict !== 'unverifiable') return;
+  return review.harm_composition?.claim_risks?.find(r => r.claim_index === index && r.points > 0);
+}
+
+export function claimRiskLabel(review: Review | undefined | null, index: number): string | undefined {
+  const risk = claimRisk(review, index);
+  if (!risk) return;
+  const label = risk.editorial_label === 'lie' ? 'Lie (editorial)' : 'Unsupported';
+  return label + ' · ' + risk.points + '/30 risk';
+}
 
 const labels: Record<ReviewVerdict, string> = {
   supported: 'Supported', disputed: 'Disputed', mixed: 'Mixed evidence',
@@ -129,18 +141,22 @@ export function cardVerdict(fact: FactReview, pravda = false): {label: string; v
   return {verdict, label};
 }
 
-export function claimTallies(fact: FactReview) {
+export function claimTallies(fact: FactReview, review?: Review | null) {
   const groups = new Map<string, {label: string; verdict: Verdict; indices: number[]}>();
   const order: Verdict[] = ['disputed', 'mixed', 'unverifiable', 'supported', 'opinion', 'satire'];
   fact.claims.forEach((claim, index) => {
     const research = fact.claim_research?.find(check => check.claim_index === index);
     const verdict = hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable';
-    const label = verdict === 'unverifiable' || verdict === 'opinion' || research?.rebuttal
+    const risk = claimRisk(review, index);
+    const label = risk?.editorial_label === 'lie' ? 'lie (editorial)' : risk ? 'unsupported'
+      : verdict === 'unverifiable' || verdict === 'opinion' || research?.rebuttal
       ? articleVerdict(fact, index).toLowerCase() : reportedScope(fact, index)?.subject.toLowerCase() ?? verdict;
     const group = groups.get(label) ?? {label, verdict, indices: []};
     group.indices.push(index);
     groups.set(label, group);
   });
+  const lies = groups.get('lie (editorial)');
+  if (lies && lies.indices.length > 1) lies.label = 'lies (editorial)';
   return [...groups.values()].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
 }
 

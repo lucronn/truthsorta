@@ -44,7 +44,7 @@ test('saved item lookup skips new reviews and shows matched evidence passages', 
   await page.getByTestId('harm-meter').first().click();
   const dialog = page.getByRole('dialog');
   const document = dialog.getByRole('region', {name: 'Sources'}).getByRole('listitem').filter({has: page.getByRole('link', {name: 'Apollo 11 — NASA'})});
-  await document.getByText('Evidence excerpt', {exact: true}).click();
+  await dialog.getByRole('region', {name: 'Sources'}).getByRole('button', {name: /excerpt/i}).click();
   await expect(document.locator('blockquote')).toHaveText('The lunar landing took place on July 20, 1969.');
   await expect(document.locator('blockquote')).toBeVisible();
   await dialog.getByText('Review tools', {exact: true}).click();

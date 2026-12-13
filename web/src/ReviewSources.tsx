@@ -1,5 +1,5 @@
-import { createContext, useContext, useId, type ReactNode } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { isOriginalStatement, safeUrl } from './text';
 import type { FactReview, Post, Source } from './types';
 import './review-sources.css';
@@ -130,20 +130,22 @@ function claimLabel(claims: Set<number>) {
   return (claims.size === 1 ? 'Claim ' : 'Claims ') + [...claims].sort((a, b) => a - b).join(', ');
 }
 
-function documentNotes(doc: SourceDocument, showClaims: boolean, compact: boolean) {
+function documentAttribution(doc: SourceDocument, compact: boolean) {
   const outlet = publicationLabel(doc.url);
   const notes: string[] = [];
-  if (compact || outlet.toLowerCase() !== doc.title.toLowerCase()) notes.push(outlet);
+  const credited = doc.title.split(/\s+(?:[–—|·]|-)\s+/u).at(-1)?.toLowerCase() === outlet.toLowerCase();
+  if (compact || !credited) notes.push(outlet);
   if (isOriginalStatement(doc.url)) notes.push(compact ? 'Wording only' : 'Original statement (wording only)');
-  if (showClaims && doc.claims.size) notes.push(claimLabel(doc.claims));
-  if (doc.findings.size) notes.push((doc.findings.size === 1 ? 'Finding' : 'Findings') + ' (' + [...doc.findings].join(', ') + ')');
   return notes.join(' · ');
 }
 
-function SourceEvidence({doc}: {doc: SourceDocument}) {
-  if (!doc.excerpts.size && !doc.locations.size) return null;
-  return <details className="source-evidence">
-    <summary>{doc.excerpts.size ? doc.excerpts.size === 1 ? 'Evidence excerpt' : 'Evidence excerpts' : 'Cited sections'}</summary>
+function SourceEvidence({doc, showClaims}: {doc: SourceDocument; showClaims: boolean}) {
+  const citations: string[] = [];
+  if (showClaims && doc.claims.size) citations.push(claimLabel(doc.claims));
+  if (doc.findings.size) citations.push((doc.findings.size === 1 ? 'Finding' : 'Findings') + ' (' + [...doc.findings].join(', ') + ')');
+  if (!citations.length && !doc.excerpts.size && !doc.locations.size) return null;
+  return <div className="source-evidence">
+    {!!citations.length && <p className="source-citations">{citations.join(' · ')}</p>}
     {[...doc.excerpts].map(([key, quote]) => <figure key={key}>
       <blockquote cite={quote.url}>{quote.text}</blockquote>
       {quote.claims.size < doc.claims.size && <figcaption>{claimLabel(quote.claims)}</figcaption>}
@@ -151,26 +153,40 @@ function SourceEvidence({doc}: {doc: SourceDocument}) {
     {[...doc.locations].map(([hash, location], index) => <a className="source-location" key={hash} href={location.url} target="_blank" rel="noreferrer">
       {location.title || (doc.locations.size === 1 ? 'Open cited section' : 'Open cited section ' + (index + 1))}<ArrowUpRight size={13} aria-hidden="true" />
     </a>)}
-  </details>;
+  </div>;
 }
 
 export function SourceList() {
   const source = useContext(Sources);
   const id = useId();
+  const [expandedFor, setExpandedFor] = useState<string>();
   if (!source?.documents.length) return null;
+  const item = source.originalItem?.id || '';
+  const expanded = expandedFor === item;
+  const excerptCount = source.documents.reduce((sum, doc) => sum + doc.excerpts.size, 0);
+  const sections = source.documents.some(doc => doc.locations.size);
+  const claims = source.showClaims && source.documents.some(doc => doc.claims.size);
+  const findings = source.documents.some(doc => doc.findings.size);
+  const label = excerptCount ? excerptCount + (excerptCount === 1 ? ' excerpt' : ' excerpts') : sections ? 'Cited sections'
+    : claims && findings ? 'Cited claims and findings' : claims ? 'Cited claims' : findings ? 'Cited findings' : undefined;
   return <section className="review-sources review-bibliography" aria-label="Sources">
-    <h3>Sources</h3>
-    <ol>{source.documents.map((doc, index) => {
+    <header><h3>Sources</h3>
+      {label && <button type="button" className="source-toggle" aria-expanded={expanded} aria-controls={id}
+        onClick={() => setExpandedFor(expanded ? undefined : item)}>{label}<ChevronDown size={15} aria-hidden="true" /></button>}
+    </header>
+    <ul role="list" id={id}>{source.documents.map((doc, index) => {
       const notesID = `${id}-notes-${index}`;
       const compact = sameOriginal(doc, source.originalItem);
-      const notes = documentNotes(doc, source.showClaims, compact);
+      const notes = documentAttribution(doc, compact);
       return <li key={doc.key}>
-        <a className="source-document" href={doc.url} target="_blank" rel="noreferrer" title={compact ? doc.title : undefined} aria-describedby={notes ? notesID : undefined}>
-          {compact ? 'Original statement' : doc.title}<ArrowUpRight size={14} aria-hidden="true" />
-        </a>
-        {notes && <p className="source-notes" id={notesID}>{notes}</p>}
-        <SourceEvidence doc={doc} />
+        <div className="source-citation">
+          <a className="source-document" href={doc.url} target="_blank" rel="noreferrer" title={compact ? doc.title : undefined} aria-describedby={notes ? notesID : undefined}>
+            {compact ? 'Original statement' : doc.title}<ArrowUpRight size={14} aria-hidden="true" />
+          </a>
+          {notes && <span className="source-notes" id={notesID}>{notes}</span>}
+        </div>
+        {expanded && <SourceEvidence doc={doc} showClaims={source.showClaims} />}
       </li>;
-    })}</ol>
+    })}</ul>
   </section>;
 }

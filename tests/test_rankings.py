@@ -43,7 +43,7 @@ def save(store, post, parent=None, score=12, verdict="disputed", metadata=True, 
     return body
 
 
-def test_separate_rankings_exclude_unknown_changed_routine_and_unverified():
+def test_separate_rankings_exclude_unknown_changed_and_routine_and_grade_unverified():
     store = ReviewRegistry()
     p = item(100)
     save(store, p, score=0, verdict="mixed")
@@ -64,14 +64,14 @@ def test_separate_rankings_exclude_unknown_changed_routine_and_unverified():
     with store._connection() as db:
         before = db.execute("SELECT * FROM results ORDER BY key").fetchall()
     result = saved_rankings(store)
-    assert [e.item.id for e in result.untruthful_posts] == ["102", "100"]
+    assert [e.item.id for e in result.untruthful_posts] == ["101", "102", "100", "106"]
     assert result.harmful_posts[0].item.id == "101"
     assert [e.item.id for e in result.commenters] == ["202", "203"]
     assert result.commenters[0].harmful_comments == 2
     assert result.commenters[0].item.account.avatar and not result.commenters[1].avatar_available
     assert result.commenters[1].item.account.acct == "bob"
-    assert result.coverage.posts_observed == 6 and result.coverage.posts_reviewed == 3
-    assert result.coverage.excluded_reviews == 3
+    assert result.coverage.posts_observed == 6 and result.coverage.posts_reviewed == 4
+    assert result.coverage.excluded_reviews == 2
     assert result.coverage.harmful_commenters == 2
     assert [e.rank for e in result.commenters] == [1, 2]
     assert result.commenters[0].item.raw is None and not result.commenters[0].item.content_html
@@ -131,7 +131,7 @@ def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_orde
 
     save(store, item(200, "minor"), first, score=60, verdict="supported")
     for id in range(201, 204):
-        save(store, item(id, "minor"), first, verdict="unverifiable")
+        save(store, item(id, "minor"), first, verdict="supported")
     save(store, item(204, "minor", text="Thank you sir"), first, verdict="unverifiable")
     store.observe([observed_input(item(205, "minor"), first)])
 
@@ -142,13 +142,13 @@ def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_orde
     save(store, item(90, "other"), first, score=50, verdict="unverifiable", category="self_harm")
 
     rows = saved_rankings(store).commenters
-    assert [row.item.id for row in rows] == ["400", "300", "200", "100", "90"]
-    assert [row.review.harm.score for row in rows] == [60, 60, 60, 60, 50]
-    assert [row.harmful_comments for row in rows] == [5, 3, 4, 3, 1]
-    assert [(row.commenter_pattern.kind, row.commenter_pattern.count) for row in rows[:4]] == [
-        ("recurring_harm", 3), ("claim_driven", 2), ("lower_harm_replies", 3), ("targeted_abuse", 3),
+    assert [row.item.id for row in rows] == ["100", "90", "400", "300", "200"]
+    assert [row.review.harm.score for row in rows] == [70, 60, 60, 60, 60]
+    assert [row.harmful_comments for row in rows] == [3, 1, 5, 3, 4]
+    assert [(row.commenter_pattern.kind, row.commenter_pattern.count) for row in rows if row.commenter_pattern] == [
+        ("targeted_abuse", 3), ("recurring_harm", 3), ("claim_driven", 2), ("lower_harm_replies", 3),
     ]
-    assert rows[-1].commenter_pattern is None
+    assert rows[1].commenter_pattern is None
 
 
 def test_metadata_backfill_is_matching_and_does_not_change_reviews():
@@ -255,7 +255,7 @@ def test_editorial_quote_correction_preserves_raw_review_and_changes_rankings(mo
 
     revised = body.model_copy(update={"text": "Revised text for a separate review."})
     result = compose_saved_review(revised, raw, persist_grade=False)
-    assert result.harm.score == 75 and not result.has_scored_evidence
+    assert result.content_harm.score == 75 and result.harm.score == 85 and not result.has_scored_evidence
     assert result.disposition == "hide"
 
 

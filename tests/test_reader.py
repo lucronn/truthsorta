@@ -144,8 +144,8 @@ def test_saved_presidential_verdict_keeps_harm_and_original_record(monkeypatch, 
     saved = review.saved_review(body.item_id)
     assert saved.fact_check.verdict == review.review_item(body).fact_check.verdict == expected
     assert saved.content_harm.score == value.content_harm.score
-    assert saved.harm.score == 18
-    assert saved.harm_composition.factuality_adjustment == 0
+    assert saved.harm.score == (26 if claims else 18)
+    assert saved.harm_composition.factuality_adjustment == (5 if claims else 0)
     assert saved.fact_check.content_harm.findings == value.content_harm.findings
     if claims:
         assert saved.fact_check.claims[0].verdict == "unverifiable"

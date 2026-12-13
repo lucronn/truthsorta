@@ -6,7 +6,7 @@ from app import review
 from conftest import seed_historical_result
 from app.cache import ResultCache
 from app.harm_composition import compose_harm, composed_harm, composition_key, speaker_context
-from app.review_models import FactReview, ReviewRequest
+from app.review_models import ClaimResearch, FactReview, ReviewRequest
 from app.settings import get_settings
 from test_harm_composition import content, fact
 
@@ -46,22 +46,57 @@ def test_authority_requires_qualifying_own_attribution_and_date(context, item_ty
     assert context.role == "ordinary_or_unknown" and context.uplift == 0
 
 
-def test_role_does_not_make_benign_or_unknown_content_harmful():
-    for verdict in ["opinion", "supported", "unverifiable"]:
+def test_role_does_not_make_benign_content_harmful():
+    for verdict in ["opinion", "supported"]:
         value = compose_harm(content(0, "none"), fact(verdict), speaker_context(president()))
         assert value.harm.score == value.composition.authority_adjustment == 0
-        assert value.composition.evidence_status == ("gaps" if verdict == "unverifiable" else "complete")
+        assert value.composition.evidence_status == "complete"
 
 
 def test_uncertain_and_partial_coverage_survive_regrade():
     evidence = fact("mixed", ["mixed", "unverifiable"])
     evidence.content_harm.limitations = ["Additional claims were not checked in this review."]
     result = compose_harm(content(0, "none"), evidence, speaker_context(president()))
-    assert result.harm.score == 15
+    assert result.harm.score == 20
     assert result.composition.uncertain_claim_indices == [1]
     assert result.composition.evidence_status == "gaps"
     assert "incomplete coverage" in result.composition.evidence_note
     assert evidence.claims[1].verdict == "unverifiable"
+
+
+@pytest.mark.parametrize("case, status, sources, label, points", [
+    ("president", "inconclusive", 2, "lie", 20),
+    ("president", "inconclusive", 0, "unsupported", 5),
+    ("president", "incomplete", 1, "unsupported", 5),
+    ("reply", "inconclusive", 2, "unsupported", 10),
+    ("forecast", "inconclusive", 2, "unsupported", 10),
+    ("rejection", "inconclusive", 2, "unsupported", 10),
+])
+def test_editorial_rating_requires_own_assertion_and_completed_research(case, status, sources, label, points):
+    text = "The bridge will open tomorrow." if case == "forecast" else "The bridge opened on Friday."
+    body = ReviewRequest(item_id="643", text=f'“{text}” I reject that claim.' if case == "rejection" else text,
+                         context="Author: @realDonaldTrump. Posted: 2026-12-01T12:00:00Z. ",
+                         item_type="comment" if case == "reply" else "post")
+    evidence = fact("unverifiable")
+    evidence.claims[0].claim = text
+    evidence.claim_research = [ClaimResearch(claim_index=0, query="Bridge opening", status=status, sources_reviewed=sources)]
+    rated = review.compose_saved_review(body, evidence, persist_grade=False)
+    assert rated.publishable
+    assert rated.harm_composition.claim_risks[0].model_dump() == {
+        "claim_index": 0, "editorial_label": label, "points": points,
+    }
+    assert rated.harm_composition.factuality_risk == points
+    assert rated.fact_check.claims[0].verdict == "unverifiable"
+    assert rated.fact_check.claim_research[0].status == status
+    assert bool(rated.fact_check.pending_research()) == (status == "incomplete")
+
+
+def test_duplicate_unsupported_claims_receive_individual_scores_and_one_weight():
+    evidence = fact("unverifiable", ["unverifiable"] * 2)
+    evidence.claims[1].claim = evidence.claims[0].claim.upper()
+    grade = compose_harm(content(), evidence).composition
+    assert [r.points for r in grade.claim_risks] == [5, 5]
+    assert grade.factuality_risk == 5 and grade.claim_indices == [0]
 
 
 @pytest.mark.parametrize("score, level, combined, authority, ceiling_applied", [

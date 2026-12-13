@@ -40,6 +40,15 @@ test('an archived election review gives the verdict, exact words and independent
   const original = sources.getByRole('link', {name: 'Original statement', exact: true});
   await expect(original).toHaveAttribute('href', statement);
   await expect(original).toHaveAttribute('title', archiveTitle);
+  const excerpts = sources.getByRole('button', {name: '2 excerpts', exact: true});
+  await expect(excerpts).toHaveAttribute('aria-expanded', 'false');
+  await expect(sources.getByRole('blockquote')).toHaveCount(0);
+  await excerpts.press('Enter');
+  const originalRow = sources.getByRole('listitem').filter({has: page.getByRole('link', {name: 'Original statement', exact: true})});
+  await expect(originalRow.getByRole('blockquote')).toHaveText(text);
+  await expect(originalRow.getByRole('blockquote')).toHaveAttribute('cite', statement);
+  await excerpts.press('Space');
+  await expect(excerpts).toHaveAttribute('aria-expanded', 'false');
   await notes.locator(':scope > summary').click();
   await expect(notes).toContainText(assertion);
   expect(stats.reviews).toEqual([]);

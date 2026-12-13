@@ -1,5 +1,5 @@
 import { savedClaimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
-import { articleVerdict, briefFinding, citedSources, claimExplanation, hasConclusionEvidence, reportedScope } from './claimResearch';
+import { articleVerdict, briefFinding, citedSources, claimExplanation, claimRiskLabel, hasConclusionEvidence, reportedScope } from './claimResearch';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { categoryName, type Passage } from './passageAnnotations';
 import { isOriginalStatement, publicationLabel } from './ReviewSources';
@@ -41,7 +41,7 @@ function sourcedReport(fact: FactReview, index: number, item: Post) {
   const claim = fact.claims[index];
   const research = fact.claim_research?.find(check => check.claim_index === index);
   if (!hasConclusionEvidence(fact, index)) return research?.status === 'inconclusive'
-    ? 'The records reviewed did not settle this claim.' : 'The saved review provides no supporting source for this claim.';
+    ? 'The records reviewed did not settle this claim.' : 'No supporting source was cited.';
   const text = claimExplanation(claim, research);
   const prefix = /^Independent reporting (?:says|reports)(?: that)?\s+/i;
   if (!prefix.test(text)) return text;
@@ -73,8 +73,8 @@ export function ReviewedClaim({item, fact, review, index, passage, wording, cont
   if (qualification && !explanation.includes(qualification)) explanation = [explanation, qualification].filter(Boolean).join(' ');
   return <article className={'claim' + (passage ? ' passage-claim' : '')} aria-label={'Claim ' + (index + 1)}>
     {showVerdict && <div className="claim-card-heading">
-      {fact.claims.length > 1 && <span>{index + 1}.</span>}
-      <span className={'claim-verdict verdict-' + claim.verdict} style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>{articleVerdict(fact, index)}</span>
+      {(passage ? passage.claims.length : fact.claims.length) > 1 && <span>{index + 1}.</span>}
+      <span className={'claim-verdict verdict-' + claim.verdict} style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>{claimRiskLabel(review, index) ?? articleVerdict(fact, index)}</span>
     </div>}
     {wording && !continuesQuote && <ClaimPassage item={item} claim={claim.claim} wording={wording} />}
     {(sharedQuote || passage && passage.claims.length > 1) && normalized(claim.claim) !== normalized(passage?.text || wording?.quote.text || '') &&
@@ -83,16 +83,18 @@ export function ReviewedClaim({item, fact, review, index, passage, wording, cont
   </article>;
 }
 
-export function ClaimNotes({fact, index, item, passage, wording, sharedQuote}: {fact: FactReview; index: number; item: Post; passage?: Passage; wording?: Wording; sharedQuote: boolean}) {
+export function ClaimNotes({fact, review, index, item, passage, wording, sharedQuote}: {fact: FactReview; review?: Review | null; index: number; item: Post; passage?: Passage; wording?: Wording; sharedQuote: boolean}) {
   const claim = fact.claims[index];
   const source = passage?.text ?? wording?.quote.text;
   const paraphrase = !sharedQuote && source && normalized(source) !== normalized(claim.claim) && !(passage && passage.claims.length > 1);
   const research = fact.claim_research?.find(check => check.claim_index === index);
   const report = sourcedReport(fact, index, item);
   const longer = briefFinding(report) !== report;
-  if (!paraphrase && !longer && !research?.query && !research?.scope) return null;
+  const researchVerdict = claimRiskLabel(review, index) && articleVerdict(fact, index);
+  if (!paraphrase && !longer && !researchVerdict && !research?.query && !research?.scope) return null;
+  const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), researchVerdict].filter(Boolean).join(' · ');
   return <div className="article-claim-notes">
-    {fact.claims.length > 1 && <h4>Claim {index + 1}</h4>}
+    {heading && <h4>{heading}</h4>}
     {paraphrase && <div className="reviewed-assertion"><strong>Paraphrase.</strong> {claim.claim}</div>}
     {longer && <p>{report}</p>}
     <SearchDetails research={research} />
@@ -101,17 +103,16 @@ export function ClaimNotes({fact, index, item, passage, wording, sharedQuote}: {
 
 export function ReviewedFinding({finding, verified, passage}: {finding: HarmFinding; verified: boolean; passage?: Passage}) {
   const unconfirmed = !verified && finding.status === 'identified';
-  const status = unconfirmed ? 'Attribution unconfirmed' : verified ? 'Identified' : 'Possible interpretation';
   const excerpt = cleanText(finding.excerpt).trim();
   return <article className={'finding-card finding-' + (verified ? 'identified' : 'possible') + (passage ? ' passage-finding' : '')}>
-    <div className="finding-heading"><h4>{categoryName(finding.category)}</h4>
-      <span>{status}{!unconfirmed && ' · ' + finding.confidence + ' confidence'}</span></div>
+    <div className="finding-heading"><h4>{finding.status === 'possible' && 'Possible '}{categoryName(finding.category)}</h4>
+      <span>{unconfirmed ? 'Attribution unconfirmed' : finding.confidence + ' confidence'}</span></div>
     {excerpt && excerpt !== passage?.text.trim() && <>
-      {(unconfirmed || finding.evidence_from === 'image') && <div className="finding-evidence-label">{unconfirmed ? 'Excerpt recorded by the reviewer' : 'Visible image evidence'}</div>}
+      {(unconfirmed || finding.evidence_from === 'image') && <div className="finding-evidence-label">{unconfirmed ? 'Reviewer’s excerpt' : 'From the image'}</div>}
       <blockquote>{excerpt}</blockquote>
     </>}
     {!unconfirmed && finding.target && <p className="finding-target"><strong>{verified ? 'Target:' : 'Possible target:'}</strong> {finding.target}</p>}
-    <p>{unconfirmed ? 'The saved evidence does not establish that this reading applies to the author’s own words.' : finding.explanation}</p>
+    <p>{unconfirmed ? 'The excerpt could not be attributed to the author.' : finding.explanation}</p>
     {verified && finding.intent_evidence && <p><strong>Evidence of intent:</strong> {finding.intent_evidence}</p>}
     {verified && finding.campaign_scope && <p className="evidence-note">{({mobilization_call: 'The passage calls for people to take part in harassment.', observed_repetition: 'The review found repeated wording.', documented_campaign: 'The cited sources document campaign activity.'})[finding.campaign_scope]}</p>}
   </article>;

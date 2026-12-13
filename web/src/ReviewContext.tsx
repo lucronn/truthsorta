@@ -16,7 +16,7 @@ export function RankingDetails({ context }: { context: RankingContext }) {
   return <section className="review-context rank-reason" aria-labelledby="ranking-reason-title">
     <h3 id="ranking-reason-title">Why it ranked</h3>
     <p className="ranking-position">#{entry.rank} · {rankingCategoryNames[category]}</p>
-    {isPravda ? <p><strong>{entry.factuality_points}/60</strong> factuality risk from sourced disputed or mixed claims.</p>
+    {isPravda ? <p><strong>{entry.factuality_points}/60</strong> factuality risk.</p>
       : <p><strong>{score}/100</strong> combined harm{isComment && <> for this account’s highest-scoring reviewed reply{replyTo && <> to @{replyTo}</>}</>}.</p>}
     {tieBreak && <p>{isPravda ? `Equal risk scores are ordered by combined harm (here, ${score}/100).`
       : `Equal harm scores are ordered by factuality risk (here, ${entry.factuality_points}/60).`}

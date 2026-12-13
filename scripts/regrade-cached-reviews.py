@@ -71,7 +71,7 @@ def main():
             legacy += 1
             continue
         body, post_id = contexts.get(key, (None, None))
-        speaker = speaker_context(body)
+        speaker = speaker_context(body, fact)
         direct = fact.content_harm
         content = HarmScore(level=direct.level, score=direct.score, ordinal=HARM_ORDINAL[direct.level],
                             categories=direct.categories, rationale=direct.rationale, engine="agent", model=fact.model, cached=True)

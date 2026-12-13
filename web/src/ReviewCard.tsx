@@ -31,6 +31,8 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkL
   item: Post; headingLevel?: 2 | 3 | 4; rank?: number; permalink?: string; permalinkLabel?: string;
 }) {
   const acct = item.account.acct || item.account.username;
+  const displayName = item.account.display_name?.trim();
+  const handleIsName = !!acct && (!displayName || displayName.replace(/^@/, '').toLowerCase() === acct.toLowerCase());
   const Heading = headingLevel === 2 ? 'h2' : headingLevel === 4 ? 'h4' : 'h3';
   const date = item.created_at && stamp(item.created_at);
   const timestamp = date && <time dateTime={item.created_at}>{date}</time>;
@@ -39,8 +41,8 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkL
     <Avatar account={item.account} />
     <div>
       <div>{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
-        <Heading>{item.account.display_name || acct || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
-      <div className="rank-author-meta">{handle}
+        <Heading>{handleIsName ? handle : displayName || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
+      <div className="rank-author-meta">{!handleIsName && handle}
         {timestamp && (permalink ? <a href={permalink} aria-label={permalinkLabel ?? `Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
       </div>
     </div>
@@ -96,6 +98,7 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
   const linksButton = useRef<HTMLButtonElement>(null);
   const review = entry?.result;
   const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
+  const originalLabel = card.kind === 'post' ? 'Original post' : 'Original reply';
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
     <div className="rank-card-footer" onKeyDown={event => {
       if (event.key === 'Escape' && linksOpen) {
@@ -112,7 +115,9 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
       </button>
       {linksOpen && <div id={linksID} className="card-secondary-links">
         {href && <CopyReviewLink href={href} />}
-        <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer">Original on Truth Social<ArrowUpRight size={14} aria-hidden="true" /></a>
+        <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={originalLabel + ' on Truth Social'}>
+          {originalLabel}<ArrowUpRight size={14} aria-hidden="true" />
+        </a>
       </div>}
     </div>
     {review && <CardTeaching review={review} />}
@@ -133,8 +138,9 @@ function CopyReviewLink({href}: {href: string}) {
     }
   }
   return <>
-    <button className="text-button" type="button" onClick={copy}><Link2 size={15} aria-hidden="true" />Copy review link</button>
-    {status === 'copied' && <span role="status">Link copied</span>}
+    <button className="text-button" type="button" onClick={copy} aria-label={status === 'copied' ? 'Link copied. Copy review link again' : undefined}>
+      <Link2 size={15} aria-hidden="true" /><span aria-live="polite">{status === 'copied' ? 'Link copied' : 'Copy review link'}</span>
+    </button>
     {status === 'manual' && <label className="manual-review-link">Review link
       <input ref={manualInput} readOnly value={href} autoFocus onFocus={event => event.currentTarget.select()} />
     </label>}
