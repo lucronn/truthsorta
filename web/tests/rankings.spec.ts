@@ -107,6 +107,7 @@ test('Hall shares its filtered tab, explains tied scores and jumps to a stable p
     return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top))).size === 1;
   }))).toBeTruthy();
   await page.getByTestId('ranked-card').last().getByRole('button', {name: 'Review & sources'}).click();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   await expect(page.getByRole('region', {name: 'Why it ranked'})).toContainText('Higher post IDs rank first');
   await page.goBack();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -138,6 +139,8 @@ test('the same post opens its own rank reason in each category and leaves it beh
   await opener.press('Enter');
   const detail = page.getByRole('dialog');
   const reason = detail.getByRole('region', {name: 'Why it ranked'});
+  await expect(reason).toBeHidden();
+  await detail.getByText('Review details', {exact: true}).click();
   await expect(reason).toContainText('#1 · Pravda');
   await expect(reason).not.toContainText(samePost.review.fact_check!.explanation);
   await expect(reason).toContainText('30/60');
@@ -161,6 +164,7 @@ test('the same post opens its own rank reason in each category and leaves it beh
   await expect(page.getByRole('heading', {name: 'Archived post'})).toBeVisible();
   await archived.getByRole('button', {name: 'Review & sources'}).click();
   await expect(detail).toHaveAccessibleName('Review & sources');
+  await detail.getByText('Review details', {exact: true}).click();
   await expect(detail.getByRole('heading', {name: 'Why it ranked'})).toHaveCount(0);
 });
 
@@ -204,11 +208,12 @@ test('top20 is read only and supports categories, avatars and review details', a
   await card.getByRole('button', {name: 'More actions'}).click();
   await reviewButton.click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').getByTestId('actual-truth')).toBeVisible();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).press('Enter');
   const reason = page.getByRole('dialog').getByRole('region', {name: 'Why it ranked'});
   await expect(reason).toContainText('4 qualifying replies in this account’s reviewed sample');
   await expect(reason).toContainText('Reviewed threads with moderate or higher harm · 3');
   await expect(reason.getByRole('heading', {name: 'Reply pattern · Recurrens (recurring)'})).toBeVisible();
-  await expect(page.getByRole('region', {name: 'Review at a glance'})).toBeVisible();
   const score = page.getByRole('dialog').locator('.score-details');
   await expect(score).not.toHaveAttribute('open');
   await expect(score.locator('.score-rationale')).not.toBeVisible();
@@ -339,34 +344,29 @@ test('CLAIM labels keep original wording separate from paraphrases and image int
   image.review = review('', 1, 'disputed');
   await openArchivedReview(page, row);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('region', {name: 'Review at a glance'})).toBeVisible();
-  await expect(dialog.locator('.original-item')).not.toHaveAttribute('open');
-  await expect(dialog.locator('.score-details')).not.toHaveAttribute('open');
-  await expect(dialog.locator('.score-rationale')).not.toBeVisible();
-  await expect(dialog.locator('.findings-details')).not.toHaveAttribute('open');
-  await expect(dialog.locator('.limitations-details')).not.toHaveAttribute('open');
-  await expect(dialog.locator('.claim-assessment').first()).not.toHaveAttribute('open');
+  const article = dialog.getByTestId('actual-truth');
+  const appendix = dialog.locator('.review-appendix');
+  await expect(article).toBeVisible();
+  await expect(appendix).not.toHaveAttribute('open');
+  await expect(article.getByText('Why this verdict', {exact: true})).toHaveCount(0);
   await page.screenshot({path: info.outputPath('concise-review.png')});
-  await dialog.getByRole('button', {name: /Claims and sources/}).click();
-  const quotes = dialog.locator('.claim-quote');
+  const quotes = article.locator('.claim-quote');
   await expect(quotes.nth(0)).toHaveText('CLAIM: I did not say Apollo 11 landed in 1970.');
   await expect(quotes.nth(1)).toHaveText('CLAIM: NASA records a lunar landing in July 1969.');
-  const explanation = dialog.locator('.claim-assessment').first();
-  await expect(explanation.getByText('The passage denies this assertion; it does not endorse it.')).not.toBeVisible();
-  if (info.project.name === 'mobile') await explanation.locator('summary').tap(); else await explanation.locator('summary').click();
-  await expect(explanation.getByText('The passage denies this assertion; it does not endorse it.')).toBeVisible();
-  await dialog.locator('.claim').nth(1).getByRole('button', {name: /Source \d+: Apollo 11 — NASA/}).last().click();
-  await expect(dialog.getByRole('link', {name: 'Apollo 11 — NASA'})).toBeFocused();
-  const paraphrase = dialog.locator('.reviewed-assertion').first();
-  await expect(paraphrase).not.toHaveAttribute('open');
-  await paraphrase.locator('summary').click();
-  await expect(paraphrase.locator('p')).toHaveText('Apollo 11 landed in 1970.');
-  await expect(dialog.getByText('1 insufficient public data', {exact: true})).toHaveCount(1);
+  await expect(article.locator('blockquote:visible')).toHaveCount(2);
+  await expect(article).toContainText(row.review.fact_check!.content_harm.findings[0].explanation, {useInnerText: true});
+  const denial = article.locator('.claim').first();
+  await expect(denial).toContainText('Insufficient public data', {useInnerText: true});
+  await expect(denial.getByText('The passage denies this assertion; it does not endorse it.')).toBeVisible();
+  await expect(article.locator('.claim').nth(1).getByText('The date aligns with NASA’s record.')).toBeVisible();
+  await expect(dialog.getByRole('region', {name: 'Sources'}).getByRole('link', {name: 'Apollo 11 — NASA'})).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');
+  await appendix.getByText('Review details', {exact: true}).press('Enter');
+  await expect(appendix.locator('.reviewed-assertion').first()).toHaveText('Paraphrase. Apollo 11 landed in 1970.');
   expect(await quotes.nth(0).evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
   await page.screenshot({path: info.outputPath('claim-clarity.png')});
   await page.getByRole('button', {name: 'Close review'}).click();
   await openArchivedReview(page, image);
-  await expect(dialog.getByText('Image claim · reviewer interpretation')).toBeVisible();
+  await expect(article.getByText('Image interpretation', {exact: true})).toBeVisible();
   await expect(dialog.locator('.claim-quote')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
@@ -380,13 +380,13 @@ test('unmatched assertions open one shared original without invented quotation o
   row.review.fact_check!.claims[0].claim = 'A paraphrase with no matching passage.';
   await openArchivedReview(page, row);
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('region', {name: 'Review at a glance'})).toBeVisible();
-  await dialog.getByRole('button', {name: /Claims and sources/}).click();
-  await expect(dialog.getByText('Reviewed assertion · paraphrase')).toBeVisible();
-  await expect(dialog.locator('.unmatched-claim h4')).toHaveText('A paraphrase with no matching passage.');
+  const claim = dialog.getByTestId('actual-truth').locator('.unmatched-claim');
+  await expect(claim.getByText('Paraphrase', {exact: true})).toBeVisible();
+  await expect(claim.getByText('A paraphrase with no matching passage.', {exact: true})).toBeVisible();
   await expect(dialog.locator('.claim-quote')).toHaveCount(0);
   await expect(dialog.locator('.original-item')).not.toHaveAttribute('open');
-  await dialog.getByRole('button', {name: 'Read original text', exact: true}).click();
+  await dialog.getByText('Review details', {exact: true}).press('Enter');
+  await dialog.locator('.original-item > summary').press('Enter');
   await expect(dialog.locator('.original-item')).toHaveAttribute('open');
   await expect(dialog.locator('.original-item > summary')).toBeFocused();
   await expect(dialog.locator('.original-item .original-text')).toHaveText(row.item.content_text);
@@ -408,13 +408,17 @@ test('saved claims 6 and 7 show short distinct quotes and expandable context', a
   row.review.fact_check!.claim_research = saved.claims.map((_, claim_index) => ({claim_index, status: 'inconclusive', query: 'Public records', sources_reviewed: 1}));
   await openArchivedReview(page, row);
   const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.article-verdict')).toHaveAccessibleName(/7 insufficient public data/i);
   const sixth = dialog.locator('.claim').nth(5);
   const seventh = dialog.locator('.claim').nth(6);
+  await expect(sixth).toBeHidden();
+  await expect(seventh).toBeHidden();
+  await dialog.getByText(`${saved.claims.length - 2} more claims`, {exact: true}).press('Enter');
   await expect(sixth.locator('.claim-quote')).toHaveText('CLAIM: ' + saved.expected_passages['6']);
   await expect(seventh.locator('.claim-quote')).toHaveText('CLAIM: ' + saved.expected_passages['7']);
   await expect(sixth.locator('.long-claim')).toHaveCount(0);
   await expect(seventh.locator('.long-claim')).toHaveCount(0);
-  await expect(seventh).toContainText('Saved review for passage-alignment regression');
+  await expect(dialog.getByTestId('actual-truth').getByText('Saved review for passage-alignment regression; no new verification.')).toHaveCount(1);
   const context = seventh.locator('.claim-context');
   await expect(context).not.toHaveAttribute('open');
   await expect(context.locator('blockquote')).not.toBeVisible();
@@ -441,7 +445,8 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   const closing = 'This is the final sentence of the original comment.';
   item.item.content_text = 'Opening context. '.repeat(17) + original + ' ' + closing;
   const fact = item.review.fact_check!;
-  fact.verdict = 'disputed';
+  Object.assign(fact, {verdict: 'disputed', sources_checked: true, verification_method: 'web_sources',
+    sources: [{title: 'County benefits report', url: 'https://sources.example/benefits'}]});
   Object.assign(item.review.harm!, {score: 100, level: 'critical', ordinal: 4});
   Object.assign(item.review.content_harm!, {score: 55, level: 'high', ordinal: 3});
   Object.assign(item.review.harm_composition!, {
@@ -503,6 +508,7 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   await card.screenshot({path: info.outputPath('compact-ranked-node.png'), style: '.feed-header, .bottom-nav { visibility: hidden !important; }'});
   await card.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByText('Review details', {exact: true}).click();
   const targets = dialog.getByRole('region', {name: 'Targets', exact: true});
   await expect(targets).toContainText('undocumented immigrants');
   await expect(targets).toContainText('Muslims');
@@ -516,9 +522,9 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   const full = dialog.getByTestId('christian-alignment');
   await full.locator('summary').click();
   await expect(full.getByText('The comment calls for expulsion of undocumented immigrants.', {exact: true})).toBeVisible();
-  const ephesians = full.getByRole('link', {name: 'Ephesians 4:25'});
+  const ephesians = dialog.getByRole('region', {name: 'Sources'}).getByRole('link', {name: 'Ephesians 4:25'});
   await expect(ephesians).toHaveCount(1);
-  const applications = full.locator('.christian-observations > li').filter({has: page.getByRole('link', {name: 'Ephesians 4:25'})}).locator('.christian-examples > li');
+  const applications = full.locator('.christian-observations > li').filter({has: page.getByText('Ephesians 4:25', {exact: true})}).locator('.christian-examples > li');
   const disputed = fact.claims.filter(claim => claim.verdict === 'disputed');
   await expect(applications).toHaveCount(disputed.length);
   for (const [index, claim] of disputed.entries()) {
@@ -550,6 +556,7 @@ test('the image-only ranked comment keeps reviewer descriptions and grounded tar
   await expect(card.getByRole('link', {name: 'Open full-size image'})).toHaveAttribute('href', posts[1].media_attachments[0].url);
   await card.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByText('Review details', {exact: true}).click();
   await expect(dialog.getByRole('region', {name: 'Targets', exact: true})).toContainText('Black women');
   const attachments = dialog.getByRole('region', {name: 'Attachments', exact: true});
   await expect(attachments).toContainText(image.excerpt);
@@ -573,8 +580,10 @@ test('Pravda shows Sorta true for a sourced mixed claim with no disputes and pre
   await expectCardRatings(card, '32/100', 'Sorta true', ['14/60', '32/100']);
   const factuality = card.getByRole('button', {name: 'Factuality: Sorta true. View fact check and sources'});
   await factuality.press('Enter');
+  await expect(page.getByRole('dialog').locator('#review-facts')).toBeFocused();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   await expect(page.getByRole('dialog').getByRole('region', {name: 'Why it ranked'})).toContainText('14/60 factuality risk');
-  await expect(page.getByRole('dialog').locator('.claim-verdict')).toHaveText('Mixed evidence');
+  await expect(page.getByRole('dialog').getByTestId('actual-truth').locator('.article-verdict')).toHaveText('Mixed evidence');
   await page.keyboard.press('Escape');
   await expect(factuality).toBeFocused();
 });
@@ -597,8 +606,15 @@ test('a disputed claim overrides a mixed saved summary in Pravda, its review and
   await expect(rating.locator('.fact-badge')).toHaveClass(/verdict-disputed/);
   await rating.click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('#review-facts')).toBeFocused();
+  const claims = dialog.locator('#review-facts');
+  await expect(claims.locator('.claim-verdict:visible')).toHaveText(['Disputed', 'Mixed evidence']);
+  await claims.getByText('1 more claim', {exact: true}).press('Enter');
+  for (const [index, verdict] of ['Disputed', 'Supported', 'Mixed evidence'].entries()) {
+    await expect(claims.getByRole('article', {name: `Claim ${index + 1}`, exact: true}).locator('.claim-verdict')).toHaveText(verdict);
+  }
+  await dialog.getByText('Review details', {exact: true}).click();
   await expect(dialog.getByRole('region', {name: 'Why it ranked'})).toContainText('30/60 factuality risk');
-  await expect(dialog.locator('.claim-verdict')).toHaveText(['Disputed', 'Supported', 'Mixed evidence']);
   await dialog.getByRole('button', {name: 'Close review'}).click();
   await card.getByRole('link', {name: /Open post from/}).click();
   await expect(page.getByTestId('post-card').getByRole('button', {name: 'Factuality: Disputed. View fact check and sources'})).toBeVisible();
@@ -647,7 +663,7 @@ test('harm-ranked comment shows the complete original and highlights the harmful
   await evidence.getByTestId('passage-highlight').filter({hasText: strongest}).getByRole('button').press('Enter');
   const passage = page.getByRole('dialog', {name: 'Review & sources'});
   await expect(passage.locator('.selected-passage > span')).toHaveText(strongest);
-  await expect(passage.locator('.passage-attribution')).toContainText('@fixture_reader');
+  await expect(passage.locator('.selected-passage')).toHaveAccessibleName(/@fixture_reader/);
 });
 
 test('the first ranked comment stays complete and interactive at 320px', async ({page}) => {
@@ -689,6 +705,7 @@ test('the first ranked comment stays complete and interactive at 320px', async (
   await expect(page.getByRole('dialog', {name: 'Review & sources'}).locator('blockquote')).toHaveText(finding);
   await page.getByRole('button', {name: 'Close review'}).click();
   await card.getByRole('button', {name: 'Review & sources'}).click();
+  await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   const originalReview = page.getByRole('dialog').locator('.original-item');
   await originalReview.locator(':scope > summary').click();
   await expect(originalReview.locator('.annotation-key')).toBeVisible();

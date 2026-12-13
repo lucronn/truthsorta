@@ -18,12 +18,21 @@ test('default Claims keeps assessed zeros and an explicit search also finds unsc
   });
   await page.goto('/');
   await expect(page.locator('#post-500').getByTestId('harm-meter')).toContainText('0/100');
+  const dialog = page.getByRole('dialog');
+  const article = dialog.getByTestId('actual-truth');
+  await page.locator('#post-500').getByRole('button', {name: 'Review & sources'}).click();
+  await expect(article).toContainText(/\b0\s*\/\s*100\b/, {useInnerText: true});
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
+  await dialog.getByRole('button', {name: 'Close review'}).click();
   await expect(page.locator('#post-501')).toHaveCount(0);
   expect(requests.some(params => params.get('filter') === 'claims' && params.get('scored') === 'true')).toBe(true);
   await page.getByRole('searchbox', {name: 'Search reviewed archive'}).fill('Apollo 11');
   await expect(page.locator('#post-501')).toBeVisible();
   await expect.poll(() => requests.some(params => params.get('q') === 'Apollo 11' && !params.has('scored'))).toBe(true);
   await expect(page.locator('#post-501').getByTestId('harm-meter')).toHaveText('Assessment limits');
+  await page.locator('#post-501').getByRole('button', {name: 'Review & sources'}).click();
+  await expect(article).toContainText('Assessment limits', {useInnerText: true});
+  await expect(article).not.toContainText(/\d+\s*\/\s*100\b/, {useInnerText: true});
 });
 
 test('archive search finds an older image by its transcript and retains the active filters', async ({page}) => {
@@ -138,7 +147,8 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   await page.goto('/#post-501/comment-' + item.id + '?review=harm');
   const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('banner')).toContainText('Reply by @reader5');
+  await expect(dialog).toHaveAccessibleDescription(/Reply by @reader5/);
+  await expect(dialog.locator('.review-appendix')).toHaveAttribute('open');
   await expect(dialog.locator('#review-harm')).toBeFocused();
   await dialog.getByRole('button', {name: 'Close review'}).click();
   const card = page.getByTestId('comment');

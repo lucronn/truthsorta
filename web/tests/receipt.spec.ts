@@ -88,18 +88,22 @@ test('the Hasan example keeps each saved qualification and identifies the single
   await expect(rating).toContainText('official change unverified');
   await page.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
-  const source = dialog.getByRole('link', {name: announcementSource.title});
-  await expect(source).toHaveCount(1);
-  const findings = dialog.getByRole('list', {name: 'Sourced findings'}).getByRole('listitem');
-  await expect(findings).toHaveCount(2);
-  for (const finding of await findings.all()) await expect(finding.getByRole('button', {name: /Source 1:/})).toBeVisible();
-  await findings.last().getByRole('button').press('Enter');
-  await expect(source).toBeFocused();
+  const article = dialog.getByTestId('actual-truth');
+  await expect(article).toContainText('Announcement corroborated · official change unverified', {useInnerText: true});
+  const findings = article.locator('.claim');
+  for (const [index, claim] of saved.fact_check!.claims.entries()) {
+    await expect(findings.nth(index)).toContainText(claim.explanation, {useInnerText: true});
+  }
+  await expect(findings.getByRole('button', {name: /Source \d+:/})).toHaveCount(0);
+  const sources = dialog.getByRole('region', {name: 'Sources'});
+  await expect(sources.getByRole('listitem')).toHaveCount(1);
+  await expect(sources.getByRole('link', {name: announcementSource.title})).toHaveAttribute('href', announcementSource.url);
+  await expect(dialog.getByRole('link', {name: announcementSource.title})).toHaveCount(1);
   await page.keyboard.press('Escape');
   for (const [button, target] of [[rating, '#review-facts'], [page.getByTestId('harm-meter'), '#review-harm']] as const) {
     await button.press('Enter');
     await expect(dialog.locator(target)).toBeFocused();
-    await expect(dialog.locator(target).getByRole('heading').first()).toBeInViewport();
+    await expect(dialog.locator(target)).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(button).toBeFocused();
   }

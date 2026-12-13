@@ -75,9 +75,22 @@ export function claimVerdict(fact: FactReview, index: number) {
     fact.claim_research?.find(check => check.claim_index === index));
 }
 
+export function hasConclusionEvidence(fact: FactReview, index: number) {
+  const claim = fact.claims[index];
+  const rebuttal = fact.claim_research?.find(check => check.claim_index === index)?.rebuttal;
+  return !!rebuttal || !['supported', 'disputed', 'mixed'].includes(claim.verdict) || citedSources(fact, claim.source_urls).length > 0;
+}
+
+export function articleVerdict(fact: FactReview, index: number) {
+  if (hasConclusionEvidence(fact, index)) return claimVerdict(fact, index);
+  return fact.claim_research?.some(check => check.claim_index === index && check.status === 'inconclusive')
+    ? 'Insufficient public data' : 'Awaiting source verification';
+}
+
 export function cardVerdict(fact: FactReview, pravda = false): {label: string; verdict: ReviewVerdict} {
   const research = new Map(fact.claim_research?.map(check => [check.claim_index, check]));
   const single = fact.claims.length === 1 ? fact.claims[0] : undefined;
+  if (single && !hasConclusionEvidence(fact, 0)) return {label: articleVerdict(fact, 0), verdict: 'unverifiable'};
   const check = single && research.get(0);
   const disputed = fact.verdict === 'disputed' || fact.claims.some((claim, index) =>
     claim.verdict === 'disputed' || research.get(index)?.rebuttal?.status === 'disputed_context');
@@ -121,9 +134,10 @@ export function claimTallies(fact: FactReview) {
   const order: Verdict[] = ['disputed', 'mixed', 'unverifiable', 'supported', 'opinion', 'satire'];
   fact.claims.forEach((claim, index) => {
     const research = fact.claim_research?.find(check => check.claim_index === index);
-    const label = claim.verdict === 'unverifiable' || claim.verdict === 'opinion' || research?.rebuttal
-      ? researchedVerdict(claim.verdict, research).toLowerCase() : reportedScope(fact, index)?.subject.toLowerCase() ?? claim.verdict;
-    const group = groups.get(label) ?? {label, verdict: claim.verdict, indices: []};
+    const verdict = hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable';
+    const label = verdict === 'unverifiable' || verdict === 'opinion' || research?.rebuttal
+      ? articleVerdict(fact, index).toLowerCase() : reportedScope(fact, index)?.subject.toLowerCase() ?? verdict;
+    const group = groups.get(label) ?? {label, verdict, indices: []};
     group.indices.push(index);
     groups.set(label, group);
   });
@@ -136,7 +150,8 @@ export const reportSentences = (text: string) => [...sentences.segment(text)].ma
 export function briefFinding(report: string) {
   if (report.length <= 380) return report;
   const [first, ...rest] = reportSentences(report);
-  return [first, ...rest.filter(sentence => /\b(?:but|however|unclear|unverified|unconfirmed|cannot|could not|does not|did not|has not|no evidence)\b/i.test(sentence))].join(' ');
+  const qualification = /\b(?:but|however|although|unclear|unverified|unconfirmed|cannot|could not|does not|did not|has not|no evidence|only|except(?:ions?)?|unless|exclud(?:e[ds]?|ing)|limited to|subject to|provided that|conditional on|as of|preliminary|provisional)\b/i;
+  return [first, ...rest.filter(sentence => qualification.test(sentence))].join(' ');
 }
 const stockLimitation = /^(?:(?:the )?(?:available |saved |public |reviewed )?(?:evidence|records|sources)(?: reviewed)? (?:did not|does not|do not|cannot|could not) (?:establish|settle|resolve|verify|confirm) (?:this|the|that) (?:assertion|claim|allegation)|(?:the )?(?:available |reviewed |saved )?records contain no decisive record|(?:the )?claim (?:remains unverified|could not be verified)|(?:the )?evidence (?:is |remains )?inconclusive|pending review|awaiting source verification|insufficient public data)[.!?]?$/i;
 

@@ -6,6 +6,7 @@ import { fixtureComment, mockAPI, posts, review } from './fixtures';
 const claim = 'The new library is fully funded.';
 const passage = 'Construction funds require a separate appropriation.';
 const source = 'https://records.example.org/meetings/library#appropriations';
+const budget = 'https://budget.example.org/library/capital-plan';
 const item: Post = {...posts[0], id: '410', account: {acct: 'library_reader'},
   content_text: claim + ' The vote on the plan was unanimous.',
   media_attachments: ['plan', 'plan', 'minutes'].map((name, i) =>
@@ -31,7 +32,7 @@ const fullReport: SecondAnalysisReport = {...emptyReport, findings: [
     explanation: 'The words “on the plan” narrow the scope of the unanimous vote.',
     alternative_reading: 'The minutes leave open whether members had agreed on a construction budget earlier.',
     evidence: [cite('post', 'The vote on the plan was unanimous.', {speaker: '@library_reader'}),
-      cite('source', passage, {claim_index: 0, source_url: source})], lesson_ids: ['counterevidence']},
+      cite('source', 'Only design work is funded in the current year.', {claim_index: 0, source_url: budget})], lesson_ids: ['counterevidence']},
 ], limitations: ['The original review marked at least one screenshot transcript as uncertain.'],
   lesson_ids: ['source_scope', 'counterevidence'], reviewer_checks: [
     {id: 'source_scope', instruction: 'Compare the claim and its cited passage on the event, dates, population, measure, and strength of the conclusion.'},
@@ -59,6 +60,7 @@ async function archive(page: Page, reply?: Post) {
 const panel = (page: Page) => page.getByRole('region', {name: 'Second analysis', exact: true});
 const toggle = (page: Page) => page.getByRole('button', {name: 'Second analysis', exact: true});
 const opener = (page: Page) => page.getByRole('button', {name: 'Review & sources', exact: true});
+const reviewDetails = (page: Page) => page.getByRole('dialog').getByText('Review details', {exact: true});
 
 test('a saved critique, its cited evidence and active reviewer checks are available only inside review details', async ({page}, testInfo) => {
   await archive(page);
@@ -77,14 +79,21 @@ test('a saved critique, its cited evidence and active reviewer checks are availa
   await expect(toggle(page)).toHaveCount(0);
   await expect(page.getByTestId('post-card')).not.toContainText(fullReport.findings[0].title);
   await opener(page).click();
+  await expect(toggle(page)).toBeHidden();
+  await reviewDetails(page).press('Enter');
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
+  const sources = page.getByRole('dialog').getByRole('region', {name: 'Sources'});
+  await expect(sources.getByRole('listitem')).toHaveCount(1);
   expect(requests).toEqual([]);
   await toggle(page).press('Enter');
   const detail = panel(page);
   const gaps = detail.getByRole('region', {name: 'Omissions and evidence gaps'});
   await expect(gaps).toContainText('Supported by evidence · Original review');
   await expect(gaps.locator('blockquote')).toHaveText([claim, passage]);
-  await expect(gaps.getByRole('link', {name: 'records.example.org'})).toHaveAttribute('href', source);
+  await expect(gaps.getByText('records.example.org', {exact: true})).toBeVisible();
+  await expect(sources.getByRole('link', {name: 'Library board minutes'})).toHaveAttribute('href', source);
+  await expect(sources.getByRole('link', {name: 'budget.example.org'})).toHaveAttribute('href', budget);
+  await expect(sources.getByRole('listitem')).toHaveCount(2);
   await expect(gaps).toContainText(fullReport.findings[0].alternative_reading);
   const harm = detail.getByRole('region', {name: 'Missed rhetoric and harm'});
   await expect(harm).toContainText('Possible interpretation · Attribution uncertain');
@@ -109,6 +118,7 @@ test('a saved critique, its cited evidence and active reviewer checks are availa
   await expect(toggle(page)).toHaveCount(0);
   active = ['source_scope', 'counterevidence'];
   await opener(page).click();
+  await reviewDetails(page).click();
   await toggle(page).click();
   await expect(checks.last()).toContainText('Active for future reviews');
   expect(requests).toEqual(['GET', 'GET']);
@@ -133,13 +143,15 @@ test('opening a reply starts one analysis across a close and reopen, then polls 
   });
   await page.goto('/#post-410/comment-807');
   await opener(page).click();
-  await expect(page.getByRole('dialog')).toHaveAccessibleName('Review & sources')
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Review & sources');
   await expect(page.getByRole('dialog')).toHaveAccessibleDescription(/Reply by @reader8/);
+  await reviewDetails(page).click();
   await toggle(page).click();
   await expect.poll(() => calls.map(call => call.method)).toEqual(['GET', 'POST']);
   await expect(panel(page).getByRole('status')).toHaveText('Preparing the second analysis…');
   await page.getByRole('button', {name: 'Close review'}).click();
   await opener(page).click();
+  await reviewDetails(page).click();
   await toggle(page).click();
   await expect.poll(() => calls.map(call => call.method)).toEqual(['GET', 'POST', 'GET']);
   release();
@@ -168,11 +180,13 @@ test('a late lookup from a closed reply cannot start work or replace its parent�
   });
   await page.goto('/#post-410/comment-807');
   await opener(page).click();
+  await reviewDetails(page).click();
   await toggle(page).click();
   await expect.poll(() => calls).toEqual(['GET /api/editorial/posts/410/comments/807/second-analysis']);
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('link', {name: 'Parent post', exact: true}).click();
   await opener(page).click();
+  await reviewDetails(page).click();
   await toggle(page).click();
   const finding = panel(page).getByRole('heading', {name: fullReport.findings[0].title});
   await expect(finding).toBeVisible();
@@ -195,6 +209,7 @@ test('a failed report preserves the original review and allows an explicit retry
       : ready({...emptyReport, limitations: ['At least one attached image has no saved transcript.']})});
   });
   await page.goto('/#post-410?review=overview');
+  await reviewDetails(page).click();
   await toggle(page).click();
   const detail = panel(page);
   const retry = detail.getByRole('button', {name: 'Try again'});
@@ -202,7 +217,7 @@ test('a failed report preserves the original review and allows an explicit retry
   await expect(detail.getByRole('status').locator('time')).toBeVisible();
   await expect(retry).toBeDisabled();
   await expect(detail).not.toContainText('no material issues');
-  await expect(page.getByRole('dialog').getByRole('heading', {name: 'Fact check', exact: true})).toBeVisible();
+  await expect(page.getByRole('dialog').locator('#review-facts')).toContainText('The review relied on the approved plan.', {useInnerText: true});
   expect(calls).toEqual(['GET']);
   cooldown = 0;
   await page.clock.fastForward(60_100);
@@ -223,6 +238,7 @@ test('a long-running analysis offers a read-only status check and waits for an e
     return route.fulfill({json: result});
   });
   await page.goto('/#post-410?review=overview');
+  await reviewDetails(page).click();
   await toggle(page).click();
   const detail = panel(page);
   await expect(detail.getByRole('status')).toHaveText('The second analysis is still in progress.');
@@ -242,11 +258,11 @@ test('an unavailable archive record leaves the original fact check usable and re
     return calls.length === 1 ? route.fulfill({status: 404, json: {detail: {code: 'post_not_found'}}}) : route.fulfill({json: ready(emptyReport)});
   });
   await page.goto('/#post-410?review=overview');
+  await reviewDetails(page).click();
   await toggle(page).click();
   await expect(panel(page).getByRole('status')).toHaveText('The second reviewer needs a published review for this item.');
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', {name: /Claims and sources/}).click();
-  await expect(dialog.getByRole('region', {name: 'Detailed fact check'})).toBeFocused();
+  await expect(dialog.locator('#review-facts')).toContainText('The review relied on the approved plan.', {useInnerText: true});
   await panel(page).getByRole('button', {name: 'Try again'}).press('Enter');
   await expect(toggle(page)).toBeFocused();
   await expect(panel(page)).toContainText('no material issues with the original review');

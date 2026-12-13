@@ -1,6 +1,5 @@
-import { ArrowUpRight, BookOpen, ChevronDown } from 'lucide-react';
+import { BookOpen, ChevronDown } from 'lucide-react';
 import { safeUrl } from './api';
-import { SourceRefs } from './ReviewSources';
 import { scriptureExcerpt, scripturePassage } from './scriptureExcerpts';
 import type { ChristianAlignmentAssessment, ChristianObservation, Level } from './types';
 import './christlike.css';
@@ -45,16 +44,15 @@ function groupObservations(observations: ChristianObservation[], keyFor: (observ
 function TeachingReading({ observations, verdict }: {
   observations: ChristianObservation[]; verdict: ChristianAlignmentAssessment['verdict'];
 }) {
-  const {behavior, direction, scripture: {reference, url, teaching}} = observations[0];
+  const {behavior, direction, scripture: {reference, teaching}} = observations[0];
   const scripture = scripturePassage(reference);
-  const href = scripture?.url || safeUrl(url);
   const supports = direction === 'supports';
   const needsDirection = verdict === 'mixed' || verdict === 'unclear' || (verdict === 'aligns') !== supports;
   const evidence = groupObservations(observations, item => JSON.stringify([item.source, safeUrl(item.fact_source_url)]));
   return <li>
     <h4 className={`christian-${direction}`}>{behavior}{needsDirection && <small>{supports ? 'Aligns' : 'In tension'}</small>}</h4>
     <div className="christian-scripture">
-      {href ? <a href={href} target="_blank" rel="noreferrer">{reference}<ArrowUpRight size={13} aria-hidden="true" /></a> : <strong>{reference}</strong>}
+      <strong>{reference}</strong>
       {scripture ? <>
         <small className="christian-translation">World English Bible Classic</small>
         <blockquote className="christian-verse-text" cite={scripture.url}>
@@ -63,8 +61,7 @@ function TeachingReading({ observations, verdict }: {
       </> : <p>Teaching summary · {teaching}</p>}
     </div>
     {evidence.map(([key, examples]) => {
-      const {source, fact_source_url} = examples[0];
-      const factSource = safeUrl(fact_source_url);
+      const {source} = examples[0];
       const scope = source === 'reviewed_claim' ? (examples.length === 1 ? 'Reviewed assertion' : 'Reviewed assertions')
         : source === 'image' ? 'Evidence from the shared image' : undefined;
       return <div className="christian-evidence" key={key}>
@@ -75,7 +72,6 @@ function TeachingReading({ observations, verdict }: {
             <p className="christian-application">{application}</p>
           </li>)}
         </ul>
-        {factSource && <SourceRefs urls={[factSource]} />}
       </div>;
     })}
   </li>;

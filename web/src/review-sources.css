@@ -1,0 +1,63 @@
+.review-bibliography {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 1rem;
+  min-inline-size: 0;
+}
+
+.review-bibliography h3 { margin: 0; font-size: 1.125rem; line-height: 1.35; }
+.review-bibliography > ol { margin: .25rem 0 0; padding-inline-start: 1.5rem; }
+.review-bibliography > ol > li { padding: .15rem 0 .45rem .2rem; }
+.review-bibliography .source-document {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .25rem;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding-block: .55rem .35rem;
+  color: var(--link);
+  font-size: .9375rem;
+  font-weight: 550;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+.review-bibliography .source-document svg { flex-shrink: 0; align-self: baseline; }
+.review-bibliography .source-notes {
+  margin: 0;
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.review-bibliography .source-evidence { margin-block-start: .15rem; }
+.review-bibliography .source-evidence summary {
+  min-block-size: 44px;
+  width: fit-content;
+  max-inline-size: 100%;
+  padding-block: .65rem;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: .8125rem;
+  font-weight: 550;
+}
+.review-bibliography .source-evidence figure { margin: 0 0 .65rem; }
+.review-bibliography .source-evidence figcaption { margin-block-start: .25rem; color: var(--muted); font-size: .8125rem; }
+.review-bibliography .source-evidence blockquote {
+  margin: 0;
+  padding-inline-start: .8rem;
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--ink);
+  font-size: .9375rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-bibliography .source-location {
+  display: inline-flex;
+  gap: .25rem;
+  align-items: center;
+  min-block-size: 44px;
+  margin-inline-end: .75rem;
+  font-size: .8125rem;
+}

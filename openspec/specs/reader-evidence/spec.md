@@ -22,6 +22,12 @@ The reader SHALL present the original item, essential result and available evide
 - **WHEN** a saved review contains both supported claims and claims the public evidence did not settle
 - **THEN** the card shows the saved outcomes without implying a review job is still running.
 
+#### Scenario: Read an expanded assessment as an article
+- **WHEN** a reader opens a completed post, reply, or highlighted passage
+- **THEN** the article shows relevant original wording, verdicts and concise findings with material qualifications. An item review pairs its verdict with its assessed harm score or assessment limit. A selected passage focuses on its own findings.
+- **AND** one bibliography at the bottom groups cited documents with their supporting excerpts and distinguishes the original statement from independent reporting. Search history, model information, and score calculations are available in Review details.
+- **AND** a short report with one supported claim contains its conclusion once and does not require the reader to expand a control to learn why.
+
 ### Requirement: A reading grounded in the saved record
 The reader SHALL surface an attributable finding, a checked claim, a contextual observation, or a specific evidentiary limitation. It SHALL distinguish assessed zero harm from missing visual or factual evidence.
 
