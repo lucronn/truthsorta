@@ -1,9 +1,11 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, ImageDown, Link2 } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Ellipsis, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
 import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
+import { PassageOpener } from './PassageReview';
+import type { PassageKey } from './readerLinks';
 import { shareReceipt } from './receipt';
 import { reviewUrl } from './readerLinks';
 import { completedReview } from './reviewStatus';
@@ -45,21 +47,20 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkL
   </div>;
 }
 
-export function CardOriginal({ item, entry, kind }: {
-  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment';
+export function CardOriginal({ item, entry, kind, onPassage }: {
+  item: Post; entry?: ReviewEntry; kind: 'post' | 'comment'; onPassage: (key: PassageKey) => void;
 }) {
   const hasText = !!cleanText(item.content_text).trim();
   if (!hasText && !item.media_attachments?.some(attachment => safeUrl(attachment.url) || safeUrl(attachment.preview_url))
       && !entry?.result?.fact_check?.screenshot_transcripts?.length) {
     return <p className="rank-attachment-note">Original unavailable.</p>;
   }
-  return <>
+  return <PassageOpener.Provider value={onPassage}>
     {hasText && <div className="rank-comment-copy" role="group" aria-label={`Original ${kind}`} data-testid="card-original">
-      <TextContent text={item.content_text} entry={entry}
-        author={item.account.acct || item.account.username} hideAnnotationNotes />
+      <TextContent text={item.content_text} entry={entry} hideAnnotationNotes />
     </div>}
     <Media post={item} entry={entry} hideAnnotationNotes />
-  </>;
+  </PassageOpener.Provider>;
 }
 
 function CardTeaching({ review }: { review: Review }) {
@@ -90,36 +91,52 @@ type CardActionProps = {
 export function CardReview({ entry, onOpen, children, ...card }: Omit<CardActionProps, 'review'> & {
   entry?: ReviewEntry; onOpen: (section: ReviewSection) => void; children?: ReactNode;
 }) {
+  const [linksOpen, setLinksOpen] = useState(false);
+  const linksID = useId();
+  const linksButton = useRef<HTMLButtonElement>(null);
   const review = entry?.result;
   const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
+    <div className="rank-card-footer" onKeyDown={event => {
+      if (event.key === 'Escape' && linksOpen) {
+        setLinksOpen(false);
+        linksButton.current?.focus();
+      }
+    }}>
+      {review && <button type="button" className="text-button card-review-action" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>Review &amp; sources</button>}
+      <CardShareImage {...card} review={review} />
+      {children}
+      <button ref={linksButton} type="button" className="icon-button card-more-actions" aria-label="More actions" title="More actions"
+        aria-expanded={linksOpen} aria-controls={linksOpen ? linksID : undefined} onClick={() => setLinksOpen(open => !open)}>
+        <Ellipsis size={19} aria-hidden="true" />
+      </button>
+      {linksOpen && <div id={linksID} className="card-secondary-links">
+        {href && <CopyReviewLink href={href} />}
+        <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer">Original on Truth Social<ArrowUpRight size={14} aria-hidden="true" /></a>
+      </div>}
+    </div>
     {review && <CardTeaching review={review} />}
     {completedReview(review) && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
-    <div className="rank-card-footer">
-      {review && <button type="button" className="text-button" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>Review &amp; sources</button>}
-      {href && <CopyReviewLink href={href} />}
-      <CardShareImage {...card} review={review} />
-      <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer">Original on Truth Social<ArrowUpRight size={14} aria-hidden="true" /></a>
-      {children}
-    </div>
   </footer>;
 }
 
 function CopyReviewLink({href}: {href: string}) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const manualInput = useRef<HTMLInputElement>(null);
   async function copy() {
     try {
       await navigator.clipboard.writeText(href);
       setStatus('copied');
     } catch {
       setStatus('manual');
+      manualInput.current?.focus();
     }
   }
   return <>
     <button className="text-button" type="button" onClick={copy}><Link2 size={15} aria-hidden="true" />Copy review link</button>
     {status === 'copied' && <span role="status">Link copied</span>}
     {status === 'manual' && <label className="manual-review-link">Review link
-      <input readOnly value={href} ref={input => { if (input) { input.focus(); input.select(); } }} />
+      <input ref={manualInput} readOnly value={href} autoFocus onFocus={event => event.currentTarget.select()} />
     </label>}
   </>;
 }
@@ -143,8 +160,9 @@ function CardShareImage({ item, review, kind, parent, rank, ranking, factualityP
     }
   }
   return <>
-    <button type="button" className="text-button receipt-action" onClick={share} disabled={sharing}>
-      <ImageDown aria-hidden="true" size={15} />{sharing ? 'Making image…' : 'Share as image'}
+    <button type="button" className="text-button receipt-action" onClick={share} disabled={sharing}
+      aria-label={sharing ? 'Making image…' : 'Share as image'} title="Share as image">
+      <ImageDown aria-hidden="true" size={15} />{sharing ? 'Making image…' : <span>Share as image</span>}
     </button>
     {failed && <p className="receipt-error" role="status">The image couldn’t be created. Try again.</p>}
   </>;

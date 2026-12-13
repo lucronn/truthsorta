@@ -38,7 +38,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>) {
     }
     dialog.addEventListener('keydown', trap);
     dialog.showModal();
-    // A passage can be opened above a review. The two can close in either order on navigation.
+    // Preserve page scroll when navigating between app dialogs.
     if (openModals === 0) {
       originalOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';

@@ -269,7 +269,7 @@
 .recap-examples::backdrop { background: rgb(0 0 0 / 45%); }
 .recap-examples header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .recap-examples h2 { font-size: 1.125rem; }
-.recap-examples p { color: var(--muted); font-size: .875rem; }
+.recap-examples h2 small { font-weight: 500; white-space: nowrap; }
 .recap-examples ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .recap-examples li + li { border-top: 1px solid var(--line); }
 .recap-examples a { display: grid; gap: 4px; min-height: 44px; padding-block: 10px; overflow-wrap: anywhere; color: var(--link); }

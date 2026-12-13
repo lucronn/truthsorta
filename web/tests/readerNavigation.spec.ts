@@ -39,7 +39,7 @@ test('archive search finds an older image by its transcript and retains the acti
     return route.fulfill({json: {items: match ? [{item, review: saved}] : [], next_cursor: null}});
   });
   await page.goto('/');
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await page.getByRole('tab', {name: 'Media'}).click();
   const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
   await search.fill('Older budget decision');
@@ -57,7 +57,7 @@ test('archive search finds an older image by its transcript and retains the acti
   await page.reload();
   await expect(search).toHaveValue('Older budget decision');
   await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', {name: 'Reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'All reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(found).toBeVisible();
 });
 
@@ -103,7 +103,7 @@ test('bookmarks open independently of Home media and recover saved text and revi
   await page.route('**/api/editorial/posts/501', route => unavailable ?
     route.fulfill({status: 503, json: {}}) : route.fulfill({json: {item: posts[0], review: review(posts[0].content_text)}}));
   await page.goto('/#saved');
-  await expect(page.getByText('Saved on this device', {exact: true})).toBeVisible();
+  await expect(page.getByText('No bookmarks on this device', {exact: true})).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveCount(0);
   await expect(page.getByRole('tablist')).toHaveCount(0);
   await page.getByRole('link', {name: 'Browse posts'}).click();
@@ -136,14 +136,45 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   page.on('request', request => { if (request.url().includes('/api/')) requests.push(request.method() + ' ' + new URL(request.url()).pathname); });
   await page.route('**' + route, request => request.fulfill({json: {item, review: saved, parent: posts[0]}}));
   await page.goto('/#post-501/comment-' + item.id + '?review=harm');
-  const dialog = page.getByRole('dialog', {name: /Comment review · @reader5/});
+  const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('banner')).toContainText('Reply by @reader5');
   await expect(dialog.locator('#review-harm')).toBeFocused();
   await dialog.getByRole('button', {name: 'Close review'}).click();
-  await expect(page.getByTestId('comment')).toContainText(item.content_text);
-  await expect(page.getByTestId('comment').getByRole('link', {name: 'Original on Truth Social'}))
-    .toHaveAttribute('href', 'https://truthsocial.com/@reader5/posts/' + item.id);
-  await expect(page.getByTestId('comment').getByText('No ratings yet')).toBeVisible();
+  const card = page.getByTestId('comment');
+  await expect(card).toContainText(item.content_text);
+  await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  const more = card.getByRole('button', {name: 'More actions'});
+  const original = card.getByRole('link', {name: 'Original on Truth Social'});
+  await expect(original).toBeHidden();
+  await more.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(original).toHaveAttribute('href', 'https://truthsocial.com/@reader5/posts/' + item.id);
+  const canonicalURL = new URL(page.url()).origin + '/#post-501/comment-' + item.id + '?review=overview';
+  await page.evaluate(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+      readText: async () => copied,
+      writeText: async (value: string) => {
+        if (copied) throw new DOMException('Fixture denies the second copy', 'NotAllowedError');
+        copied = value;
+      },
+    }});
+  });
+  const copy = card.getByRole('button', {name: 'Copy review link'});
+  await copy.click();
+  await expect(card.getByText('Link copied', {exact: true})).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(canonicalURL);
+  await copy.click();
+  const manualLink = card.getByRole('textbox', {name: 'Review link'});
+  await expect(manualLink).toBeFocused();
+  await expect(manualLink).toHaveValue(canonicalURL);
+  expect(await manualLink.evaluate((input: HTMLInputElement) =>
+    input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
+  await manualLink.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(original).toBeHidden();
+  await expect(card.getByText('No ratings yet')).toBeVisible();
   expect(new Set(requests)).toEqual(new Set(['GET ' + route, 'POST /api/community/ratings/lookup']));
   expect(stats.ratingLookups.flat()).toEqual([item.id]);
   expect(stats.ratingSubmissions).toHaveLength(0);
@@ -177,13 +208,13 @@ test('legacy game links preserve ordinary feed order and keep completed limited 
   limited.highlight_recheck_required = true;
   const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': limited}});
   await page.goto('/#home?game=1');
-  await expect(page.getByText('2 reviewed posts shown')).toBeVisible();
+  await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await expect(page.getByTestId('post-card').first()).toHaveAttribute('id', 'post-501');
   await expect(page.getByRole('slider')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
   await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(2);
   await expect(page.getByTestId('harm-meter')).toHaveCount(2);
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await expect(page).toHaveURL(/#home\?filter=reviewed$/);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });

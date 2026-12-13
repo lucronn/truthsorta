@@ -54,7 +54,7 @@ export function SourceRefs({urls}: {urls: string[]}) {
   const references = source.documents.flatMap((doc, index) => keys.has(documentKey(doc.url)) ? [{doc, index}] : []);
   if (!references.length) return null;
   return <sup className="source-refs">{references.map(({doc, index}) =>
-    <button type="button" key={doc.url} aria-label={`Source ${index + 1}: ${doc.title}`} onClick={() => {
+    <button type="button" key={doc.url} title={doc.title} aria-label={`Source ${index + 1}: ${doc.title}`} onClick={() => {
       const link = document.getElementById(`${source.id}-source-${index}`);
       const details = link?.closest('details');
       if (details) details.open = true;
@@ -66,12 +66,18 @@ export function SourceRefs({urls}: {urls: string[]}) {
 export function SourceList({visible = 3}: {visible?: number}) {
   const source = useContext(Sources);
   if (!source?.documents.length) return null;
-  const entries = source.documents.map((doc, index) => <li key={doc.url}>
-    <a id={`${source.id}-source-${index}`} href={doc.url} target="_blank" rel="noreferrer">
-      {doc.title}<ArrowUpRight size={14} aria-hidden="true" />
-    </a>
-    <small>{new URL(doc.url).hostname.replace(/^www\./, '')}</small>
-  </li>);
+  const entries = source.documents.map((doc, index) => {
+    const url = new URL(doc.url);
+    const host = url.hostname.replace(/^www\./, '');
+    const meta = [host === 'trumpstruth.org' && /^\/statuses\/\d+\/?$/.test(url.pathname) ? 'Original statement' : '',
+      doc.title.toLowerCase().replace(/^www\./, '') === host ? '' : host].filter(Boolean).join(' · ');
+    return <li key={doc.url}>
+      <a id={`${source.id}-source-${index}`} href={doc.url} target="_blank" rel="noreferrer">
+        {doc.title}<ArrowUpRight size={14} aria-hidden="true" />
+      </a>
+      {meta && <small>{meta}</small>}
+    </li>;
+  });
   return <section className="review-sources" aria-label="Sources">
     <h4>Sources ({entries.length})</h4>
     <ol>{entries.slice(0, visible)}</ol>

@@ -1,51 +1,27 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ActualTruth } from './ActualTruth';
-import { BookOpen, Clock3, ExternalLink, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, ExternalLink, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
-import { claimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
 import { ChristianAlignment } from './ChristianAlignment';
-import { claimExplanation, claimTallies, claimVerdict, factVerdict, publicExplanation, reportSentences } from './claimResearch';
-import { ContextualRebuttal } from './ContextualRebuttal';
+import { claimTallies, factVerdict, publicExplanation } from './claimResearch';
+import { PassageOpener, resolvePassage } from './PassageReview';
+import type { PassageKey, ReviewSection, ReviewTarget } from './readerLinks';
+import { ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
 import { Engagement, RankingDetails, ReviewAttachments, ReviewTargets } from './ReviewContext';
-import { SearchDetails } from './SearchDetails';
 import { SecondAnalysis } from './SecondAnalysis';
-import { SourceProvider, SourceRefs } from './ReviewSources';
-import { numberedImages } from './reviewImages';
+import { SourceList, SourceProvider } from './ReviewSources';
 import { cleanText } from './text';
-import { displayHarm, findingPassage, groundedFindings, factualityRating, reviewReading } from './reviewStatus';
+import { displayHarm, groundedFindings, factualityRating, reviewReading } from './reviewStatus';
 import './review-detail.css';
 import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
-import type { ArchiveCallback, FactReview, FactualityFactors, Harm, Post, RankingContext, Review, ReviewEntry, ReviewVerdict } from './types';
+import type { ArchiveCallback, FactualityFactors, Harm, Post, RankingContext, Review, ReviewEntry, ReviewVerdict } from './types';
 const fullDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unresolved = (entry?: ReviewEntry) => entry?.result?.harm_composition?.evidence_status === 'gaps' && entry.result.harm?.score === 0;
-export type ReviewSection = 'overview' | 'harm' | 'facts';
-
-function ClaimPassage({ claim, item, fact, onShowOriginal }: {
-  claim: string; item: Post; fact: FactReview; onShowOriginal: () => void;
-}) {
-  const original = cleanText(item.content_text);
-  let caption = claimQuote(claim, original, item.media_attachments.some(m => m.type === 'image'));
-  if (caption.scope === 'unmatched') {
-    const match = findingPassage(original, claim) ?? findingPassage(original, claim.replace(/[.!?]$/, ''));
-    if (match?.quote && !match.contextual) caption = {scope: 'passage', text: match.quote};
-  }
-  const image = caption.scope === 'passage' ? undefined : screenshotClaimQuote(claim, fact.screenshot_transcripts || []);
-  const quote = image?.quote || caption;
-  if (quote.scope === 'image') return <div className="claim-original"><div className="quote-attribution">Image claim · reviewer interpretation</div><h4>{claim}</h4></div>;
-  if (quote.scope === 'unmatched') return <div className="claim-original unmatched-claim"><div className="quote-attribution">Reviewed assertion · paraphrase</div><h4>{claim}</h4>{item.media_attachments.some(m => m.type === 'image') && <p className="quote-scope">May refer to an attached image.</p>}{cleanText(item.content_text).trim() && <button className="text-button" onClick={onShowOriginal}>Read original text</button>}</div>;
-  const passage = <blockquote className="claim-quote"><strong>CLAIM: </strong><span>{quote.text}</span></blockquote>;
-  const number = image && item.media_attachments.filter(media => media.type === 'image').length > 1
-    ? numberedImages(item)[image.transcript.image_index] : undefined;
-  return <div className="claim-original"><div className="quote-attribution">{image ? screenshotAttribution(image.transcript, number) : `Original wording · @${item.account.acct || item.account.username || 'unknown'}`}</div>
-    {quote.text.length > 650 ? <details className="long-claim"><summary>CLAIM: Read the original wording ({quote.text.length.toLocaleString()} characters)</summary>{passage}</details> : passage}
-    {quote.context && <details className="claim-context explanation-panel"><summary>Preceding context</summary><blockquote>{quote.context}</blockquote></details>}
-    {quote.text.trim() !== claim.trim() && <p className="reviewed-assertion"><strong>Reviewed assertion:</strong> {claim}</p>}
-  </div>;
-}
+export type { ReviewSection } from './readerLinks';
 
 function ClaimTally({ entry }: { entry?: ReviewEntry }) {
   const fact = entry?.result?.fact_check;
@@ -219,8 +195,7 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
           aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
           aria-label={`${scoreDescription}.${rating ? ` Factuality: ${rating.label}.` : ''} View score and fact check`}
           onClick={modalTrigger(() => { hide(); onOpen('harm'); })}>
-          {harm ? <><span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]} {replyScore ? 'reply harm' : !combined || contentOnly ? 'content harm' : 'harm'}</span></span>
-            {limited && <span>Partial review</span>}</> : <span>Assessment limits</span>}
+          {harm ? <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]} {replyScore ? 'reply harm' : !combined || contentOnly ? 'content harm' : limited ? 'documented harm' : 'harm'}</span></span> : <span>Assessment limits</span>}
         </button>
         {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
           aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
@@ -253,17 +228,18 @@ function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: Retur
   return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} label={label} showIcon={false} /></span>;
 }
 
-export function ReviewDialog({ item, parent, entry, rankingContext, callback, section = 'overview', onClose }: {
+export function ReviewDialog({item, parent, entry, rankingContext, callback, section = 'overview', passage, onTarget, onClose}: {
   item: Post; parent?: Post; entry?: ReviewEntry; rankingContext?: RankingContext; callback?: ArchiveCallback;
-  section?: ReviewSection; onClose: () => void;
+  section?: ReviewSection; passage?: PassageKey; onTarget: (target: ReviewTarget) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const comment = !!parent || rankingContext?.category === 'commenters';
+  const closeButton = useRef<HTMLButtonElement>(null);
   const scoreDetails = useRef<HTMLDetailsElement>(null);
   const originalDetails = useRef<HTMLDetailsElement>(null);
-  const fact = entry?.result?.fact_check;
-  const images = (item.media_attachments || []).filter(m => m.type === 'image');
+  const comment = !!parent || rankingContext?.category === 'commenters';
   const review = entry?.result;
+  const fact = review?.fact_check;
+  const selected = useMemo(() => resolvePassage(passage, item, review), [passage, item, review]);
   const reading = reviewReading(item, review);
   const {note, scoreState} = reading;
   const harm = review?.harm;
@@ -273,106 +249,110 @@ export function ReviewDialog({ item, parent, entry, rankingContext, callback, se
   const attributed = new Set(groundedFindings(item, review));
   const claimCount = fact?.claims.length ?? 0;
   const sharedUncertainty = (fact?.claims.filter(claim => claim.verdict === 'unverifiable').length ?? 0) > 1;
-  const hasFacts = !!fact;
+  const indices = selected?.passage.claims.map(c => c.index) ?? fact?.claims.map((_, i) => i) ?? [];
+  const findings = selected?.passage.findings ?? fact?.content_harm.findings.map((finding, index) => ({finding, index})) ?? [];
+  const sourceSelection = selected ? {claims: indices, findings: findings.map(f => f.index)} : undefined;
+  const extraSources = selected ? undefined : review?.christlike?.signals.flatMap(signal => signal.fact_source_url
+    ? [{url: signal.fact_source_url, title: ''}] : []);
   const account = item.account.acct || item.account.username;
-  const originalText = cleanText(item.content_text);
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
   function showSection(target: 'facts' | 'harm') {
     if (target === 'harm' && scoreDetails.current) scoreDetails.current.open = true;
-    const panel = ref.current?.querySelector<HTMLElement>(`#review-${target}`);
+    const panel = ref.current?.querySelector<HTMLElement>('#review-' + target);
     panel?.focus({preventScroll: true});
     panel?.scrollIntoView({block: 'start'});
   }
   function showOriginal() {
-    if (originalDetails.current) {
-      originalDetails.current.open = true;
-      originalDetails.current.querySelector('summary')?.focus({ preventScroll: true });
-      originalDetails.current.scrollIntoView({ block: 'start' });
-    }
+    const original = originalDetails.current;
+    if (!original) return;
+    original.open = true;
+    original.querySelector('summary')?.focus({preventScroll: true});
+    original.scrollIntoView({block: 'start'});
   }
   useModal(ref);
+  const hasFacts = !!fact;
+  const hasHarm = !!harm;
   useLayoutEffect(() => {
-    if (section !== 'overview') showSection(section);
-  }, [section, hasFacts, !!harm]);
-  const extraSources = review?.christlike?.signals.flatMap(signal => signal.fact_source_url
-    ? [{url: signal.fact_source_url, title: ''}] : []);
-  return createPortal(<dialog ref={ref} className="review-dialog" aria-labelledby="review-title" onCancel={onClose} onClick={dismissOnBackdrop(onClose)}>
-    <div className="dialog-grip" />
-    <header className="dialog-header"><h2 id="review-title">{comment ? 'Comment review' : 'Post review'} · @{item.account.acct || item.account.username || 'unknown'}</h2><button className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
-    <SourceProvider fact={fact} extra={extraSources}><div className="dialog-body">
-      {rankingContext && <RankingDetails context={rankingContext} />}
-      <section aria-label="Review at a glance"><ActualTruth post={item} entry={entry} /></section>
-      {hasFacts && <nav className="review-jumps" aria-label="Review sections"><button onClick={() => showSection('facts')}>
-        Claims and sources <span>{claimCount}</span></button>{harm && <button onClick={() => showSection('harm')}>{scored ? 'Score breakdown' : 'Assessment limits'}</button>}</nav>}
-      {(!comment || parent) && <SecondAnalysis key={`${fact?.checked_at}/${review?.harm_composition?.graded_at}`} item={item} parent={parent} />}
-      {harm && <section id="review-harm" className={`harm-detail level-${scored ? harm.level : 'pending'}`} aria-label="Detailed harm score" tabIndex={-1}>
-        <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} /> {scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>{scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
-        {scored && <Meter harm={harm} large />}
-        {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful')} />}
-        {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
-          {scoreRationale && <p className="score-rationale">{scoreRationale}</p>}
-          {(scored || unresolved(entry)) && <HarmBreakdown harm={harm} entry={entry} scored={scored} />}
-          {scored && !!harm.categories.length && <div className="category-list">{harm.categories.map(category => <span key={category}>{category.replaceAll('_', ' ')}</span>)}</div>}
-        </details>}
-      </section>}
-      <ReviewTargets findings={attributed} />
-      <ChristianAlignment assessment={review?.christlike} contentLevel={review?.content_harm?.level ?? fact?.content_harm.level} />
-      {!!originalText.trim() && <details ref={originalDetails} className="original-item"><summary>Read the original {comment ? 'comment' : 'post'}{account && ` · @${account}`}</summary>
-        <TextContent text={item.content_text} entry={entry} author={account} asQuote />
-      </details>}
-      <ReviewAttachments item={item} entry={entry} />
-      {callback && <CallbackLink callback={callback} />}
-      {hasFacts && <section id="review-facts" className="fact-detail" aria-label="Detailed fact check" tabIndex={-1}>
-        <div className="section-label"><BookOpen aria-hidden="true" size={16} /><h3>Fact check</h3>{claimCount > 1 ? <ClaimTally entry={entry} /> : <FactBadge entry={entry} {...factualityRating(item, fact)} />}</div>
-        <p className="checked-date"><Clock3 aria-hidden="true" size={13} /> Checked {fullDate(fact.checked_at)}</p>
-        {!claimCount && <p>{publicExplanation(fact.summary)}</p>}
-          {fact.claims.map((claim, i) => {
-            const research = fact.claim_research?.find(check => check.claim_index === i);
-            const points = entry?.result?.harm_composition?.contributions?.find(contribution => contribution.claim_index === i)?.base_points;
-            const explanation = claimExplanation(claim, research);
-            const shared = sharedUncertainty && claim.verdict === 'unverifiable' && research?.status === 'inconclusive';
-            const [reason, ...context] = shared && explanation !== 'The public records reviewed do not settle this claim.'
-              ? reportSentences(explanation) : [];
-            return <div className="claim" key={i}>
-            <div className="claim-card-heading"><span>CLAIM {i + 1} OF {fact.claims.length}</span><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{claimVerdict(fact, i)}</span></div>
-            <ClaimPassage claim={claim.claim} item={item} fact={fact} onShowOriginal={showOriginal} />
-            {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : shared ? <>
-              {reason && <p>{reason}</p>}
-              {context.length > 0 && <details className="claim-assessment explanation-panel"><summary>More on this claim</summary><p>{context.join(' ')}</p></details>}
-            </> : claim.verdict === 'unverifiable' && research?.status !== 'inconclusive'
-              ? <p>{explanation}</p> : <details className="claim-assessment explanation-panel"><summary>Why this verdict</summary><p>{explanation}</p>
-              {entry?.result?.harm_composition?.claim_indices.includes(i) && <p className="claim-contribution"><ShieldCheck aria-hidden="true" size={13} />Used in the factuality adjustment</p>}
-            </details>}
-            <SearchDetails research={research} />
-            {!!fact.evidence_quotes?.some(q => q.claim_index === i) && <details className="evidence-quotes"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === i).map((q, index) => <figure key={index}><blockquote>{q.quote}</blockquote><figcaption><SourceRefs urls={[q.source_url]} /></figcaption></figure>)}</details>}
-            {!research?.rebuttal && <SourceRefs urls={claim.source_urls} />}
-          </div>; })}
-      </section>}
-      {!!fact?.content_harm?.findings.length && <section className="context-findings" aria-label="Contextual harm findings"><details className="findings-details explanation-panel">
-        <summary>Harm findings <span>{fact.content_harm.findings.length}</span></summary>
-        {fact.content_harm.findings.map((finding, i) => {
-          const verified = attributed.has(finding);
-          const unconfirmed = !verified && finding.status === 'identified';
-          const status = unconfirmed ? 'Attribution unconfirmed' : verified ? 'Identified' : 'Possible interpretation';
-          return <article className={`finding-card finding-${verified ? 'identified' : 'possible'}`} key={i}>
-          <div className="finding-heading"><h4>{finding.category.replaceAll('_', ' ')}</h4><span>{status}{!unconfirmed && ` · ${finding.confidence} confidence`}</span></div>
-          <div className="finding-evidence-label">{unconfirmed ? 'Excerpt recorded by the reviewer' : finding.evidence_from === 'image' ? 'Visible image evidence' : 'Passage in this item'}</div>
-          <blockquote>{cleanText(finding.excerpt)}</blockquote>
-          {verified && finding.target && <p className="finding-target"><strong>Target:</strong> {finding.target}</p>}
-          <p>{unconfirmed ? 'The saved evidence does not establish that this reading applies to the author’s own words.' : finding.explanation}</p>
-          {verified && finding.intent_evidence && <p><strong>Evidence of intent:</strong> {finding.intent_evidence}</p>}
-          {verified && finding.campaign_scope && <p className="evidence-note">{({mobilization_call: 'The passage calls for people to take part in harassment.', observed_repetition: 'The review found repeated wording.', documented_campaign: 'The cited sources document campaign activity.'})[finding.campaign_scope]}</p>}
-          <SourceRefs urls={finding.source_urls} />
-        </article>; })}
-      </details></section>}
-      {!!fact?.content_harm?.limitations.length && <section className="review-limitations" aria-label="Review limitations"><details className="limitations-details explanation-panel"><summary>{fact.claim_research?.some(check => check.status === 'concluded') ? 'Limits recorded at the original check' : 'Limits of this review'} <span>{fact.content_harm.limitations.length}</span></summary><ul>{fact.content_harm.limitations.map((limit, i) => <li key={i}>{limit}</li>)}</ul></details></section>}
-      <Engagement item={item} />
-      <details className="review-tools explanation-panel">
-        <summary>Review tools</summary>
-        {fact && <p>{fact.model}{images.length ? ` · ${fact.images_included} images assessed` : ''}</p>}
-        {(!comment || parent) && <div className="dialog-actions">{fact && <button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true, true)}><RefreshCw aria-hidden="true" size={14} />Regrade saved score</button>}<button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true)}><RefreshCw aria-hidden="true" size={14} />{fact ? 'Recheck sources' : 'Retry review'}</button></div>}
-      </details>
-    </div></SourceProvider>
+    if (!passage && section !== 'overview') showSection(section);
+    else {
+      const body = ref.current?.querySelector('.dialog-body');
+      if (body) body.scrollTop = 0;
+      closeButton.current?.focus({preventScroll: true});
+    }
+  }, [section, passage, hasFacts, hasHarm]);
 
+  const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
+    verified={attributed.has(finding)} passage={selected?.passage} />);
+  return createPortal(<dialog ref={ref} className="review-dialog" aria-labelledby="review-title" aria-describedby="review-byline"
+    onCancel={event => { event.preventDefault(); onClose(); }} onClick={dismissOnBackdrop(onClose)}>
+    <div className="dialog-grip" />
+    <header className="dialog-header"><div>
+      <h2 id="review-title">Review &amp; sources</h2>
+      <p id="review-byline">{comment ? 'Reply by ' : ''}{account ? '@' + account : item.account.display_name || 'Unknown account'}
+        {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
+    </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
+    <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources}>
+      <div className={'dialog-body' + (selected ? ' scoped-review' : '')}>
+        {selected ? <>
+          <button className="text-button whole-review" type="button" onClick={() => onTarget('overview')}><ArrowLeft size={15} aria-hidden="true" />Whole review</button>
+          <SelectedPassage {...selected} showAttribution={!passage?.startsWith('text-')} />
+        </> : <>
+          {passage && <p className="small-note" role="status">This passage has changed since the link was saved. Showing the current review.</p>}
+          <section aria-label="Review at a glance"><ActualTruth post={item} entry={entry} /></section>
+          {hasFacts && <nav className="review-jumps" aria-label="Review sections">
+            <button type="button" aria-label={'Claims and sources, ' + claimCount} onClick={() => showSection('facts')}>Claims <span>{claimCount}</span></button>
+            {harm && <button type="button" aria-label={scored ? 'Score breakdown' : 'Assessment limits'} onClick={() => showSection('harm')}>{scored ? 'Harm score' : 'Assessment limits'}</button>}
+          </nav>}
+        </>}
+        {fact && review && (!selected || indices.length > 0) && <section id="review-facts" className="fact-detail" aria-label="Detailed fact check" tabIndex={-1}>
+          {!selected && <div className="section-label"><BookOpen aria-hidden="true" size={16} /><h3>Fact check</h3>{claimCount > 1 && <ClaimTally entry={entry} />}</div>}
+          {!selected && <p className="checked-date">Checked <time dateTime={fact.checked_at}>{fullDate(fact.checked_at)}</time></p>}
+          {!claimCount && <FactBadge entry={entry} {...factualityRating(item, fact)} />}
+          {indices.map(index => <ReviewedClaim key={index} item={item} fact={fact} review={review} index={index}
+            passage={selected?.passage} sharedUncertainty={sharedUncertainty} onShowOriginal={showOriginal} />)}
+        </section>}
+        {selected && findingRows}
+        <SourceList visible={selected ? Infinity : 3} />
+        {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
+          {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
+          {selected.passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
+          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks a claim the sources could not settle.</p>}
+        </details>}
+        {!selected && <>
+          {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score" tabIndex={-1}>
+            <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} />{scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>
+              {scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
+            {scored && <Meter harm={harm} large />}
+            {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful')} />}
+            {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
+              {scoreRationale && <p className="score-rationale">{scoreRationale}</p>}
+              {(scored || unresolved(entry)) && <HarmBreakdown harm={harm} entry={entry} scored={scored} />}
+              {scored && !!harm.categories.length && <div className="category-list">{harm.categories.map(category => <span key={category}>{category.replaceAll('_', ' ')}</span>)}</div>}
+            </details>}
+          </section>}
+          {!!findings.length && <section className="context-findings" aria-label="Contextual harm findings"><details className="findings-details explanation-panel">
+            <summary>Harm findings <span>{findings.length}</span></summary>{findingRows}
+          </details></section>}
+          <ReviewTargets findings={attributed} />
+          <ChristianAlignment assessment={review?.christlike} contentLevel={review?.content_harm?.level ?? fact?.content_harm.level} />
+          {rankingContext && <RankingDetails context={rankingContext} />}
+          {!!cleanText(item.content_text).trim() && <details ref={originalDetails} className="original-item"><summary>Read the original {comment ? 'comment' : 'post'}</summary>
+            <TextContent text={item.content_text} entry={entry} asQuote />
+          </details>}
+          <ReviewAttachments item={item} entry={entry} />
+          {callback && <CallbackLink callback={callback} />}
+          {!!fact?.content_harm?.limitations.length && <section className="review-limitations" aria-label="Review limitations"><details className="limitations-details explanation-panel">
+            <summary>{fact.claim_research?.some(check => check.status === 'concluded') ? 'Limits recorded at the original check' : 'Limits of this review'}</summary>
+            <ul>{fact.content_harm.limitations.map((limit, i) => <li key={i}>{limit}</li>)}</ul></details></section>}
+          {(!comment || parent) && <SecondAnalysis key={fact?.checked_at + '/' + review?.harm_composition?.graded_at} item={item} parent={parent} />}
+          <Engagement item={item} />
+          <details className="review-tools explanation-panel"><summary>Review tools</summary>
+            {fact && <p>{fact.model}{item.media_attachments.some(m => m.type === 'image') ? ' · ' + fact.images_included + ' images assessed' : ''}</p>}
+            {(!comment || parent) && <div className="dialog-actions">{fact && <button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true, true)}><RefreshCw aria-hidden="true" size={14} />Regrade saved score</button>}
+              <button className="secondary-button" disabled={busy} onClick={() => reviews.enqueue(item, parent, true)}><RefreshCw aria-hidden="true" size={14} />{fact ? 'Recheck sources' : 'Retry review'}</button></div>}
+          </details>
+        </>}
+      </div>
+    </SourceProvider></PassageOpener.Provider>
   </dialog>, document.body);
 }

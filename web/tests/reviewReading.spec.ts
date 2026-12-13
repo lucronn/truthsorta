@@ -51,6 +51,15 @@ test('a disputed claim vetoes Sorta true regardless of order, other findings, or
   expect(cardVerdict(direct, true).label).toBe('Contradicted by sources');
 });
 
+test('a completed multi-claim review summarizes supported and unresolved claims on its card', () => {
+  const fact = savedFact(['supported', 'unverifiable', 'supported', 'unverifiable']);
+  fact.verdict = 'unverifiable';
+  fact.claim_research = [1, 3].map(claim_index => ({claim_index, query: 'public records', status: 'inconclusive', sources_reviewed: 3}));
+  expect(cardVerdict(fact)).toEqual({label: '2 supported · 2 unresolved', verdict: 'unverifiable'});
+  fact.claims[0].verdict = 'disputed';
+  expect(cardVerdict(fact).verdict).toBe('disputed');
+});
+
 test('Sorta true requires a supported or mixed assertion linked to its own checked source', () => {
   const fact = savedFact(['mixed', 'supported']);
   expect(cardVerdict(fact, true)).toEqual({verdict: 'mixed', label: 'Sorta true'});
@@ -68,7 +77,7 @@ test('Sorta true requires a supported or mixed assertion linked to its own check
   }
   expect(cardVerdict(savedFact([], 'mixed')).label).toBe('No checkable claim identified');
   expect(cardVerdict(savedFact(['supported'], 'supported')).label).toBe('Supported');
-  expect(cardVerdict(savedFact(['unverifiable'])).label).toBe('Pending review');
+  expect(cardVerdict(savedFact(['unverifiable'])).label).toBe('Unresolved');
   expect(cardVerdict(savedFact(['opinion'])).label).toBe('Unverifiable opinion');
   expect(cardVerdict(savedFact(['satire'])).label).toBe('Satire');
 });

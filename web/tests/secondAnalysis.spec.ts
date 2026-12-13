@@ -133,7 +133,8 @@ test('opening a reply starts one analysis across a close and reopen, then polls 
   });
   await page.goto('/#post-410/comment-807');
   await opener(page).click();
-  await expect(page.getByRole('dialog')).toHaveAccessibleName('Comment review · @reader8');
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Review & sources')
+  await expect(page.getByRole('dialog')).toHaveAccessibleDescription(/Reply by @reader8/);
   await toggle(page).click();
   await expect.poll(() => calls.map(call => call.method)).toEqual(['GET', 'POST']);
   await expect(panel(page).getByRole('status')).toHaveText('Preparing the second analysis…');

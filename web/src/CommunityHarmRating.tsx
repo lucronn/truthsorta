@@ -31,22 +31,20 @@ export function CommunityHarmRating({itemID}: {itemID: string}) {
   const selected = summary?.your_rating;
   const message = error ? errors[error] : saving ? 'Saving your rating…' :
     interacted && selected ? `Your rating is ${labels[selected]}.` : '';
-  let totalLabel = error ? '' : 'Loading ratings…';
-  if (summary) totalLabel = summary.total ? countLabel(summary.total, true) : 'No ratings yet';
   return <div className="community-rating" role="group" aria-label="Community harm rating" ref={group}>
     <div className="community-rating-heading">
       <strong>Rate the harm</strong>
-      <span>{totalLabel}{selected && ` · You chose ${labels[selected]}`}</span>
+      {summary && <span>{summary.total ? countLabel(summary.total, true) : 'No ratings yet'}</span>}
     </div>
     <div className="community-rating-options">
       {ratingLevels.map(level => {
         const count = summary?.counts[level];
-        const description = [count === undefined ? '' : countLabel(count), level === 'high' ? 'Includes the most severe harm.' : ''].filter(Boolean).join('. ');
+        const description = [count ? countLabel(count) : '', level === 'high' ? 'Includes the most severe harm.' : ''].filter(Boolean).join('. ');
         return <button key={level} type="button" aria-label={labels[level]} aria-pressed={selected === level}
           aria-disabled={!!saving} aria-description={description || undefined}
           title={level === 'high' ? 'Includes the most severe harm' : undefined}
           onClick={() => { setInteracted(true); void saveRating(itemID, level); }}>
-          {labels[level]}<span aria-hidden="true">{count?.toLocaleString() ?? '–'}</span>
+          {labels[level]}{!!count && <span aria-hidden="true">{count.toLocaleString()}</span>}
         </button>;
       })}
     </div>

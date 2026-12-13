@@ -2,6 +2,27 @@
   padding: .8rem 1rem;
 }
 
+.review-dialog #review-byline { margin: .2rem 0 0; color: var(--muted); font-size: .8125rem; line-height: 1.4; }
+.review-dialog .whole-review { display: inline-flex; align-items: center; gap: .35rem; margin-block-end: .4rem; }
+.review-dialog .dialog-body > .review-sources { margin-block: .75rem 1.25rem; }
+.review-dialog .review-sources small,
+.review-dialog .claim-card-heading > span:first-child,
+.review-dialog .quote-attribution,
+.review-dialog .checked-date { font-size: .8125rem; }
+.review-dialog .scoped-review .fact-detail { margin-block-start: .6rem; }
+.review-dialog .scoped-review .claim { padding-inline: 0; border: 0; }
+.review-dialog .scoped-review .finding-card { margin-block: .8rem; }
+.review-dialog .review-jumps { gap: 1rem; margin-block: .4rem; }
+.review-dialog .review-jumps > button {
+  flex: initial;
+  min-height: 44px;
+  gap: .35rem;
+  border: 0;
+  padding-inline: .35rem;
+  color: var(--primary);
+  font-size: .875rem;
+}
+
 .review-dialog .harm-detail .detail-label h3 {
   display: inline-flex;
   align-items: center;
@@ -150,7 +171,7 @@
 .review-dialog .section-label > .fact-badge,
 .review-dialog .factuality-label .fact-badge,
 .review-dialog .claim-verdict,
-.passage-body .claim-verdict,
+.scoped-review .claim-verdict,
 .hover-preview .factuality-label .fact-badge {
   white-space: normal;
   font-size: .875rem;
@@ -175,10 +196,11 @@
 .image-transcripts .screenshot-transcript header > span { color: var(--amber); }
 @media (max-width: 760px) {
   .media-grid .image-attachment:has(.image-transcripts[open]) { grid-column: 1 / -1; }
-  .capture-card .rank-comment-header:has(> .card-ratings) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .4rem; }
-  .rank-comment-header > .card-ratings { display: contents; }
-  .rank-comment-header > .card-ratings > .rank-score-group { grid-row: 1; grid-column: 2; }
-  .rank-comment-header > .card-ratings > .card-fact-trigger { grid-column: 1 / -1; }
+  .capture-card .rank-comment-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .rank-comment-header > .card-ratings { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .75rem; }
+  .rank-comment-header .rank-score { flex: 0 1 auto; min-width: 0; padding-inline-start: 0; border: 0; text-align: start; }
+  .rank-comment-header .rank-score-value { white-space: normal; line-height: 1.25; }
+  .rank-comment-header .score-limit-help { flex: none; }
   .capture-card .rank-card-footer .post-actions { min-width: max-content; }
   .capture-card .rank-card-footer .post-actions button { flex-shrink: 0; white-space: nowrap; }
 }

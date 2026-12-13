@@ -1,12 +1,20 @@
-import type { ReviewSection } from './Assessment';
 import type { ArchiveFilter } from './types';
+
+export type ReviewSection = 'overview' | 'facts' | 'harm';
+export type PassageKey = `text-${number}` | `transcript-${number}-${number}` | `image-${number}`;
+export type ReviewTarget = ReviewSection | PassageKey;
+
+export function isPassageKey(value: string | null): value is PassageKey {
+  return !!value && /^(?:text-\d{1,9}|transcript-\d{1,5}-\d{1,9}|image-\d{1,5})$/.test(value);
+}
 
 export type ReaderPage = 'feed' | 'saved' | 'rankings' | 'recap' | 'archive';
 export type FeedView = { filter: ArchiveFilter; query: string; media: boolean };
 
-export function reviewHash(postID: string, commentID?: string, section: ReviewSection = 'overview') {
+export function reviewHash(postID: string, commentID?: string, target: ReviewTarget = 'overview') {
   const comment = commentID ? `/comment-${encodeURIComponent(commentID)}` : '';
-  return `#post-${encodeURIComponent(postID)}${comment}?review=${section}`;
+  const query = isPassageKey(target) ? `review=overview&passage=${target}` : `review=${target}`;
+  return `#post-${encodeURIComponent(postID)}${comment}?${query}`;
 }
 
 export function reviewUrl(postID: string, commentID?: string) {
@@ -24,12 +32,13 @@ export function readerRoute(hash: string) {
   const target = params.get('review');
   const section: ReviewSection | undefined = archive && target ?
     target === 'harm' || target === 'facts' ? target : 'overview' : undefined;
+  const passage = params.get('passage');
   const filter = params.get('filter');
   const view: FeedView = {
     filter: filter === 'reviewed' || filter === 'high_harm' ? filter : 'claims',
     query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media',
   };
-  return {page, postID: archive?.[1], commentID: archive?.[2], section, view};
+  return {page, postID: archive?.[1], commentID: archive?.[2], section, passage: section && isPassageKey(passage) ? passage : undefined, view};
 }
 
 export function listHash(page: 'feed' | 'saved', view: FeedView) {
