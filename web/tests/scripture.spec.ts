@@ -57,7 +57,10 @@ test('a mixed card follows the reviewed dominant act and a neutral card keeps it
   await expect(teaching.getByRole('link', {name: 'Luke 3:11'})).toHaveAttribute('href', 'https://ebible.org/eng-web/LUK03.htm#V11');
   await expect(second.getByTestId('ranked-teaching')).toHaveCount(0);
   await second.getByRole('button', {name: 'Review & sources'}).click();
-  await expect(page.getByRole('dialog').getByTestId('christian-alignment')).toContainText('No clear comparison');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('christian-alignment')).toBeHidden();
+  await dialog.locator('.review-appendix > summary').click();
+  await expect(dialog.getByTestId('christian-alignment')).toContainText('No clear comparison');
 });
 
 test('only a verified verse can appear on a card, including a compatible saved fallback', async ({page}) => {
@@ -94,9 +97,12 @@ test('only a verified verse can appear on a card, including a compatible saved f
   await expect(supported).not.toContainText(observation.application);
   await expect(supported).not.toContainText(observation.scripture.teaching);
   await unsupported.getByRole('button', {name: 'Review & sources'}).click();
-  const full = page.getByRole('dialog').getByTestId('christian-alignment');
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('.review-appendix > summary').click();
+  const full = dialog.getByTestId('christian-alignment');
   await full.locator('summary').click();
-  const reading = full.locator('.christian-observations > li').filter({has: page.getByRole('link', {name: observation.scripture.reference})});
+  const reading = full.locator('.christian-observations > li').filter({has: page.getByText(observation.scripture.reference, {exact:true})});
+  await expect(dialog.getByRole('region', {name: 'Sources', exact:true}).getByRole('link', {name: observation.scripture.reference})).toHaveAttribute('href', observation.scripture.url);
   await expect(reading.getByText(observation.application, {exact: true})).toBeVisible();
   await expect(reading.getByText('Teaching summary · ' + observation.scripture.teaching)).toBeVisible();
   await expect(reading.locator('q, .christian-verse-text')).toHaveCount(0);
@@ -129,8 +135,10 @@ test('the compact card and expanded teaching lead with the same contextual readi
   await expect(reading.getByRole('heading')).toHaveText('Giving a source a meaning it does not support');
   await expect(reading.getByText('World English Bible Classic')).toBeVisible();
   await expect(reading.locator('.christian-evidence blockquote')).toHaveText('The agency withdrew its climate science.');
-  await reading.getByRole('button', {name: /Source \d+:/}).click();
-  const cited = page.getByRole('dialog').locator('a:focus');
+  const list = page.getByRole('dialog').getByRole('region', {name: 'Sources', exact:true});
+  const cited = list.getByRole('link', {name: 'example.org', exact:true});
   await expect(cited).toHaveAttribute('href', source);
+  await expect(list.getByRole('link', {name: '1 Thessalonians 5:21'})).toHaveAttribute('href', 'https://ebible.org/eng-web/1TH05.htm#V21');
+  await cited.focus();
   await expect(cited).toBeInViewport();
 });
