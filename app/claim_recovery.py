@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
-import unicodedata
 
 from pydantic import BaseModel, Field
 
 from .archive_review import archive_images
 from .cache import cache_key
 from .card_review import content_hash, finalize_card, subject_hash, valid_final_review
+from .claim_risk import claim_identity
 from .claim_research_sources import sources_for_claims
 from .claim_research_terra import resolve_claims
 from .editorial import _post_date, _records
@@ -26,16 +26,6 @@ from .review_registry import input_key
 POLICY = "terra-claim-research-v6"
 FACTUAL = {"supported", "mixed", "disputed"}
 LIMITS = {"future_outcome", "private_intent", "missing_scope", "insufficient_record"}
-
-
-def _wording(value):
-    return " ".join(unicodedata.normalize("NFC", value).split())
-
-
-def claim_identity(body, fact, i):
-    statement = _wording(fact.claims[i].claim)
-    occurrence = sum(_wording(c.claim) == statement for c in fact.claims[:i])
-    return cache_key("observed-claim", {}, (subject_hash(body), statement, occurrence))
 
 
 def scan_candidates(store, item_ids=None):
