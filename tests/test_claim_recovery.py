@@ -90,6 +90,21 @@ def test_scan_and_identity_do_not_change_with_verdict(saved):
     assert recovery.claim_identity(body, duplicate, 0) != recovery.claim_identity(body, duplicate, 1)
 
 
+def test_completed_recovery_persists_the_updated_editorial_grade(saved):
+    from app.claim_recovery_run import Ledger, run_cohort
+    from app.review import saved_review
+    store, body, key, generation, fact = saved
+    ledger = Ledger(store.path.parent / 'claim-recovery')
+    cards = [(body, key, generation, fact, [0])]
+    ledger.sync(cards, recovery.claim_identity)
+    initial = saved_review(body.item_id, store=store).harm_composition
+    assert initial.graded_at is None and initial.claim_risks[0].editorial_label == 'unsupported'
+    run_cohort(ledger, store, cards, recovery.claim_identity,
+               lambda *args, **kwargs: {0: 'insufficient_record'}, None, None)
+    grade = saved_review(body.item_id, store=store).harm_composition
+    assert grade.graded_at is not None and grade.claim_risks[0].editorial_label == 'lie'
+
+
 def test_no_document_neither_calls_model_nor_publishes(monkeypatch, saved):
     from app import claim_research_terra
     store, body, key, generation, fact = saved

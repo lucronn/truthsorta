@@ -341,6 +341,9 @@ def run_cohort(ledger, store, candidates, identity_fn, processor, session, edito
             card = futures[future]
             outcomes, delay, code, selected = future.result()
             ledger.finish(selected, outcomes if isinstance(outcomes, dict) else {}, delay, code)
+            if store is not None and selected:
+                from .review import persist_published_grade
+                persist_published_grade(store, card[0])
     return len(cards)
 
 
