@@ -59,6 +59,7 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const pending = replies.filter(({review}) => !completedReview(review?.result) && (!review || review.status === 'queued' || review.status === 'checking')).length;
   const unavailable = replies.length - reviewed - pending;
   const complete = !!thread && replies.length > 0 && reviewed === replies.length;
+  const progress = replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies.';
   return <article className="post-card" data-testid="post-card" id={`post-${post.id}`} tabIndex={-1}>
     <div className="post-body capture-card ranked-comment-card">
       <header className="rank-comment-header">
@@ -78,8 +79,10 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
       </CardReview>
     </div>
     {open && <section id={threadID} className="thread" aria-label="Comments" data-testid="thread">
-      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Comments with identified harm <span>{harmful.length}</span></> : 'Comment reviews'}</h3>
-        {thread && <p role="status">{replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies in this sample.'}{unavailable > 0 && ` · ${unavailable} unavailable`}</p>}
+      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Flagged replies <span>{harmful.length}</span></> : 'Replies'}</h3>
+        {thread && <p role="status" className={complete ? 'visually-hidden' : undefined}>
+          {complete ? 'Reply reviews complete.' : progress}{unavailable > 0 && ` · ${unavailable} unavailable`}
+        </p>}
       </div><button className="icon-button" onClick={() => {
         setOpen(false);
         threadToggle.current?.focus();
@@ -89,6 +92,7 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
       {thread && <>
         <details className="thread-coverage">
           <summary>First 100 replies · Highest harm first</summary>
+          {complete && <p>{progress}</p>}
           {post.replies_count != null && <p>{post.replies_count.toLocaleString()} {post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social</p>}
           <p>{thread.comments_fetched} retrieved · {thread.comments_skipped} routine replies skipped · {hidden} without identified harm</p>
         </details>
@@ -394,7 +398,9 @@ function About({ onClose }: { onClose: () => void }) {
       <i aria-hidden="true" style={{backgroundColor: severityInk(level)}} /><strong>{label}</strong><span>{range}</span>
     </li>)}</ul>
     <details className="about-section"><summary>Score calculation</summary>
-      <p>The score combines harm in the text or images with the risk from misleading claims. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matching passages and related harm can raise these values. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
+      <p>The score combines harm in the text or images with factuality risk. Cited disputes start at 20 points and mixed claims at 10. Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.</p>
+      <p>TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
+      <p>Public stakes, matching passages and related harm can raise the score. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
       <p>Presidential authority adds 50% for potential reach. Actual exposure is unknown. The total is capped at 100. Partial scores count only documented harm.</p>
     </details>
     <details className="about-section"><summary>Sources and replies</summary>

@@ -389,7 +389,7 @@ comprehensive investigation of a network. `scripts/eval-contextual-harm.py` prov
 an opt-in semantic evaluation; mocked validation tests do not establish model
 precision or recall.
 
-The **impact-v3** regrade uses saved evidence without model, search, or image
+The **impact-v5** regrade uses saved evidence without model, search, or image
 analysis calls. Cited disputes start at 20 points and mixed claims at 10. Public
 stakes add five, matched passages from distinct source hosts add up to four, and an identified
 claim-linked harm finding can add three. One claim contributes at most 30,
@@ -397,26 +397,34 @@ with incidental errors capped at five. Exact duplicates count once. The
 strongest contribution comes first, with each successive one at half the
 preceding weight. The final total rounds once and stays within 60.
 
-A post attributed to the President receives a separate **50% influence adjustment**
-on identified content plus information risk, representing institutional authority
-and potential national/global amplification. Actual exposure is unknown, not an
-invented view count. The first-party author/date prefix must identify
-`@realDonaldTrump` during the documented presidential periods; a comment never
-inherits the parent author's office. This is supplied attribution, not independent
-authentication of arbitrary `/review` text. The current role profile is checked
-through **2026-11-26**; later dates remain unconfirmed until that profile is updated.
-Zero identified risk receives no adjustment. Four ordinary mixed claims with no bonuses and zero direct content harm score 19 + 10 = **29** for an eligible presidential post.
+Each unsupported assertion has its own `claim_risks` entry, even when an
+identical assertion already contributed to the total. It starts at 5 points,
+or 10 after an inconclusive check of one or more sources. An attributed
+presidential assertion still unsupported after completed research starts at 20
+and carries the TruthSorta rating **Lie (editorial)**. This is an editorial
+judgement about the record. The source verdict stays `unverifiable` and
+`evidence_status` stays `gaps`. Intent requires separate evidence.
 
-Unverified claims add **no falsehood penalty**. They and explicit incomplete
-coverage produce an `evidence_status=gaps` result. At zero identified points the UI
-shows **Risk unresolved**, not minimal harm. At a positive score it identifies the
-unresolved evidence alongside the known risks. This regrade cannot infer deceptive
-intent, resolve conflicting sources, assess new claims or discover new campaigns.
-Critical severity requires an already-critical content assessment (70+); otherwise
-the derived score is capped at **69**. This prevents claim quantity and office alone
-from being presented as evidence of grave/imminent harm. New evidence of severe
-institutional or public-health consequences would need a separately authorized
-assessment. Original content risk never decreases, and the absolute cap is 100.
+When the recovery ledger is present alongside the cache, the stronger rating
+requires a matching completed `insufficient_record` decision. Predictions,
+reported or rejected quotations, baseline-only findings, incomplete research
+and comments retain the unsupported rating. Research can still update their
+evidence. Public stakes and linked harm can raise risk. Unsupported claims
+receive no citation bonus.
+
+A post attributed to @realDonaldTrump during a presidential term receives a
+**50% influence adjustment** on content plus factuality risk. The grade uses
+the supplied author and timestamp and excludes future dates. Comments use
+the reply author's context. The combined score is capped at 100.
+
+Run the offline regrade against the archive containing `item_reviews`.
+The verifier checks persisted grades against a fresh calculation, including
+research decisions and any revisions that changed during the scan.
+
+```sh
+.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3 --apply
+.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3
+```
 
 These numerical weights are transparent **application policy**, not calibrated
 probabilities, measured social harm or a legal incitement determination. The
@@ -466,7 +474,7 @@ zero setting. The worker favors missing reviews before optional research.
 
 The earlier contextual-harm-v2 extraction rubric uses a source-review identity including item scope, full input,
 context, images, peers, model, prompt and schema. Existing low-level content/brief
-caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v3 regrading uses a separate derived cache key. Source reviews and composed
+caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v5 regrading uses a separate derived cache key. Source reviews and composed
 scores persist without routine expiry or repeat model calls, including across
 restarts and concurrent requests. There is no bulk refresh or cache deletion.
 Explicit `use_cache=false` rechecks sources; failed rechecks preserve the previous

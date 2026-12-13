@@ -5,7 +5,7 @@ import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-rea
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment } from './ChristianAlignment';
-import { articleVerdict, claimTallies, factVerdict, hasConclusionEvidence, publicExplanation } from './claimResearch';
+import { articleVerdict, claimRiskLabel, claimTallies, factVerdict, hasConclusionEvidence, publicExplanation } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
 import type { PassageKey, ReviewSection, ReviewTarget } from './readerLinks';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
@@ -29,7 +29,7 @@ function ClaimTally({ entry }: { entry?: ReviewEntry }) {
   const fact = entry?.result?.fact_check;
   if (!fact) return null;
   const contributions = entry?.result?.harm_composition?.contributions || [];
-  return <span className="claim-tally" role="group" aria-label="Claim verdict summary">{claimTallies(fact).map(({indices, label, verdict}) => {
+  return <span className="claim-tally" role="group" aria-label="Claim verdict summary">{claimTallies(fact, entry?.result).map(({indices, label, verdict}) => {
     const highest = Math.max(-1, ...contributions.filter(claim => indices.includes(claim.claim_index)).map(claim => claim.base_points));
     return <span className={`verdict-${verdict}`} key={label} style={{color: factualityColor(verdict, highest < 0 ? undefined : highest)}}><b>{indices.length}</b> {label}</span>;
   })}</span>;
@@ -87,9 +87,9 @@ function HarmBreakdown({ harm, entry, scored }: { harm: Harm; entry?: ReviewEntr
     {composition.evidence_status === 'gaps' && <p className="evidence-gap"><Info aria-hidden="true" size={14} /><span><strong>Evidence gap{unresolved(entry) ? ' · Risk unresolved' : ''}.</strong> {evidenceNote || 'This calculation includes only risks supported by the available evidence.'}</span></p>}
       {influence && <p className="speaker-context"><strong>Speaker context.</strong> {composition.speaker!.potential_reach} {composition.speaker!.basis}</p>}
       {!!composition.contributions?.length && <details className="claim-calculation"><summary>How the claims contribute ({composition.contributions.length})</summary><ol>{composition.contributions.map(c => <li key={c.claim_index}>
-        Claim {c.claim_index + 1} · {c.verdict} · {c.base_points} × {c.weight} = {Number(c.weighted_points.toFixed(2))} points
+        Claim {c.claim_index + 1} · {c.verdict === 'unverifiable' ? 'unsupported' : c.verdict} · {c.base_points} × {c.weight} = {Number(c.weighted_points.toFixed(2))} points
         {c.factors && <div className="claim-factors">{claimFactors(c.factors)}</div>}
-      </li>)}</ol><p>Distinct exact-text claims only; the total rounds once. Similar claims may still overlap. These are policy weights, not calibrated probabilities.</p></details>}
+      </li>)}</ol><p>Duplicate claims count once. We round the total.</p></details>}
       {!composition.contributions?.length && composition.claim_indices?.length > 0 && <p className="claim-contribution">
         Used in the factuality adjustment: {composition.claim_indices.map(index => 'Claim ' + (index + 1)).join(', ')}.
       </p>}
@@ -140,14 +140,16 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
   const reading = reviewReading(item, review);
   const limited = reading.scoreState !== 'assessed';
   const harm = displayHarm(review, reading);
-  const rating = review?.fact_check ? factualityRating(item, review.fact_check, pravda) : undefined;
+  const rating = review?.fact_check ? factualityRating(item, review.fact_check, pravda, review) : undefined;
   const combined = review?.harm_composition?.status === 'complete';
   const contentOnly = unresolved(entry);
   const label = !harm ? 'Assessment limits' : replyScore ? (limited ? 'Reply harm · partial review' : 'Reply harm')
     : limited ? 'Harm · partial review' : contentOnly || !combined ? 'Content harm' : 'Combined harm';
   const verdictMeaning = pravda ? editorialMeaning(rating?.label) : undefined;
   const scoreDescription = harm ? `${label}, ${severityLabel[harm.level]} harm, ${harm.score} out of 100` : 'Assessment limits';
-  const limitMessage = limited ? [harm ? 'This score covers only harm the review could document.'
+  const gradedClaims = !!review?.harm_composition?.claim_risks?.length;
+  const limitMessage = limited && gradedClaims && harm ? reading.scoreLimit || 'Includes risk from unsupported claims.'
+    : limited ? [harm ? 'This score covers only harm the review could document.'
     : 'There is too little evidence to give this item a harm score.', reading?.scoreLimit].filter(Boolean).join(' ') : undefined;
   const hide = useCallback(() => { clearTimeout(timer.current); pinned.current = false; setHover(null); }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -200,7 +202,7 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
           aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
           aria-label={`${scoreDescription}.${rating ? ` Factuality: ${rating.label}.` : ''} View score and fact check`}
           onClick={modalTrigger(() => { hide(); onOpen('harm'); })}>
-          {harm ? <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]} {replyScore ? 'reply harm' : !combined || contentOnly ? 'content harm' : limited ? 'documented harm' : 'harm'}</span></span> : <span>Assessment limits</span>}
+          {harm ? <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]} {replyScore ? 'reply harm' : !combined || contentOnly ? 'content harm' : limited && !gradedClaims ? 'documented harm' : 'harm'}</span></span> : <span>Assessment limits</span>}
         </button>
         {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
           aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
@@ -256,14 +258,14 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
     : note?.kind !== 'limitation' && note?.text !== reading.scoreLimit ? note?.text : undefined;
   const attributed = new Set(groundedFindings(item, review));
   const claimCount = fact?.claims.length ?? 0;
-  const rating = fact && factualityRating(item, fact);
+  const rating = fact && factualityRating(item, fact, false, review);
   const articleRating = fact && claimCount === 1 ? {
-    label: articleVerdict(fact, 0),
+    label: claimRiskLabel(review, 0) ?? articleVerdict(fact, 0),
     verdict: hasConclusionEvidence(fact, 0) ? fact.claims[0].verdict : 'unverifiable' as const,
   } : rating;
   const verdictSummary = fact && claimCount > 1
-    ? claimTallies(fact).map(group => group.indices.length + ' ' + group.label).join(' · ') : articleRating?.label;
-  const harmTier = harm && severityLabel[harm.level] + (scoreState === 'limited' ? ' documented harm' : ' harm');
+    ? claimTallies(fact, review).map(group => group.indices.length + ' ' + group.label).join(' · ') : articleRating?.label;
+  const harmTier = harm && severityLabel[harm.level] + (scoreState === 'limited' && !review?.harm_composition?.claim_risks?.length ? ' documented harm' : ' harm');
   const indices = selected?.passage.claims.map(c => c.index) ?? fact?.claims.map((_, i) => i) ?? [];
   const findings = selected?.passage.findings ?? fact?.content_harm.findings.map((finding, index) => ({finding, index})) ?? [];
   const sourceSelection = selected ? {claims: indices, findings: findings.map(f => f.index)} : undefined;
@@ -365,7 +367,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
         <details className="review-appendix" ref={appendix} onToggle={event => setAppendixOpen(event.currentTarget.open)}>
           <summary>Review details</summary>
           {fact?.checked_at && <p className="checked-date">Checked <time dateTime={fact.checked_at}>{fullDate(fact.checked_at)}</time></p>}
-          {fact && indices.map(index => <ClaimNotes key={index} fact={fact} index={index} item={item}
+          {fact && indices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
             passage={selected?.passage} wording={excerpts[index]} sharedQuote={sharedQuotes.has(index)} />)}
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
           {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
@@ -377,7 +379,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
             <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} />{scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>
               {scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
             {scored && <Meter harm={harm} large />}
-            {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful')} />}
+            {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful', review)} />}
             {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
               {scoreRationale && <p className="score-rationale">{scoreRationale}</p>}
               {(scored || unresolved(entry)) && <HarmBreakdown harm={harm} entry={entry} scored={scored} />}

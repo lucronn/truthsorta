@@ -270,14 +270,14 @@ def review_item(body: ReviewRequest) -> ItemReview:
             if not body.image_urls and not body.regrade_only:
                 result.content_harm = score_text_heuristic(body.text).model_copy(update={"fallback_reason": exc.code})
         if result.content_harm:
-            composed = composed_harm(result.content_harm, result.fact_check, speaker_context(body))
+            composed = composed_harm(result.content_harm, result.fact_check, speaker_context(body, result.fact_check))
             result.harm = composed.harm
             result.harm_composition = composed.composition
         if result.fact_check and result.harm:
             result.has_scored_evidence = has_scored_evidence(body, result.fact_check, result.harm_composition)
             show = result.harm.score > 0 and result.has_scored_evidence
             result.disposition = "show" if show else "hide"
-            result.disposition_reason = "Identified harm or cited factuality risk." if show else "No evidenced harm identified in this review."
+            result.disposition_reason = "Identified harm or factuality risk." if show else "No evidenced harm identified in this review."
         if result.fact_check:
             if body.item_type == "post":
                 result.has_post_claim = post_has_claim(body, result.fact_check)
@@ -315,7 +315,8 @@ def lookup_saved_fact(store, body: ReviewRequest):
     return None
 
 
-def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade: bool = True, grade_store=None) -> ItemReview:
+def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade: bool = True,
+                         grade_store=None, archive_path=None) -> ItemReview:
     """Render a saved result, including aliases whose item binding is not written yet."""
     if not matches_item(body, fact):
         raise ValueError("Editorial decision belongs to a different item")
@@ -327,11 +328,12 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
     harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                      categories=content.categories, rationale=content.rationale,
                      engine="heuristic" if fact.provider == "local" else "agent", model=fact.model, cached=True)
+    speaker = speaker_context(body, fact, cache_path=grade_store.path if grade_store is not None else archive_path)
     if persist_grade or grade_store is not None:
-        composed = composed_harm(harm, fact, speaker_context(body), store=grade_store, read_only=not persist_grade)
+        composed = composed_harm(harm, fact, speaker, store=grade_store, read_only=not persist_grade)
     else:
         from .harm_composition import compose_harm
-        composed = compose_harm(harm, fact, speaker_context(body))
+        composed = compose_harm(harm, fact, speaker)
         composed.harm.cached = composed.composition.cached = True
         composed.composition.graded_at = None  # Derived on read; no persisted regrade took place.
     grounded = has_scored_evidence(body, fact, composed.composition)

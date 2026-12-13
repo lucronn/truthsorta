@@ -4,9 +4,21 @@
   min-inline-size: 0;
 }
 
+.review-bibliography > header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 0 .75rem; }
 .review-bibliography h3 { margin: 0; font-size: 1.125rem; line-height: 1.35; }
-.review-bibliography > ol { margin: .25rem 0 0; padding-inline-start: 1.5rem; }
-.review-bibliography > ol > li { padding: .15rem 0 .45rem .2rem; }
+.review-bibliography .source-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-block-size: 44px;
+  color: var(--link);
+  font-size: .8125rem;
+}
+.review-bibliography .source-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.review-bibliography .source-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.review-bibliography > ul { margin: .25rem 0 0; padding: 0; list-style: none; }
+.review-bibliography > ul > li { padding-block-end: .25rem; }
+.review-bibliography .source-citation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .45rem; }
 .review-bibliography .source-document {
   display: inline-flex;
   align-items: baseline;
@@ -23,24 +35,16 @@
   text-underline-offset: .16em;
 }
 .review-bibliography .source-document svg { flex-shrink: 0; align-self: baseline; }
-.review-bibliography .source-notes {
+.review-bibliography .source-notes,
+.review-bibliography .source-citations {
   margin: 0;
   color: var(--muted);
   font-size: .8125rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.review-bibliography .source-evidence { margin-block-start: .15rem; }
-.review-bibliography .source-evidence summary {
-  min-block-size: 44px;
-  width: fit-content;
-  max-inline-size: 100%;
-  padding-block: .65rem;
-  color: var(--ink);
-  cursor: pointer;
-  font-size: .8125rem;
-  font-weight: 550;
-}
+.review-bibliography .source-evidence { margin: .15rem 0 .65rem; }
+.review-bibliography .source-citations + figure { margin-block-start: .4rem; }
 .review-bibliography .source-evidence figure { margin: 0 0 .65rem; }
 .review-bibliography .source-evidence figcaption { margin-block-start: .25rem; color: var(--muted); font-size: .8125rem; }
 .review-bibliography .source-evidence blockquote {

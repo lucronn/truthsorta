@@ -13,8 +13,9 @@ import type { Account, FactReview, Level, Post, ReviewEntry, ScreenshotTranscrip
 export function Avatar({ account, size = '' }: { account: Account; size?: string }) {
   const [failed, setFailed] = useState(false);
   const url = safeUrl(account.avatar);
-  const name = account.display_name || account.acct || 'Reader';
-  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{name.split(/[\s._]/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}</span>}</span>;
+  const name = account.display_name?.trim() || account.acct || account.username || 'Reader';
+  const initials = name.replace(/^@/, '').split(/[\s._]+/).filter(Boolean).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{initials || '?'}</span>}</span>;
 }
 export function Verified() { return <img className="verified" width={15} height={15} src="/brand/verified.svg" alt="Verified account" />; }
 export function TextContent({ text: original, entry, hideAnnotationNotes = false, screenshot, imageNumber, asQuote }: {
@@ -114,10 +115,10 @@ export function Media({ post, entry, hideAnnotationNotes = false }: {
   function transcriptGroup(blocks: ScreenshotTranscript[], number: number, description?: string, missing = false) {
     if (!blocks.length) return null;
     return <details className="image-transcripts" open={missing || undefined}>
-      <summary>{missing ? `Reviewed image ${number} · original unavailable` : `Image ${number}`} transcript</summary>
+      <summary>Image {number} transcript{missing && ' · Original unavailable'}</summary>
       {description && <p className="attachment-description">{description}</p>}
       {blocks.map((transcript, i) => <section className="screenshot-transcript" key={i} aria-label={screenshotAttribution(transcript)}>
-        <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
+        <header><strong>{transcript.speaker || 'Speaker not visible'}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
         <TextContent text={transcript.text} entry={entry} screenshot={transcript}
           imageNumber={count > 1 ? number : undefined} hideAnnotationNotes={hideAnnotationNotes} asQuote />
       </section>)}

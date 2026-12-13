@@ -53,8 +53,8 @@ class Rankings(BaseModel):
     generated_at: str
     scope: str = "These rankings cover saved reviews. Replies come from the first 100 available in each opened Trump thread."
     methodology: dict[str, str] = Field(default_factory=lambda: {
-        "untruthful": "Factuality risk runs from 0 to 60. Cited claims earn points for the saved verdict, public stakes, matched passages and linked harm. Minor errors are capped at five per claim. Additional distinct claims count at half the preceding weight. Unverified claims add zero. Ties use combined harm, then the newest item ID.",
-        "harmful": "Posts rank by combined harm (0–100), including content, sourced factuality and the authority adjustment. Ties use higher factuality risk, then the newest post ID.",
+        "untruthful": "Factuality risk runs from 0 to 60. Each distinct claim carries half the weight of the last. Unsupported claims start at 5 points, or 10 after research. TruthSorta rates a presidential assertion still unsupported after completed research “Lie (editorial)” at 20 points. Intent remains unknown. Stakes, citations and linked harm affect the total. Ties use combined harm, then the newest item ID.",
+        "harmful": "Combined harm (0–100) includes content, factuality risk and presidential reach. Ties use higher factuality risk, then the newest post ID.",
         "commenters": "Each account enters once with its highest-scoring qualifying reply. Ties use higher factuality risk, then the newest reply ID. The Latin terms describe findings in that account’s reviewed replies.",
     })
 
@@ -147,7 +147,7 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
             continue
         try:
             fact = FactReview.model_validate_json(cached["payload"], strict=True)
-            review = compose_saved_review(body, fact, persist_grade=False)
+            review = compose_saved_review(body, fact, persist_grade=False, archive_path=store.path)
         except (ValidationError, ValueError, TypeError):
             result.coverage.excluded_reviews += 1
             continue

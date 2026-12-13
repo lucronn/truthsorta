@@ -214,7 +214,12 @@
 .latest-week .recap-week-label h3 { font-size: 1.25rem; }
 .recap-week-label > span, .recap-week-volume { margin: 0; color: var(--muted); font-size: .8125rem; }
 .recap-empty-weeks { padding-inline: var(--reader-gutter); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
-.recap-empty-weeks summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.recap-empty-weeks summary, .recap-previous-weeks > summary, .recap-more-terms > summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.recap-previous-weeks { border-block-end: 1px solid var(--line); }
+.recap-previous-weeks > summary { padding-inline: var(--reader-gutter); }
+.recap-previous-weeks > summary, .recap-more-terms > summary { color: var(--link); font-size: .875rem; }
+.recap-previous-weeks .recap-week:last-child { border-bottom: 0; }
+.recap-more-terms .recap-term-list { margin-top: 0; }
 .recap-empty-weeks ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 5px 16px; margin: 0; padding: 0 0 12px; list-style: none; }
 .recap-score { display: grid; min-width: 0; max-width: 100%; gap: 5px; color: var(--muted); font-size: .8125rem; }
 .recap-score strong { color: var(--ink); font-size: 1rem; font-variant-numeric: tabular-nums; }

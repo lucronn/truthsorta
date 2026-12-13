@@ -302,7 +302,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const right = width - padding;
   const evidenceGap = saved?.harm_composition?.evidence_status === 'gaps';
   if (harm) {
-    const harmLabel = reading?.scoreState === 'limited' ? 'Recorded harm' : 'Harm score';
+    const harmLabel = reading?.scoreState === 'limited' && !saved?.harm_composition?.claim_risks?.length ? 'Recorded harm' : 'Harm score';
     const score = `${harm.score}/100 · ${severityLabel[harm.level]}`;
     const scoreFont = `700 35px ${sans}`;
     const scoreX = right - measure(score, scoreFont);
@@ -319,7 +319,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   let y = 88;
   let ratingLabel = '';
   if (fact) {
-    const rating = factualityRating(post, fact, options.ranking === 'untruthful');
+    const rating = factualityRating(post, fact, options.ranking === 'untruthful', saved);
     const label = options.ranking === 'untruthful' && rating.label === 'Sorta true' ? 'Mixed evidence'
       : rating.label === 'no' ? 'Disputed' : rating.label;
     ratingLabel = `Factuality: ${label}`;

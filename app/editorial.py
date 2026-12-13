@@ -241,7 +241,7 @@ def _records(store: ReviewRegistry, item_id: str | None = None, *,
                     continue
                 if feed_filter == "claims" and (not fact or not post_has_claim(body, fact)):
                     continue
-                review = compose_saved_review(body, fact, persist_grade=False) if fact else None
+                review = compose_saved_review(body, fact, persist_grade=False, archive_path=store.path) if fact else None
             except (ValidationError, ValueError, TypeError):
                 review = None
             yield item, review, body

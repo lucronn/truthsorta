@@ -139,6 +139,7 @@ test('bookmarks open independently of Home media and recover saved text and revi
 test('a copied comment link opens only the exact archived reply on a fresh visit', async ({page}) => {
   const stats = await mockAPI(page);
   const item = fixtureComment(4);
+  item.account.display_name = '@READER5';
   const saved = review(item.content_text);
   const route = '/api/editorial/posts/501/comments/' + item.id;
   const requests: string[] = [];
@@ -153,9 +154,12 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   await dialog.getByRole('button', {name: 'Close review'}).click();
   const card = page.getByTestId('comment');
   await expect(card).toContainText(item.content_text);
+  await expect(card.locator('.avatar')).toHaveText('R');
+  await expect(card.getByRole('heading', {name: '@reader5', exact: true}).getByRole('link')).toHaveAttribute('href', 'https://truthsocial.com/@reader5');
+  await expect(card.getByText('@reader5', {exact: true})).toHaveCount(1);
   await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
   const more = card.getByRole('button', {name: 'More actions'});
-  const original = card.getByRole('link', {name: 'Original on Truth Social'});
+  const original = card.getByRole('link', {name: 'Original reply on Truth Social'});
   await expect(original).toBeHidden();
   await more.press('Enter');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
@@ -184,7 +188,8 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   await manualLink.press('Escape');
   await expect(more).toBeFocused();
   await expect(original).toBeHidden();
-  await expect(card.getByText('No ratings yet')).toBeVisible();
+  await expect(card.getByRole('group', {name: 'Community harm rating'})).toHaveAccessibleDescription('No ratings yet');
+  await expect(card).not.toContainText('No ratings yet');
   expect(new Set(requests)).toEqual(new Set(['GET ' + route, 'POST /api/community/ratings/lookup']));
   expect(stats.ratingLookups.flat()).toEqual([item.id]);
   expect(stats.ratingSubmissions).toHaveLength(0);
@@ -240,13 +245,13 @@ test('a long archive reads community totals only for nearby cards and batches th
   await page.setViewportSize({width: 760, height: 900});
   await page.goto('/');
   await expect(page.getByTestId('post-card')).toHaveCount(20);
-  await expect(page.getByTestId('post-card').first().getByText('No ratings yet')).toBeVisible();
+  await expect(page.getByTestId('post-card').first().getByRole('group', {name: 'Community harm rating'})).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.some(ids => ids.length > 1)).toBe(true);
   expect(stats.ratingLookups.flat().length).toBeLessThan(20);
   expect(stats.ratingLookups.flat()).not.toContain(rows[19].item.id);
   const last = page.getByTestId('post-card').last().getByRole('group', {name: 'Community harm rating'});
   await last.scrollIntoViewIfNeeded();
-  await expect(last.getByText('No ratings yet')).toBeVisible();
+  await expect(last).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.flat().filter(id => id === rows[19].item.id)).toHaveLength(1);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });
