@@ -6,14 +6,14 @@ import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { claimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
 import { ChristianAlignment } from './ChristianAlignment';
-import { cardVerdict, claimExplanation, claimTallies, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
+import { claimExplanation, claimTallies, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
 import { Engagement, RankingDetails, ReviewAttachments, ReviewTargets } from './ReviewContext';
 import { SearchDetails } from './SearchDetails';
 import { cleanText } from './text';
-import { displayHarm, findingPassage, groundedFindings, reviewedMaterial, reviewReading } from './reviewStatus';
+import { displayHarm, findingPassage, groundedFindings, factualityRating, reviewReading } from './reviewStatus';
 import './review-detail.css';
 import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import type { ArchiveCallback, FactReview, FactualityFactors, Harm, Post, RankingContext, Review, ReviewEntry, ReviewVerdict } from './types';
@@ -110,10 +110,9 @@ function HarmBreakdown({ harm, entry, scored }: { harm: Harm; entry?: ReviewEntr
   </div>;
 }
 
-function HoverPreview({ id, rect, harm, limited, entry, limitMessage, onEnter, onLeave }: {
-  id: string; rect: DOMRect; harm?: Harm | null; limited: boolean; entry?: ReviewEntry; limitMessage?: string; onEnter: () => void; onLeave: () => void;
+function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, onEnter, onLeave }: {
+  rating?: ReturnType<typeof factualityRating>; id: string; rect: DOMRect; harm?: Harm | null; limited: boolean; entry?: ReviewEntry; limitMessage?: string; onEnter: () => void; onLeave: () => void;
 }) {
-  const fact = entry?.result?.fact_check;
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 12, top: 12 });
   useLayoutEffect(() => {
@@ -129,13 +128,13 @@ function HoverPreview({ id, rect, harm, limited, entry, limitMessage, onEnter, o
     <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
       {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
     </div>
-    {!limited && fact?.claims.length ? <FactBadge entry={entry} {...cardVerdict(fact)} /> : null}
+    {rating && <FactualityLabel entry={entry} rating={rating} />}
     {limitMessage && <p className="preview-limit">{limitMessage}</p>}
   </div>, document.body);
 }
 
-export function CardScore({ item, review, onOpen }: {
-  item?: Post; review?: Review | null; onOpen: () => void;
+export function CardScore({ item, review, pravda, onOpen }: {
+  item: Post; review?: Review | null; pravda?: boolean; onOpen: () => void;
 }) {
   const entry = useMemo<ReviewEntry | undefined>(() => review ? {status: 'done', result: review} : undefined, [review]);
   const [hover, setHover] = useState<{rect: DOMRect; limits: boolean} | null>(null);
@@ -145,9 +144,10 @@ export function CardScore({ item, review, onOpen }: {
   const group = useRef<HTMLDivElement>(null);
   const pinned = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const reading = item ? reviewReading(item, review) : undefined;
-  const limited = reading ? reading.scoreState !== 'assessed' : unresolved(entry);
-  const harm = reading ? displayHarm(review, reading) : review?.harm;
+  const reading = reviewReading(item, review);
+  const limited = reading.scoreState !== 'assessed';
+  const harm = displayHarm(review, reading);
+  const rating = review?.fact_check ? factualityRating(item, review.fact_check, pravda) : undefined;
   const combined = review?.harm_composition?.status === 'complete';
   const contentOnly = unresolved(entry);
   const label = !harm ? 'Assessment limits' : limited ? 'Harm · partial review' : contentOnly || !combined ? 'Content harm' : 'Combined harm';
@@ -192,46 +192,43 @@ export function CardScore({ item, review, onOpen }: {
     }, 180);
   }
   return <>
-    <div ref={group} className="rank-score-group" onPointerLeave={leave} onBlur={leave}>
-    <button type="button" className={`rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
-      style={{color: harm ? severityInk(harm.level) : undefined}}
-      onPointerEnter={event => { if (event.pointerType === 'mouse') preview(false); }}
-      onFocus={event => { if (event.target.matches(':focus-visible')) preview(false); }}
-      aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
-      aria-label={`${scoreDescription}. View score and fact check`}
-      onClick={modalTrigger(() => { hide(); onOpen(); })}>
-      {harm && <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]}</span></span>}
-      <span>{label}</span>
-    </button>
-    {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
-      aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
-      onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}
-      onFocus={event => { if (event.target.matches(':focus-visible')) preview(true); }}
-      onClick={() => {
-        if (pinned.current) { hide(); return; }
-        clearTimeout(timer.current);
-        pinned.current = true;
-        if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
-      }}><Info size={17} aria-hidden="true" /></button>}
+    <div className="card-ratings" role="group" aria-label="Harm and factuality ratings">
+      <div ref={group} className="rank-score-group" onPointerLeave={leave} onBlur={leave}>
+        <button type="button" className={`rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
+          style={{color: harm ? severityInk(harm.level) : undefined}}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') preview(false); }}
+          onFocus={event => { if (event.target.matches(':focus-visible')) preview(false); }}
+          aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
+          aria-label={`${scoreDescription}.${rating ? ` Factuality: ${rating.label}.` : ''} View score and fact check`}
+          onClick={modalTrigger(() => { hide(); onOpen(); })}>
+          {harm && <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]}</span></span>}
+          <span>{label}</span>
+        </button>
+        {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
+          aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}
+          onFocus={event => { if (event.target.matches(':focus-visible')) preview(true); }}
+          onClick={() => {
+            if (pinned.current) { hide(); return; }
+            clearTimeout(timer.current);
+            pinned.current = true;
+            if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
+          }}><Info size={17} aria-hidden="true" /></button>}
+      </div>
+      {rating && <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}
+        aria-label={`Factuality: ${rating.label}. View fact check and sources`}>
+        <FactualityLabel entry={entry} rating={rating} />
+      </button>}
     </div>
     {limited && !hover?.limits && <span id={limitsId} hidden>{limitMessage}</span>}
-    {hover && <HoverPreview id={tooltipId} rect={hover.rect} harm={harm} limited={limited} entry={entry}
+    {hover && <HoverPreview id={tooltipId} rect={hover.rect} harm={harm} limited={limited} entry={entry} rating={rating}
       limitMessage={hover.limits ? limitMessage : undefined}
       onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}
   </>;
 }
 
-export function CardFacts({ item, entry, pravda, onOpen }: { item?: Post; entry?: ReviewEntry; pravda?: boolean; onOpen?: () => void }) {
-  const fact = entry?.result?.fact_check;
-  if (!fact) return null;
-  const unassessed = !fact.claims.length && item && !reviewedMaterial(item, fact).available;
-  const rating = unassessed ? {label: 'Unassessed', verdict: 'unverifiable' as const} : cardVerdict(fact, pravda);
-  const badge = <><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} showIcon={false} /></>;
-  if (!onOpen) return <span className="card-fact-trigger">{badge}</span>;
-  return <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(onOpen)}
-    aria-label={`Factuality: ${rating.label}. View fact check and sources`}>
-    {badge}
-  </button>;
+function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: ReturnType<typeof factualityRating> }) {
+  return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} showIcon={false} /></span>;
 }
 
 export function ReviewDialog({ item, parent, entry, rankingContext, callback, onClose }: {
@@ -284,6 +281,7 @@ export function ReviewDialog({ item, parent, entry, rankingContext, callback, on
       {harm && <section id="review-harm" className={`harm-detail level-${scored ? harm.level : 'pending'}`} aria-label="Detailed harm score">
         <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} /> {scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>{scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
         {scored && <Meter harm={harm} large />}
+        {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful')} />}
         {reading.scoreLimit && <p className="score-uncertainty">{reading.scoreLimit}</p>}
         {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
           {scoreRationale && <p className="score-rationale">{scoreRationale}</p>}

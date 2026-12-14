@@ -49,6 +49,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   expect(directory).toBe(end);
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
   expect(paints.some(row => row.text === '42/100 · Moderate')).toBe(true);
+  expect(paints.some(row => row.text === 'Factuality: Disputed')).toBe(true);
   const originalRows = paints.filter(row => row.size === 34);
   expect(originalRows.map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(originalRows.filter(row => row.text === '')).toHaveLength(paragraphs.length + 1);

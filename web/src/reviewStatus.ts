@@ -1,6 +1,6 @@
 import { anchoredEvidenceRanges, cleanText } from './text';
 import { claimQuote } from './claimQuote';
-import { citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
+import { cardVerdict, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export function completedReview(review?: Review): review is Review & {harm: Harm; fact_check: FactReview} {
@@ -195,6 +195,13 @@ export function reviewedMaterial(item: Post, fact: FactReview) {
   const words = text.replace(/https?:\/\/\S+/gi, '').replace(/^\s*(?:RT|repost)\s*:\s*/i, '').trim();
   const imagesAssessed = fact.content_harm.images_assessed && fact.images_included > 0;
   return {text, words, imagesAssessed, available: !!words || imagesAssessed};
+}
+
+export function factualityRating(item: Post, fact: FactReview, pravda = false) {
+  if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
+    return {label: 'Unassessed', verdict: 'unverifiable' as const};
+  }
+  return cardVerdict(fact, pravda);
 }
 
 export function reviewReading(item: Post, review?: Review | null): ReviewReading {

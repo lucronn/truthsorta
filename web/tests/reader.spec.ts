@@ -133,6 +133,7 @@ test('a partial grade explains its scope on request and attributes the baseline 
   if (info.project.name === 'mobile') await help.tap(); else await help.hover();
   const tooltip = page.getByRole('tooltip');
   await expect(tooltip).toContainText('42/100 · Moderate');
+  await expect(tooltip).toContainText('Factuality: Disputed');
   await expect(tooltip).toContainText('This score covers only harm the review could document.');
   await expect(tooltip).toContainText('The passage ranks costs without defining the missions being compared.');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -141,6 +142,7 @@ test('a partial grade explains its scope on request and attributes the baseline 
   await expect(tooltip).toHaveCount(0);
   await card.getByTestId('harm-meter').click();
   const detail = page.getByRole('dialog');
+  await expect(detail.getByRole('region', {name: 'Detailed harm score'})).toContainText('Factuality: Disputed');
   const summary = detail.getByTestId('actual-truth');
   await expect(summary.getByText('Baseline documented', {exact:true})).toBeVisible();
   await expect(summary.locator('.context-sources a')).toHaveText(['Fixture mission budget']);

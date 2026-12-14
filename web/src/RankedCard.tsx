@@ -12,7 +12,7 @@ export function RankedCard({ row, category, onOpen }: {
   return <article className="ranked-card capture-card ranked-comment-card" id={`ranked-item-${item.id}`} aria-label={`Rank ${rank}, ${kind} by @${acct}`} data-testid="ranked-card">
     <header className="rank-comment-header">
       <CardAuthor item={item} rank={rank} headingLevel={2} permalink={kind === 'post' ? `#post-${item.id}` : undefined} />
-      <CardScore item={item} review={review} onOpen={onOpen} />
+      <CardScore item={item} review={review} pravda={category === 'untruthful'} onOpen={onOpen} />
     </header>
     <CardOriginal item={item} entry={entry} kind={kind} />
     <CardReview item={item} entry={entry} kind={kind} parent={row.parent} rank={rank} ranking={category} onOpen={onOpen} />

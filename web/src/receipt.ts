@@ -1,6 +1,6 @@
 import { christianJudgment, leadingChristianObservation, verdictLabels } from './ChristianAlignment';
 import { screenshotAttribution } from './claimQuote';
-import { completedReview, displayHarm, factBrief, reviewReading } from './reviewStatus';
+import { completedReview, displayHarm, factBrief, factualityRating, reviewReading } from './reviewStatus';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { severityLabel, severityPalette } from './severity';
@@ -293,6 +293,12 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     }
   }
   let y = 88;
+  if (fact) {
+    const rating = factualityRating(post, fact, options.ranking === 'untruthful');
+    const label = `Factuality: ${rating.label}`;
+    put(label, metaFont, ink, right - measure(label, metaFont), y);
+    y += 32;
+  }
   if (reading && reading.scoreState !== 'assessed') {
     y = block('Limited assessment', metaFont, muted, padding, y, contentWidth, 1, 34) + 2;
   } else if (evidenceGap) {
