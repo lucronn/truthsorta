@@ -21,18 +21,18 @@ export function originalWording(fact: FactReview, index: number, item: Post) {
 
 type Wording = ReturnType<typeof originalWording>;
 
-function ClaimPassage({claim, item, wording}: {claim: string; item: Post; wording: Wording}) {
+function ClaimPassage({claim, item, wording, foldLongQuote}: {claim: string; item: Post; wording: Wording; foldLongQuote: boolean}) {
   const {quote, image} = wording;
-  if (quote.scope !== 'passage') return <div className="claim-original unmatched-claim">
-    <span className="quote-attribution">{quote.scope === 'image' ? 'Image interpretation' : 'Paraphrase'}</span>
-    <p>{claim}</p></div>;
+  if (quote.scope !== 'passage') return <p className="claim-original unmatched-claim">
+    <span className="quote-attribution">{quote.scope === 'image' ? 'Image interpretation' : 'Paraphrase'}</span>{' · '}
+    <span>{claim}</span></p>;
   const number = image && item.media_attachments.filter(media => media.type === 'image').length > 1
     ? numberedImages(item)[image.transcript.image_index] : undefined;
   const account = item.account.acct || item.account.username;
   const attribution = image ? screenshotAttribution(image.transcript, number) : account ? `Original wording · @${account}` : 'Original wording';
   const passage = <blockquote className="claim-quote" aria-label={attribution}><strong>CLAIM: </strong><span>{quote.text}</span></blockquote>;
   return <div className="claim-original">{image && <div className="quote-attribution">{attribution}</div>}
-    {quote.text.length > 650 ? <details className="long-claim"><summary>CLAIM: Read the original wording ({quote.text.length.toLocaleString()} characters)</summary>{passage}</details> : passage}
+    {foldLongQuote && quote.text.length > 240 ? <details className="long-claim"><summary>Original wording</summary>{passage}</details> : passage}
     {quote.context && <details className="claim-context explanation-panel"><summary>Preceding context</summary><blockquote>{quote.context}</blockquote></details>}
   </div>;
 }
@@ -62,8 +62,9 @@ export function SelectedPassage({passage, attribution, description, showAttribut
   </section>;
 }
 
-export function ReviewedClaim({item, fact, review, index, passage, wording, continuesQuote, sharedQuote, showVerdict, showReport}: {
-  item: Post; fact: FactReview; review: Review; index: number; passage?: Passage; wording?: Wording; continuesQuote: boolean; sharedQuote: boolean; showVerdict: boolean; showReport: boolean;
+export function ReviewedClaim({item, fact, review, index, passage, wording, continuesQuote, sharedQuote, showVerdict, showReport, foldLongQuote}: {
+  item: Post; fact: FactReview; review: Review; index: number; passage?: Passage; wording?: Wording;
+  continuesQuote: boolean; sharedQuote: boolean; showVerdict: boolean; showReport: boolean; foldLongQuote: boolean;
 }) {
   const claim = fact.claims[index];
   const research = fact.claim_research?.find(check => check.claim_index === index);
@@ -71,15 +72,29 @@ export function ReviewedClaim({item, fact, review, index, passage, wording, cont
   let explanation = briefFinding(sourcedReport(fact, index, item));
   const qualification = reportedScope(fact, index)?.qualification;
   if (qualification && !explanation.includes(qualification)) explanation = [explanation, qualification].filter(Boolean).join(' ');
+  const verdict = showVerdict && <span className={'claim-verdict verdict-' + claim.verdict}
+    style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>
+    {claimRiskLabel(review, index, false) ?? articleVerdict(fact, index)}
+  </span>;
+  const scope = (sharedQuote || passage && passage.claims.length > 1) &&
+    normalized(claim.claim) !== normalized(passage?.text || wording?.quote.text || '');
+  // A saved sentence that already attributes the claim can introduce the report directly.
+  const attributed = wording?.quote.scope === 'unmatched' && showReport && explanation && !research?.rebuttal &&
+    /^(?:Trump|Donald Trump|The (?:post|reply|comment|author|caption)) (?:says|claims|states|asserts|argues|implies|presents|alleges)\b.*[.!?]$/i.test(claim.claim);
+  const original = wording && !continuesQuote && !attributed &&
+    <ClaimPassage item={item} claim={claim.claim} wording={wording} foldLongQuote={foldLongQuote} />;
+  // When several verdicts follow, make clear which assertion each one addresses.
+  const introduceClaim = sharedQuote || !showReport || !explanation || (showVerdict && wording?.quote.scope !== 'passage');
   return <article className={'claim' + (passage ? ' passage-claim' : '')} aria-label={'Claim ' + (index + 1)}>
-    {showVerdict && <div className="claim-card-heading">
-      {(passage ? passage.claims.length : fact.claims.length) > 1 && <span>{index + 1}.</span>}
-      <span className={'claim-verdict verdict-' + claim.verdict} style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>{claimRiskLabel(review, index) ?? articleVerdict(fact, index)}</span>
-    </div>}
-    {wording && !continuesQuote && <ClaimPassage item={item} claim={claim.claim} wording={wording} />}
-    {(sharedQuote || passage && passage.claims.length > 1) && normalized(claim.claim) !== normalized(passage?.text || wording?.quote.text || '') &&
-      <p className="claim-scope"><strong>Paraphrase.</strong> {claim.claim}</p>}
-    {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : showReport && explanation && <p>{explanation}</p>}
+    {introduceClaim && original}
+    {scope && <p className="claim-scope"><span className="quote-attribution">Paraphrase</span> · {claim.claim}</p>}
+    {research?.rebuttal ? <>
+      {verdict}
+      <ContextualRebuttal report={research.rebuttal} passage={!!passage} />
+    </> : showReport && explanation ? <p>
+      {verdict && <>{verdict}. </>}{attributed && claim.claim + ' '}<span>{explanation}</span>
+    </p> : verdict}
+    {!introduceClaim && original}
   </article>;
 }
 
@@ -90,9 +105,9 @@ export function ClaimNotes({fact, review, index, item, passage, wording, sharedQ
   const research = fact.claim_research?.find(check => check.claim_index === index);
   const report = sourcedReport(fact, index, item);
   const longer = briefFinding(report) !== report;
-  const researchVerdict = claimRiskLabel(review, index) && articleVerdict(fact, index);
-  if (!paraphrase && !longer && !researchVerdict && !research?.query && !research?.scope) return null;
-  const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), researchVerdict].filter(Boolean).join(' · ');
+  const risk = claimRiskLabel(review, index);
+  if (!paraphrase && !longer && !risk && !research?.query && !research?.scope) return null;
+  const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), risk && articleVerdict(fact, index), risk].filter(Boolean).join(' · ');
   return <div className="article-claim-notes">
     {heading && <h4>{heading}</h4>}
     {paraphrase && <div className="reviewed-assertion"><strong>Paraphrase.</strong> {claim.claim}</div>}

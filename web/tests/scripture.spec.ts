@@ -128,7 +128,10 @@ test('the compact card and expanded teaching lead with the same contextual readi
   await expect(card.locator('q')).toHaveText(verse);
   await expect(card.getByRole('link', {name: '1 Thessalonians 5:21'})).toHaveAttribute('href', 'https://ebible.org/eng-web/1TH05.htm#V21');
   await first.getByTestId('harm-meter').click();
-  const details = page.getByRole('dialog').getByTestId('christian-alignment');
+  const dialog = page.getByRole('dialog');
+  const details = dialog.getByTestId('christian-alignment');
+  await expect(details).toBeHidden();
+  await dialog.getByText('Review details', {exact: true}).click();
   await expect(details.locator('summary q')).toHaveText(verse);
   await details.locator('summary').click();
   const reading = details.locator('.christian-observations > li').first();

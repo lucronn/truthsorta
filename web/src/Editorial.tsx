@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, History, Info, LoaderCircle, X } from 'lucide-react';
 import wordPolicy from '../../app/editorial_word_policy.json' with { type: 'json' };
-import { harmLevelForScore, severityInk, severityLabel } from './severity';
+import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import { reviewHash } from './readerLinks';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import type { ArchiveCallback, ArchiveStats, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
@@ -52,15 +52,15 @@ export function CallbackLink({ callback }: { callback: ArchiveCallback }) {
   </a>;
 }
 
-type Sample = {title: string; ids: string[]; section?: 'harm' | 'facts'};
+type Sample = {title: string; ids: string[]; review?: boolean};
 const Samples = createContext<{posts: Record<string, ExamplePost>; open: (sample: Sample) => void} | null>(null);
 
-function Metric({ ids, title, section, className, children }: {ids?: string[]; title: string; section?: Sample['section']; className?: string; children: ReactNode}) {
+function Metric({ ids, title, review, className, children }: {ids?: string[]; title: string; review?: boolean; className?: string; children: ReactNode}) {
   const samples = useContext(Samples);
   const available = ids?.filter(id => samples?.posts[id]);
   if (!samples || !available?.length) return <span className={className}>{children}</span>;
   return <button type="button" className={`recap-metric ${className || ''}`} aria-description={`View example posts for ${title}`}
-    aria-haspopup="dialog" onClick={modalTrigger(() => samples.open({title, section, ids: available}))}>{children}</button>;
+    aria-haspopup="dialog" onClick={modalTrigger(() => samples.open({title, review, ids: available}))}>{children}</button>;
 }
 
 function ExampleDialog({ sample, posts, onClose }: {sample: Sample; posts: Record<string, ExamplePost>; onClose: () => void}) {
@@ -71,11 +71,11 @@ function ExampleDialog({ sample, posts, onClose }: {sample: Sample; posts: Recor
       <button type="button" className="icon-button" aria-label="Close examples" onClick={onClose}><X size={20} aria-hidden="true" /></button></header>
     <ul>{sample.ids.filter(id => posts[id]).map(id => {
       const post = posts[id];
-      const archive = sample.section ? reviewHash(id, undefined, sample.section) : `#post-${id}`;
+      const archive = sample.review ? reviewHash(id) : `#post-${id}`;
       return <li key={id}><a href={post.reviewed ? archive : `https://truthsocial.com/@realDonaldTrump/posts/${id}`}
         target={post.reviewed ? undefined : '_blank'} rel={post.reviewed ? undefined : 'noreferrer'}>
         <span>{post.excerpt || `Post ${id}`}</span>
-        <small><time dateTime={post.posted_at}>{dates.format(new Date(post.posted_at))}</time> · {post.reviewed ? sample.section ? 'Archived review' : 'Archived post' : 'Original on Truth Social'}</small>
+        <small><time dateTime={post.posted_at}>{dates.format(new Date(post.posted_at))}</time> · {post.reviewed ? sample.review ? 'Archived review' : 'Archived post' : 'Original on Truth Social'}</small>
       </a></li>;
     })}</ul>
   </dialog>;
@@ -122,13 +122,13 @@ function shareLabel(fraction: number) {
   return percent.format(fraction);
 }
 
-function CountDistribution({ entries, total, label, unit, section }: {
-  entries: (PatternCount & {color?: string})[]; total: number; label: string; unit: string; section: 'harm' | 'facts';
+function CountDistribution({ entries, total, label, unit }: {
+  entries: (PatternCount & {color?: string})[]; total: number; label: string; unit: string;
 }) {
   return <ul className="recap-counts" aria-label={label}>
     {entries.map(({label, count, color, example_ids}) => {
       const fraction = count / total;
-      return <li key={label}><Metric className="recap-count-row" ids={example_ids} section={section} title={`${label} · ${count.toLocaleString()} of ${counted(total, unit)}`}>
+      return <li key={label}><Metric className="recap-count-row" ids={example_ids} review title={`${label} · ${count.toLocaleString()} of ${counted(total, unit)}`}>
         <span>{label}</span>
         <span className="recap-count-track" aria-hidden="true"><i style={{width: `${fraction * 100}%`, backgroundColor: color}} /></span>
         <strong>{count.toLocaleString()}</strong><span className="recap-share">{shareLabel(fraction)}</span>
@@ -139,7 +139,9 @@ function CountDistribution({ entries, total, label, unit, section }: {
 
 function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
   const sample = stats.samples || {};
-  const verdictCounts = claimVerdicts.map(([verdict, label]) => ({label, count: stats.claim_verdicts[verdict], example_ids: sample[verdict]}));
+  const verdictCounts = claimVerdicts.map(([verdict, label]) => ({
+    label, count: stats.claim_verdicts[verdict], color: factualityColor(verdict), example_ids: sample[verdict],
+  }));
   const claimCount = verdictCounts.reduce((sum, entry) => sum + entry.count, 0);
   const harmCounts = (Object.keys(severityLabel) as Level[]).map(level => ({
     label: severityLabel[level], count: stats.harm_levels[level], color: severityInk(level), example_ids: sample[level],
@@ -157,18 +159,18 @@ function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
       <section aria-labelledby="archive-harm-heading">
         <h3 id="archive-harm-heading">Harm scores</h3>
         {stats.scored_posts > 0 ? <>
-          {stats.median_harm != null && <p className="recap-stat-value"><Metric ids={sample.median} section="harm" title="Posts at the median harm score"><strong>{stats.median_harm.toLocaleString()}<small>/100</small></strong></Metric> median</p>}
-          <p><Metric ids={sample.scored} section="harm" title="Posts with harm scores">{counted(stats.scored_posts, 'scored post')}</Metric> of <Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()} reviewed</Metric></p>
-          <CountDistribution entries={harmCounts} total={stats.scored_posts} label="Scored posts by harm level" unit="scored post" section="harm" />
+          {stats.median_harm != null && <p className="recap-stat-value"><Metric ids={sample.median} review title="Posts at the median harm score"><strong>{stats.median_harm.toLocaleString()}<small>/100</small></strong></Metric> median</p>}
+          <CountDistribution entries={harmCounts} total={stats.scored_posts} label="Scored posts by harm level" unit="scored post" />
+          <p className="recap-post-rate"><Metric ids={sample.scored} review title="Posts with harm scores">{counted(stats.scored_posts, 'scored post')}</Metric> of <Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()} reviewed</Metric></p>
         </> : <p>No evidence-backed scores yet.</p>}
       </section>
       <section aria-labelledby="archive-claims-heading">
         <h3 id="archive-claims-heading">Factual claims</h3>
         {claimCount > 0 ? <>
-          <p className="recap-stat-value"><Metric ids={sample.claims} section="facts" title="Posts with assessed claims"><strong>{claimCount.toLocaleString()}</strong></Metric> assessed {claimCount === 1 ? 'claim' : 'claims'}</p>
-          <CountDistribution entries={verdictCounts} total={claimCount} label="Assessed claims by verdict" unit="individual claim" section="facts" />
-          {stats.posts_with_claims > 0 && <p className="recap-post-rate"><Metric ids={sample.disputed} section="facts" title="Posts with at least one disputed claim">{stats.posts_with_disputed_claims.toLocaleString()}</Metric>
-            {' of '}<Metric ids={sample.claims} section="facts" title="Posts with assessed claims">{counted(stats.posts_with_claims, 'post')} with assessed claims</Metric> had a dispute ({shareLabel(stats.posts_with_disputed_claims / stats.posts_with_claims)}).
+          <p className="recap-stat-value"><Metric ids={sample.claims} review title="Posts with assessed claims"><strong>{claimCount.toLocaleString()}</strong></Metric> assessed {claimCount === 1 ? 'claim' : 'claims'}</p>
+          <CountDistribution entries={verdictCounts} total={claimCount} label="Assessed claims by verdict" unit="individual claim" />
+          {stats.posts_with_claims > 0 && <p className="recap-post-rate"><Metric ids={sample.disputed} review title="Posts with at least one disputed claim">{stats.posts_with_disputed_claims.toLocaleString()}</Metric>
+            {' of '}<Metric ids={sample.claims} review title="Posts with assessed claims">{counted(stats.posts_with_claims, 'post')} with assessed claims</Metric> had a dispute ({shareLabel(stats.posts_with_disputed_claims / stats.posts_with_claims)}).
           </p>}
         </> : <p>No claims assessed.</p>}
       </section>
@@ -179,7 +181,7 @@ function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
 function AverageHarm({ score, period, ids }: { score: number; period: string; ids?: string[] }) {
   const level = harmLevelForScore(score);
   return <div className="recap-score">
-    <Metric ids={ids} section="harm" title={`Average harm · ${period}`}><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]}</Metric>
+    <Metric ids={ids} review title={`Average harm · ${period}`}><strong>{score.toLocaleString()}</strong>/100 average harm · {severityLabel[level]}</Metric>
     <div className="recap-meter" aria-hidden="true">
       <i style={{width: `${score}%`, backgroundColor: severityInk(level)}} />
     </div>
@@ -209,7 +211,7 @@ export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot 
         {!latest && firstDate && week.starts_on < firstDate && firstDate <= end && <span>Coverage began {dates.format(new Date(firstDate))}</span>}
         <p className="recap-week-volume">
           <Metric ids={week.samples?.observed} title={`Archived posts · ${period}`}>{counted(week.observed, 'archived post')}</Metric> · <Metric ids={week.samples?.reviewed} title={`Reviewed posts · ${period}`}>{week.reviewed.toLocaleString()} reviewed</Metric>
-          {week.scored != null && <> · <Metric ids={week.samples?.scored} section="harm" title={`Scored posts · ${period}`}>{week.scored.toLocaleString()} scored</Metric></>}
+          {week.scored != null && <> · <Metric ids={week.samples?.scored} review title={`Scored posts · ${period}`}>{week.scored.toLocaleString()} scored</Metric></>}
         </p>
       </div>
       {week.average_harm != null && <AverageHarm score={week.average_harm} period={period} ids={week.samples?.scored} />}

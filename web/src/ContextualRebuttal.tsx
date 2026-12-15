@@ -4,7 +4,11 @@ export function attributedStatement(point: ContextFinding) {
   return point.publisher + ' ' + point.verb + ' ' + point.fact.replace(/\.+$/, '') + '.';
 }
 
-export function ContextualRebuttal({ report }: { report: ContextRebuttal }) {
+export function ContextualRebuttal({ report, passage }: { report: ContextRebuttal; passage: boolean }) {
+  if (!passage) return <div className="contextual-rebuttal">
+    <p>{report.framing}{report.baseline && ' ' + attributedStatement(report.baseline)}</p>
+    {!!report.counter_context.length && <p>{report.counter_context.map(attributedStatement).join(' ')}</p>}
+  </div>;
   const points = report.baseline ? [report.baseline, ...report.counter_context] : report.counter_context;
   return <div className="contextual-rebuttal">
     <h4>Framing</h4><p>{report.framing}</p>

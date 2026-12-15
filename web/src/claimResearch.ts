@@ -6,11 +6,11 @@ function claimRisk(review: Review | undefined | null, index: number) {
   return review.harm_composition?.claim_risks?.find(r => r.claim_index === index && r.points > 0);
 }
 
-export function claimRiskLabel(review: Review | undefined | null, index: number): string | undefined {
+export function claimRiskLabel(review: Review | undefined | null, index: number, includePoints = true): string | undefined {
   const risk = claimRisk(review, index);
   if (!risk) return;
   const label = risk.editorial_label === 'lie' ? 'Lie (editorial)' : 'Unsupported';
-  return label + ' · ' + risk.points + '/30 risk';
+  return includePoints ? label + ' · ' + risk.points + '/30 risk' : label;
 }
 
 const labels: Record<ReviewVerdict, string> = {

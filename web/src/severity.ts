@@ -37,11 +37,15 @@ export function severityLevel(strength: number): Level {
   return 'none';
 }
 
+export function factualityRiskStrength(points: number, maximum: number) {
+  return severityStrength.critical * Math.max(0, Math.min(points / maximum, 1));
+}
+
 export function factualityStrength(verdict: ReviewVerdict, points?: number, maximum = 30) {
   if (verdict === 'supported') return severityStrength.none;
   if (verdict !== 'mixed' && verdict !== 'disputed') return undefined;
   return points === undefined ? severityStrength[verdict === 'disputed' ? 'high' : 'medium']
-    : .95 * Math.max(0, Math.min(points / maximum, 1));
+    : factualityRiskStrength(points, maximum);
 }
 
 export function factualityColor(verdict: ReviewVerdict, points?: number, maximum = 30) {

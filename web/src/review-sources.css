@@ -1,58 +1,58 @@
 .review-bibliography {
   border-block-start: 1px solid var(--line);
-  padding-block-start: 1rem;
+  padding-block-start: .5rem;
   min-inline-size: 0;
 }
 
 .review-bibliography > header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 0 .75rem; }
-.review-bibliography h3 { margin: 0; font-size: 1.125rem; line-height: 1.35; }
+.review-bibliography h3 { margin: 0; font-size: var(--text-body); line-height: 1.4; }
 .review-bibliography .source-toggle {
   display: inline-flex;
   align-items: center;
   gap: .25rem;
   min-block-size: 44px;
   color: var(--link);
-  font-size: .8125rem;
+  font-size: var(--text-small);
+  padding: 0;
 }
 .review-bibliography .source-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .review-bibliography .source-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.review-bibliography > ul { margin: .25rem 0 0; padding: 0; list-style: none; }
-.review-bibliography > ul > li { padding-block-end: .25rem; }
-.review-bibliography .source-citation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .45rem; }
+.review-bibliography > ul { margin: 0; padding: 0; list-style: none; }
+.review-bibliography > ul > li { padding: 0; }
+.review-bibliography .source-citation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; }
 .review-bibliography .source-document {
   display: inline-flex;
   align-items: baseline;
-  gap: .25rem;
   max-inline-size: 100%;
   min-block-size: 44px;
-  padding-block: .55rem .35rem;
+  padding-block: .625rem;
   color: var(--link);
-  font-size: .9375rem;
-  font-weight: 550;
-  line-height: 1.45;
+  font-size: var(--text-small);
+  font-weight: 600;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   text-decoration: underline;
   text-underline-offset: .16em;
 }
-.review-bibliography .source-document svg { flex-shrink: 0; align-self: baseline; }
+.review-bibliography .source-document svg { flex: none; margin-inline-start: .25rem; align-self: flex-start; margin-block-start: .2em; }
 .review-bibliography .source-notes,
 .review-bibliography .source-citations {
   margin: 0;
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: var(--text-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.review-bibliography .source-evidence { margin: .15rem 0 .65rem; }
-.review-bibliography .source-citations + figure { margin-block-start: .4rem; }
-.review-bibliography .source-evidence figure { margin: 0 0 .65rem; }
-.review-bibliography .source-evidence figcaption { margin-block-start: .25rem; color: var(--muted); font-size: .8125rem; }
+.review-bibliography .source-evidence { margin: .25rem 0 .75rem; }
+.review-bibliography .source-evidence figure { margin: .5rem 0; }
+.review-bibliography .source-evidence figcaption { margin-block-start: .25rem; color: var(--muted); font-size: var(--text-meta); }
 .review-bibliography .source-evidence blockquote {
   margin: 0;
-  padding-inline-start: .8rem;
+  padding: 0 0 0 .75rem;
   border-inline-start: 2px solid var(--line-strong);
+  background: transparent;
   color: var(--ink);
-  font-size: .9375rem;
+  font-size: var(--text-small);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -63,5 +63,5 @@
   align-items: center;
   min-block-size: 44px;
   margin-inline-end: .75rem;
-  font-size: .8125rem;
+  font-size: var(--text-small);
 }
