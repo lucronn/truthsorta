@@ -99,7 +99,13 @@ export function articleVerdict(fact: FactReview, index: number) {
     ? 'Insufficient public data' : 'Awaiting source verification';
 }
 
-export function cardVerdict(fact: FactReview, pravda = false): {label: string; verdict: ReviewVerdict} {
+export interface FactualityRating {
+  label: string;
+  verdict: ReviewVerdict;
+  isTally?: boolean;
+}
+
+export function cardVerdict(fact: FactReview, pravda = false): FactualityRating {
   const research = new Map(fact.claim_research?.map(check => [check.claim_index, check]));
   const single = fact.claims.length === 1 ? fact.claims[0] : undefined;
   if (single && !hasConclusionEvidence(fact, 0)) return {label: articleVerdict(fact, 0), verdict: 'unverifiable'};
@@ -118,7 +124,7 @@ export function cardVerdict(fact: FactReview, pravda = false): {label: string; v
     const groups = claimTallies(fact);
     const unresolved = groups.filter(group => group.verdict === 'unverifiable').reduce((sum, group) => sum + group.indices.length, 0);
     const outcomes = groups.filter(group => group.verdict !== 'unverifiable').map(group => `${group.indices.length} ${group.label}`);
-    return {verdict: 'unverifiable', label: [...outcomes, `${unresolved} unresolved`].join(' · ')};
+    return {verdict: 'unverifiable', isTally: true, label: [...outcomes, `${unresolved} unresolved`].join(' · ')};
   }
   if (label === labels.supported && fact.claims.every(claim => claim.verdict === 'supported')) {
     const scope = fact.claims.map((_, index) => reportedScope(fact, index)).find(Boolean);

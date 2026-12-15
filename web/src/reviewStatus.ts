@@ -1,7 +1,7 @@
 import { cleanText } from './text';
 import { findingPassage, rejectsImage, sentenceSegmenter as segmenter } from './passageScope';
 import { claimQuote } from './claimQuote';
-import { cardVerdict, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
+import { cardVerdict, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict, type FactualityRating } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export { findingPassage, rejectsImage };
@@ -149,7 +149,7 @@ export function reviewedMaterial(item: Post, fact: FactReview) {
   return {text, words, imagesAssessed, available: !!words || imagesAssessed};
 }
 
-export function factualityRating(item: Post, fact: FactReview, pravda = false, review?: Review | null) {
+export function factualityRating(item: Post, fact: FactReview, pravda = false, review?: Review | null): FactualityRating {
   if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
     return {label: 'Unassessed', verdict: 'unverifiable' as const};
   }
@@ -158,6 +158,7 @@ export function factualityRating(item: Post, fact: FactReview, pravda = false, r
     if (single) return {label: single, verdict: 'unverifiable' as const};
     const groups = claimTallies(fact, review);
     if (groups.length) return {
+      isTally: true,
       label: groups.map(group => group.indices.length + ' ' + group.label).join(' · '),
       verdict: groups[0].verdict,
     };
