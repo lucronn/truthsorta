@@ -35,14 +35,17 @@ test('numerical harm bands use the same plain-language tiers at every boundary',
     .toEqual(['Minimal', 'Minimal', 'Low', 'Low', 'Moderate', 'Moderate', 'High', 'High', 'Critical', 'Critical']);
 });
 
-test('saved item lookup skips new reviews and shows matched evidence passages', async ({ page }) => {
+test('saved item lookup skips new reviews and shows matched evidence passages', async ({ page }, info) => {
   const stats = await mockAPI(page, {savedReads: true});
   await page.goto('/');
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   expect(stats.savedReads).toBe(2);
   expect(stats.reviews).toHaveLength(0);
-  await page.getByTestId('harm-meter').first().click();
+  const meter = page.getByTestId('harm-meter').first();
+  if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
   const dialog = page.getByRole('dialog');
+  const score = dialog.getByRole('region', {name: 'Detailed harm score'});
+  await expect(score.getByText('Supported', {exact: true})).toBeVisible();
   const document = dialog.getByRole('region', {name: 'Sources'}).getByRole('listitem').filter({has: page.getByRole('link', {name: 'Apollo 11 — NASA'})});
   await dialog.getByRole('region', {name: 'Sources'}).getByRole('button', {name: /excerpt/i}).click();
   await expect(document.locator('blockquote')).toHaveText('The lunar landing took place on July 20, 1969.');
@@ -316,7 +319,8 @@ test('unassessed media and a documented claim with an unscored harm review have 
 
   const post = page.locator('#post-501');
   await expect(post.getByTestId('harm-meter')).toHaveText('Assessment limits');
-  await expect(post.locator('.fact-badge')).toHaveText('Supported');
+  await expect(post.getByTestId('harm-meter')).toHaveAccessibleName(/Factuality: Supported/);
+  await expect(post.getByText('Supported', {exact: true})).toHaveCount(0);
   await expect(post.getByTestId('ranked-teaching')).toContainText('Judgement: Amen');
   await expect(post.getByTestId('ranked-teaching').locator('q')).toHaveText('Test all things, and hold firmly that which is good.');
 });
@@ -471,7 +475,8 @@ test('cached assessment appears while a different review is still pending', asyn
   await page.goto('/');
   await expect(page.getByText('1 reviewed post')).toBeVisible();
   const first = page.getByTestId('post-card').first();
-  await expect(first.getByText('Supported', {exact: true})).toBeVisible();
+  await expect(first.getByTestId('harm-meter')).toHaveAccessibleName(/Factuality: Supported/);
+  await expect(first.getByText('Supported', {exact: true})).toHaveCount(0);
   await expect(page.getByTestId('post-card')).toHaveCount(1);
   await expect(page.locator('#post-500')).toHaveCount(0);
   expect(stats.reviews).toHaveLength(1);
@@ -488,6 +493,7 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
     const tooltip = page.getByRole('tooltip');
     await meter.hover();
     await expect(tooltip).toBeVisible();
+    await expect(tooltip.getByText('Supported', {exact: true})).toBeVisible();
     await expect(meter).toHaveAttribute('aria-describedby', await tooltip.getAttribute('id') as string);
     await tooltip.hover();
     await page.screenshot({ path: info.outputPath('hover.png') });
