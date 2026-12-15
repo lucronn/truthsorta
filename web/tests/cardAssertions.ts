@@ -5,10 +5,15 @@ export async function expectCardRatings(card: Locator, score: string, verdict: s
   await expect(card.getByTestId('harm-meter')).toContainText(score);
   const ratings = card.getByRole('group', {name: 'Harm and factuality ratings'});
   await expect(ratings.getByTestId('harm-meter')).toHaveAccessibleName(new RegExp(`Factuality: ${verdict}`));
-  await expect(ratings.locator('.fact-badge')).toHaveText(verdict);
-  const factuality = card.getByRole('button', {name: `Factuality: ${verdict}. View fact check and sources`});
-  await expect(factuality).toBeVisible();
-  await expect(factuality).toContainText(verdict, {useInnerText: true});
+  if (verdict === 'Supported') {
+    await expect(ratings.locator('.card-fact-trigger')).toHaveCount(0);
+    await expect(card.getByText('Supported', {exact: true})).toHaveCount(0);
+  } else {
+    await expect(ratings.locator('.fact-badge')).toHaveText(verdict);
+    const factuality = card.getByRole('button', {name: `Factuality: ${verdict}. View fact check and sources`});
+    await expect(factuality).toBeVisible();
+    await expect(factuality).toContainText(verdict, {useInnerText: true});
+  }
   const numbers = (await card.innerText()).match(/\b\d+\s*\/\s*(?:60|100)\b/g) || [];
   expect(numbers).toEqual(visibleMetrics);
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);

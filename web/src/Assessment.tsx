@@ -215,7 +215,7 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
             if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
           }}><Info size={17} aria-hidden="true" /></button>}
       </div>
-      {rating && !rating.isTally && <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('facts'))}
+      {rating && !rating.isTally && rating.label !== 'Supported' && <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('facts'))}
         aria-label={`Factuality: ${rating.label}. View fact check and sources`}
         aria-description={verdictMeaning}
         title={verdictMeaning}>
