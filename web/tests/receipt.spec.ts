@@ -78,7 +78,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   }
 });
 
-test('the Hasan example keeps each saved qualification and identifies the single publication', async ({page}) => {
+test('all card entry points open the same article with its qualifications and single publication', async ({page}) => {
   const saved = announcementReview();
   await mockAPI(page);
   await page.route(`**/api/editorial/posts/${announcement.id}`, route => route.fulfill({json: {item: announcement, review: saved}}));
@@ -89,6 +89,15 @@ test('the Hasan example keeps each saved qualification and identifies the single
   await page.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
   const article = dialog.getByTestId('actual-truth');
+  const close = dialog.getByRole('button', {name: 'Close review'});
+  const body = dialog.locator('.dialog-body');
+  async function expectArticleStart() {
+    await expect(close).toBeFocused();
+    await expect(body).toHaveJSProperty('scrollTop', 0);
+    await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
+  }
+  await expectArticleStart();
+  await expect(article.getByRole('button', {name: /Claims and sources|Score breakdown/})).toHaveCount(0);
   await expect(article).toContainText('Announcement corroborated · official change unverified', {useInnerText: true});
   const findings = article.locator('.claim');
   for (const [index, claim] of saved.fact_check!.claims.entries()) {
@@ -99,14 +108,20 @@ test('the Hasan example keeps each saved qualification and identifies the single
   await expect(sources.getByRole('listitem')).toHaveCount(1);
   await expect(sources.getByRole('link', {name: announcementSource.title})).toHaveAttribute('href', announcementSource.url);
   await expect(dialog.getByRole('link', {name: announcementSource.title})).toHaveCount(1);
+  const visibleReview = await body.innerText();
   await page.keyboard.press('Escape');
-  for (const [button, target] of [[rating, '#review-facts'], [page.getByTestId('harm-meter'), '#review-harm']] as const) {
+  for (const button of [rating, page.getByTestId('harm-meter')]) {
     await button.press('Enter');
-    await expect(dialog.locator(target)).toBeFocused();
-    await expect(dialog.locator(target)).toBeInViewport();
+    await expect(page).toHaveURL(`/#post-${announcement.id}?review=overview`);
+    await expectArticleStart();
+    await expect(body).toHaveText(visibleReview, {useInnerText: true});
     await page.keyboard.press('Escape');
     await expect(button).toBeFocused();
   }
+  await page.goto(`/#post-${announcement.id}?review=facts`);
+  await expectArticleStart();
+  await expect(body).toHaveText(visibleReview, {useInnerText: true});
+  await close.click();
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', {name: 'Share as image'}).click();
   await downloaded;

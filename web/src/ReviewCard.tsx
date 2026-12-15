@@ -5,18 +5,17 @@ import { christianJudgment, leadingChristianObservation } from './ChristianAlign
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
-import type { PassageKey } from './readerLinks';
+import type { PassageKey, ReviewTarget } from './readerLinks';
 import { shareReceipt } from './receipt';
 import { reviewUrl } from './readerLinks';
 import { completedReview } from './reviewStatus';
-import type { ReviewSection } from './Assessment';
 import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
 import './ranked-card.css';
 
-export { CardScore, type ReviewSection } from './Assessment';
+export { CardScore } from './Assessment';
 
 export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
   month: 'short', day: 'numeric', year: 'numeric',
@@ -77,11 +76,13 @@ function CardTeaching({ review }: { review: Review }) {
   const judgement = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
   if (!verse || !judgement) return null;
   return <section className="rank-teaching" aria-label="Christian teaching" data-testid="ranked-teaching">
-    <h4>White Jesus says</h4>
+    <header>
+      <h4>White Jesus says</h4>
+      <p>Judgement: {judgement.label[0] + judgement.label.slice(1).toLowerCase()}</p>
+    </header>
     <p className="rank-scripture-row"><q cite={verse.url}>{verse.quote}</q>{' '}
       <a href={verse.url} title="World English Bible Classic" target="_blank" rel="noreferrer">{verse.label}</a>
     </p>
-    <p>Judgement: {judgement.label[0] + judgement.label.slice(1).toLowerCase()}</p>
   </section>;
 }
 
@@ -91,7 +92,7 @@ type CardActionProps = {
 };
 
 export function CardReview({ entry, onOpen, children, ...card }: Omit<CardActionProps, 'review'> & {
-  entry?: ReviewEntry; onOpen: (section: ReviewSection) => void; children?: ReactNode;
+  entry?: ReviewEntry; onOpen: (target: ReviewTarget) => void; children?: ReactNode;
 }) {
   const [linksOpen, setLinksOpen] = useState(false);
   const linksID = useId();

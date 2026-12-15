@@ -160,6 +160,8 @@ test('the same post opens its own rank reason in each category and leaves it beh
   await expectCardRatings(shared, '42/100', 'Disputed');
   await expectCardTeaching(shared, 'You shall not spread a false report.', 'Exodus 23:1', 'https://ebible.org/eng-web/EXO23.htm#V1', 'Rebuke');
   await shared.getByTestId('harm-meter').click();
+  await expect(reason).toBeHidden();
+  await detail.getByText('Review details', {exact: true}).click();
   await expect(reason).toContainText('#2 · Harmful posts');
   await expect(reason).not.toContainText(samePost.review.fact_check!.content_harm.rationale);
   await expect(reason).not.toContainText(samePost.review.fact_check!.explanation);
@@ -233,7 +235,11 @@ test('top20 is read only and supports categories, avatars and review details', a
   await page.getByRole('button', {name: 'Close review'}).click();
   await expect(reviewButton).toBeFocused();
   await card.getByTestId('harm-meter').click();
-  await expect(page.getByRole('dialog').locator('.score-details')).toHaveAttribute('open');
+  const reopened = page.getByRole('dialog');
+  await expect(reopened.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await expect(reopened.getByTestId('actual-truth')).toBeInViewport();
+  await expect(reopened.locator('.review-appendix')).not.toHaveAttribute('open');
+  await expect(score).not.toHaveAttribute('open');
   await page.getByRole('button', {name: 'Close review'}).click();
   await page.getByRole('button', {name: 'Refresh saved rankings'}).click();
   await expect.poll(() => reads).toEqual([null, 'true']);
@@ -621,7 +627,7 @@ test('Pravda shows Sorta true for a sourced mixed claim with no disputes and pre
   await expectCardRatings(card, '32/100', 'Sorta true', ['14/60', '32/100']);
   const factuality = card.getByRole('button', {name: 'Factuality: Sorta true. View fact check and sources'});
   await factuality.press('Enter');
-  await expect(page.getByRole('dialog').locator('#review-facts')).toBeFocused();
+  await expect(page.getByRole('dialog').getByRole('button', {name: 'Close review'})).toBeFocused();
   await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   await expect(page.getByRole('dialog').getByRole('region', {name: 'Why it ranked'})).toContainText('14/60 factuality risk');
   await expect(page.getByRole('dialog').getByTestId('actual-truth').locator('.article-verdict')).toHaveText('Mixed evidence');
@@ -647,7 +653,7 @@ test('a disputed claim overrides a mixed saved summary in Pravda, its review and
   await expect(rating.locator('.fact-badge')).toHaveClass(/verdict-disputed/);
   await rating.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('#review-facts')).toBeFocused();
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
   const claims = dialog.locator('#review-facts');
   await expect(claims.locator('.claim-verdict:visible')).toHaveText(['Disputed', 'Mixed evidence']);
   await claims.getByText('1 more claim', {exact: true}).press('Enter');

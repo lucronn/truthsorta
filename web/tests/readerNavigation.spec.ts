@@ -149,8 +149,10 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAccessibleDescription(/Reply by @reader5/);
-  await expect(dialog.locator('.review-appendix')).toHaveAttribute('open');
-  await expect(dialog.locator('#review-harm')).toBeFocused();
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await expect(dialog.getByTestId('actual-truth')).toBeInViewport();
+  await expect(dialog.locator('.dialog-body')).toHaveJSProperty('scrollTop', 0);
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await dialog.getByRole('button', {name: 'Close review'}).click();
   const card = page.getByTestId('comment');
   await expect(card).toContainText(item.content_text);

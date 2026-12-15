@@ -44,7 +44,14 @@ test('claim counts appear in the score preview and review instead of a second ca
     await expect(page.getByRole('tooltip')).toContainText(tally);
     await meter.click();
   }
-  await expect(page.getByRole('region', {name: 'Detailed harm score'})).toContainText(tally);
+  const dialog = page.getByRole('dialog', {name: 'Review & sources'});
+  await expect(dialog.locator('.article-verdict')).toHaveAccessibleName(tally);
+  await expect(dialog.locator('.claim-tally')).toBeHidden();
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
+  await dialog.getByText('Review details', {exact: true}).click();
+  const counts = dialog.getByRole('group', {name: 'Claim verdict summary'});
+  await expect(counts.locator(':scope > span')).toHaveText(tally.split(' · '));
+  await expect(dialog.getByRole('region', {name: 'Detailed harm score'})).not.toContainText('Factuality: ' + tally);
 });
 
 test('a single editorial rating appears once in the article and preserves the research outcome', async ({page}) => {
@@ -62,11 +69,13 @@ test('a single editorial rating appears once in the article and preserves the re
   await page.goto('/#post-' + item.id + '?review=overview');
   const dialog = page.getByRole('dialog', {name: 'Review & sources'});
   const article = dialog.locator('.review-article');
-  await expect(article.getByText('Lie (editorial) · 20/30 risk', {exact: true})).toHaveCount(1);
+  await expect(article.getByText('Lie (editorial)', {exact: true})).toHaveCount(1);
+  await expect(article).not.toContainText('20/30 risk');
   await expect(article).toContainText('48/100 · High harm');
   await expect(article).toContainText('The county records give no opening date.');
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await dialog.getByText('Review details', {exact: true}).click();
   await expect(dialog.locator('.article-claim-notes')).toContainText('Insufficient public data');
+  await expect(dialog.locator('.article-claim-notes')).toContainText('20/30 risk');
   expect(await dialog.locator('.dialog-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

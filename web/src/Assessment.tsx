@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { quoteAlreadyShown, ReviewLead } from './ActualTruth';
+import { quoteAlreadyShown, ReviewContext } from './ActualTruth';
 import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment } from './ChristianAlignment';
 import { articleVerdict, claimRiskLabel, claimTallies, factVerdict, hasConclusionEvidence, publicExplanation } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
-import type { PassageKey, ReviewSection, ReviewTarget } from './readerLinks';
+import type { PassageKey, ReviewTarget } from './readerLinks';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
@@ -18,11 +18,10 @@ import { scripturePassage } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { displayHarm, factBrief, groundedFindings, factualityRating, reviewReading } from './reviewStatus';
 import './review-detail.css';
-import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
+import { factualityColor, factualityRiskStrength, harmLevelForScore, severityInk, severityLabel, severityLevel } from './severity';
 import type { ArchiveCallback, FactualityFactors, Harm, Post, RankingContext, Review, ReviewEntry, ReviewVerdict, Source } from './types';
 const fullDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const unresolved = (entry?: ReviewEntry) => entry?.result?.harm_composition?.evidence_status === 'gaps' && entry.result.harm?.score === 0;
-export type { ReviewSection } from './readerLinks';
 const initialClaims = 2;
 
 function ClaimTally({ entry }: { entry?: ReviewEntry }) {
@@ -127,7 +126,7 @@ function editorialMeaning(label?: string) {
 
 export function CardScore({ item, review, pravda, factualityPoints, replyScore, onOpen }: {
   item: Post; review?: Review | null; pravda?: boolean; factualityPoints?: number; replyScore?: boolean;
-  onOpen: (section: ReviewSection) => void;
+  onOpen: (target: ReviewTarget) => void;
 }) {
   const entry = useMemo<ReviewEntry | undefined>(() => review ? {status: 'done', result: review} : undefined, [review]);
   const [hover, setHover] = useState<{rect: DOMRect; limits: boolean} | null>(null);
@@ -191,8 +190,10 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
   return <>
     <div className={'card-ratings' + (factualityPoints != null ? ' ranked-by-factuality' : '')} role="group" aria-label="Harm and factuality ratings">
       {factualityPoints != null && <button type="button" className="rank-factuality-risk" aria-haspopup="dialog"
-        aria-label={`Factuality risk ${factualityPoints} out of 60. View claims and sources`} onClick={modalTrigger(() => onOpen('facts'))}>
-        <span>Factuality risk</span> <strong>{factualityPoints}<small>/60</small></strong>
+        aria-label={`Factuality risk ${factualityPoints} out of 60. View claims and sources`} onClick={modalTrigger(() => onOpen('overview'))}>
+        <span>Factuality risk</span> <strong style={{color: severityInk(severityLevel(factualityRiskStrength(factualityPoints, 60)))}}>
+          {factualityPoints}<small>/60</small>
+        </strong>
       </button>}
       <div ref={group} className="rank-score-group" onPointerLeave={leave} onBlur={leave}>
         <button type="button" className={`rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
@@ -201,7 +202,7 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
           onFocus={event => { if (event.target.matches(':focus-visible')) preview(false); }}
           aria-haspopup="dialog" aria-describedby={hover && !hover.limits ? scoreId : undefined}
           aria-label={`${scoreDescription}.${rating ? ` Factuality: ${rating.label}.` : ''} View score and fact check`}
-          onClick={modalTrigger(() => { hide(); onOpen('harm'); })}>
+          onClick={modalTrigger(() => { hide(); onOpen('overview'); })}>
           {harm ? <span className="rank-score-value"><strong>{harm.score}</strong><small>/100</small><span className="rank-score-tier"> · {severityLabel[harm.level]} {replyScore ? 'reply harm' : !combined || contentOnly ? 'content harm' : limited && !gradedClaims ? 'documented harm' : 'harm'}</span></span> : <span>Assessment limits</span>}
         </button>
         {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
@@ -215,7 +216,7 @@ export function CardScore({ item, review, pravda, factualityPoints, replyScore, 
             if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
           }}><Info size={17} aria-hidden="true" /></button>}
       </div>
-      {rating && !rating.isTally && rating.label !== 'Supported' && <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('facts'))}
+      {rating && !rating.isTally && rating.label !== 'Supported' && <button type="button" className="fact-trigger card-fact-trigger" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}
         aria-label={`Factuality: ${rating.label}. View fact check and sources`}
         aria-description={verdictMeaning}
         title={verdictMeaning}>
@@ -235,14 +236,12 @@ function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: Retur
   return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} label={label} showIcon={false} /></span>;
 }
 
-export function ReviewDialog({item, parent, entry, rankingContext, callback, section = 'overview', passage, onTarget, onClose}: {
+export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, onTarget, onClose}: {
   item: Post; parent?: Post; entry?: ReviewEntry; rankingContext?: RankingContext; callback?: ArchiveCallback;
-  section?: ReviewSection; passage?: PassageKey; onTarget: (target: ReviewTarget) => void; onClose: () => void;
+  passage?: PassageKey; onTarget: (target: ReviewTarget) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const scoreDetails = useRef<HTMLDetailsElement>(null);
-  const appendix = useRef<HTMLDetailsElement>(null);
   const [appendixOpen, setAppendixOpen] = useState(false);
   const [secondSources, setSecondSources] = useState<Source[]>([]);
   const comment = !!parent || rankingContext?.category === 'commenters';
@@ -260,7 +259,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
   const claimCount = fact?.claims.length ?? 0;
   const rating = fact && factualityRating(item, fact, false, review);
   const articleRating = fact && claimCount === 1 ? {
-    label: claimRiskLabel(review, 0) ?? articleVerdict(fact, 0),
+    label: claimRiskLabel(review, 0, false) ?? articleVerdict(fact, 0),
     verdict: hasConclusionEvidence(fact, 0) ? fact.claims[0].verdict : 'unverifiable' as const,
   } : rating;
   const verdictSummary = fact && claimCount > 1
@@ -282,27 +281,13 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
   }
   const account = item.account.acct || item.account.username;
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
-  function showSection(target: 'facts' | 'harm') {
-    if (target === 'harm') {
-      if (appendix.current) appendix.current.open = true;
-      if (scoreDetails.current) scoreDetails.current.open = true;
-    }
-    const panel = ref.current?.querySelector<HTMLElement>('#review-' + target);
-    panel?.focus({preventScroll: true});
-    panel?.scrollIntoView({block: 'start'});
-  }
   useModal(ref);
-  const hasFacts = !!fact;
-  const hasHarm = !!harm;
   useLayoutEffect(() => {
-    if (appendix.current) appendix.current.open = !passage && section === 'harm';
-    if (!passage && section !== 'overview') showSection(section);
-    else {
-      const body = ref.current?.querySelector('.dialog-body');
-      if (body) body.scrollTop = 0;
-      closeButton.current?.focus({preventScroll: true});
-    }
-  }, [section, passage, hasFacts, hasHarm]);
+    setAppendixOpen(false);
+    const body = ref.current?.querySelector('.dialog-body');
+    if (body) body.scrollTop = 0;
+    closeButton.current?.focus({preventScroll: true});
+  }, [passage]);
 
   const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
     verified={attributed.has(finding)} passage={selected?.passage} />);
@@ -327,7 +312,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
     seenReports.add(key);
     return <ReviewedClaim key={index} item={item} fact={fact} review={review} index={index}
       passage={selected?.passage} wording={excerpts[index]} continuesQuote={continuesQuote} sharedQuote={sharedQuote}
-      showVerdict={!!selected || claimCount > 1} showReport={showReport} />;
+      showVerdict={!!selected || claimCount > 1} showReport={showReport} foldLongQuote={position < initialClaims} />;
   }) : [];
   return createPortal(<dialog ref={ref} className="review-dialog" aria-labelledby="review-title" aria-describedby="review-byline"
     onCancel={event => { event.preventDefault(); onClose(); }} onClick={dismissOnBackdrop(onClose)}>
@@ -338,35 +323,36 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
         {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
     </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
     <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources} originalItem={item}>
-      <div className={'dialog-body' + (selected ? ' scoped-review' : '')}>
+      <div key={passage ?? 'overview'} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
         {selected && <button className="text-button whole-review" type="button" onClick={() => onTarget('overview')}><ArrowLeft size={15} aria-hidden="true" />Whole review</button>}
         {passage && !selected && <p className="small-note" role="status">This passage has changed since the link was saved. Showing the current review.</p>}
         <article className="review-article" aria-label={selected ? 'Passage review' : 'The Actual Truth'} data-testid={selected ? undefined : 'actual-truth'}>
           {!selected && <div className="article-ratings">
-            {articleRating && <button type="button" className="article-verdict" aria-label={'Claims and sources, ' + claimCount + '. ' + verdictSummary} onClick={() => showSection('facts')}>
-              {claimCount > 1 ? <ClaimTally entry={entry} /> : <FactBadge entry={entry} {...articleRating} showIcon={false} />}
-            </button>}
-            {harm && <button type="button" className="article-harm" aria-label={scored ? 'Score breakdown' : 'Assessment limits'} onClick={() => showSection('harm')}
-              aria-description={scored ? harm.score + ' out of 100 · ' + harmTier : reading.scoreLimit}
-              style={scored ? {color: severityInk(harm.level)} : undefined}>{scored ? <><strong>{harm.score}/100</strong> · {harmTier}</> : 'Assessment limits'}</button>}
+            {articleRating && <span className="article-verdict" role="group" aria-label={verdictSummary}>
+              {claimCount > 1 ? `${claimCount} claims` : <FactBadge entry={entry} {...articleRating} showIcon={false} />}
+            </span>}
+            {harm && <span className="article-harm" style={scored ? {color: severityInk(harm.level)} : undefined}>
+              {scored ? <><strong>{harm.score}/100</strong> · {harmTier}</> : 'Assessment limits'}
+            </span>}
           </div>}
           {selected && <SelectedPassage {...selected} showAttribution={!passage?.startsWith('text-')} />}
-          <section id="review-facts" aria-label="Detailed fact check" tabIndex={-1}>
-            {!selected && <ReviewLead reading={reading} fact={fact} waiting={busy}
+          <section id="review-facts" aria-label="Detailed fact check">
+            {claimRows.slice(0, initialClaims)}
+            {!selected && <ReviewContext reading={reading} fact={fact} waiting={busy}
               quoteInArticle={quoteAlreadyShown(note?.quote, articleOrder.slice(0, initialClaims).flatMap(index => {
                 const quote = excerpts[index]?.quote;
-                return quote?.scope === 'passage' && quote.text.length <= 650 ? [quote.text] : [];
+                return quote?.scope === 'passage' ? [quote.text] : [];
               }))} />}
-            {claimRows.slice(0, initialClaims)}
-            {claimRows.length > initialClaims && <details className="more-claims" key={item.id + '/' + (passage ?? '')}>
+            {claimRows.length > initialClaims && <details className="more-claims">
               <summary>{claimRows.length - initialClaims} more {claimRows.length - initialClaims === 1 ? 'claim' : 'claims'}</summary>{claimRows.slice(initialClaims)}
             </details>}
           </section>
           {selected && findingRows}
         </article>
-        <details className="review-appendix" ref={appendix} onToggle={event => setAppendixOpen(event.currentTarget.open)}>
+        <details className="review-appendix" onToggle={event => setAppendixOpen(event.currentTarget.open)}>
           <summary>Review details</summary>
           {fact?.checked_at && <p className="checked-date">Checked <time dateTime={fact.checked_at}>{fullDate(fact.checked_at)}</time></p>}
+          {!selected && claimCount > 1 && <ClaimTally entry={entry} />}
           {fact && indices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
             passage={selected?.passage} wording={excerpts[index]} sharedQuote={sharedQuotes.has(index)} />)}
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
@@ -375,12 +361,11 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, sec
           {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks a claim the sources could not settle.</p>}
         </details>}
         {!selected && <>
-          {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score" tabIndex={-1}>
+          {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score">
             <div className="detail-label"><h3><ShieldCheck aria-hidden="true" size={17} />{scored ? (scoreState === 'limited' ? 'Harm · partial review' : 'Harm score') : 'Assessment limits'}</h3>
               {scored && <span className="detail-score" style={{color: severityInk(harm.level)}}>{harm.score}<small> / 100 · {severityLabel[harm.level]}</small></span>}</div>
             {scored && <Meter harm={harm} large />}
-            {fact && <FactualityLabel entry={entry} rating={factualityRating(item, fact, rankingContext?.category === 'untruthful', review)} />}
-            {(scoreRationale || scored || unresolved(entry)) && <details ref={scoreDetails} className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
+            {(scoreRationale || scored || unresolved(entry)) && <details className="score-details explanation-panel"><summary>{scored ? 'Score calculation' : 'What was assessed'}</summary>
               {scoreRationale && <p className="score-rationale">{scoreRationale}</p>}
               {(scored || unresolved(entry)) && <HarmBreakdown harm={harm} entry={entry} scored={scored} />}
               {scored && !!harm.categories.length && <div className="category-list">{harm.categories.map(category => <span key={category}>{category.replaceAll('_', ' ')}</span>)}</div>}

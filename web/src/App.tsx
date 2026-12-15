@@ -9,7 +9,7 @@ import { CardAuthor, CardOriginal, CardReview, CardScore } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
-import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewSection, type ReviewTarget } from './readerLinks';
+import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewTarget } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
 import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
@@ -143,7 +143,7 @@ function PageLinks({ page, visits, bookmarks, mobile = false }: {
   });
 }
 
-type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; section?: ReviewSection; passage?: PassageKey};
+type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; passage?: PassageKey};
 type ArchiveItem = ArchivedPost & {parent?: Post};
 
 export default function App() {
@@ -211,7 +211,7 @@ export default function App() {
     catch { setEditorialError(true); }
     finally { editorialPending.current = false; }
   }
-  const needsEditorial = page === 'rankings' || page === 'recap' || !!(route.section && !route.passage && !route.commentID);
+  const needsEditorial = page === 'rankings' || page === 'recap' || (route.review && !route.passage && !route.commentID);
   useEffect(() => { if (needsEditorial) void loadEditorial(); }, [needsEditorial]);
   const archiveKey = postID ? [postID, commentID].filter(Boolean).join('/') : '';
   async function loadArchive() {
@@ -243,7 +243,7 @@ export default function App() {
       ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id) + (isPassageKey(target) ? '&passage=' + target : '')
       : reviewHash(parent?.id || item.id, parent ? item.id : undefined, target);
     openedReviews.current.set((baseHash || '#home') + hash, {item, parent, rankingContext,
-      section: isPassageKey(target) ? 'overview' : target, passage: isPassageKey(target) ? target : undefined});
+      passage: isPassageKey(target) ? target : undefined});
     navigate(hash, within ? 'section' : 'review');
   }
   function closeReview() {
@@ -254,7 +254,7 @@ export default function App() {
   const networkArchive = archives[archiveKey];
   const archived: ArchiveItem | null | undefined = networkArchive || (archivedBookmark?.review ?
     {item: archivedBookmark.item, review: archivedBookmark.review} : networkArchive);
-  const details: ReviewDetail | undefined = opened || (route.section && archived ? {...archived, section: route.section, passage: route.passage} : undefined);
+  const details: ReviewDetail | undefined = opened || (route.review && archived ? {...archived, passage: route.passage} : undefined);
   const detailsEntry = details ? entries.get(reviewKey(details.item, details.parent)) : undefined;
   const refining = !!query.trim() || media;
   const bookmarkCount = Object.keys(saved).length;

@@ -68,7 +68,7 @@ test('recap leads with the observation cutoff and opens the posts contributing t
   await weeks.getByRole('button', {name: '2 scored', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('link')).toHaveCount(2);
-  await expect(dialog.getByRole('link').first()).toHaveAttribute('href', '#post-500?review=harm');
+  await expect(dialog.getByRole('link').first()).toHaveAttribute('href', '#post-500?review=overview');
   await page.keyboard.press('Escape');
   await expect(weeks.getByRole('button', {name: '2 scored', exact: true})).toBeFocused();
   await weeks.getByText('Weekly patterns').click();
@@ -87,12 +87,13 @@ test('recap leads with the observation cutoff and opens the posts contributing t
   await page.keyboard.press('Escape');
   const verdicts = page.getByRole('list', {name: 'Assessed claims by verdict'});
   await verdicts.getByRole('button', {name: /Unsupported/}).click();
-  await expect(dialog.getByRole('link')).toHaveAttribute('href', '#post-501?review=facts');
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', '#post-501?review=overview');
   await page.keyboard.press('Escape');
   await verdicts.getByRole('button', {name: /Disputed/}).click();
   await dialog.getByRole('link').click();
-  await expect(page).toHaveURL(/#post-418\?review=facts$/);
-  await expect(page.locator('#review-facts')).toBeFocused();
+  await expect(page).toHaveURL(/#post-418\?review=overview$/);
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
 });
 
 test('archive overview distinguishes dated posts, scored posts and assessed claims', async ({page, isMobile}, info) => {

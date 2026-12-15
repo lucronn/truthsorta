@@ -9,13 +9,13 @@
 .second-toggle {
   display: flex;
   align-items: center;
-  gap: .55rem;
+  gap: .5rem;
   width: 100%;
   min-height: 44px;
-  padding: .65rem .25rem;
+  padding: .75rem 0;
   text-align: start;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: var(--text-body);
+  font-weight: 600;
   line-height: 1.4;
 }
 .second-toggle svg { flex: none; }
@@ -27,27 +27,28 @@
 .second-toggle:focus-visible { outline-offset: -2px; }
 
 .second-body {
-  padding: 0 .25rem 1rem;
-  font-size: .9375rem;
+  padding-block-end: 1rem;
+  font-size: var(--text-body);
   line-height: 1.55;
 }
 .second-status { color: var(--muted); }
 .second-retry { min-height: 44px; margin-block-start: .5rem; }
-.second-report { display: grid; gap: 1rem; }
+.second-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .second-report .second-byline {
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: var(--text-meta);
 }
-.second-report > section { padding-block-start: .85rem; border-block-start: 1px solid var(--line); }
+.second-report > section { padding-block-start: 1rem; border-block-start: 1px solid var(--line); }
 .second-report h4 {
   margin: 0 0 .5rem;
   color: var(--ink);
-  font-size: 1rem;
+  font-size: var(--text-title);
   line-height: 1.4;
 }
 .second-report h5 {
   margin: 0;
-  font-size: .9375rem;
+  font-size: var(--text-body);
+  font-weight: 600;
   line-height: 1.45;
   scroll-margin-block-start: .75rem;
 }
@@ -55,20 +56,21 @@
 .second-report .second-checks small {
   display: block;
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: var(--text-meta);
+  margin-block-start: .25rem;
 }
-.second-finding-status + p { margin-block-start: .35rem; }
+.second-finding-status + p { margin-block-start: .5rem; }
 .second-finding + .second-finding,
 .second-checks > li + li { margin-block-start: 1rem; }
-.second-evidence { margin: .65rem 0; }
+.second-evidence { margin: .75rem 0; }
 .second-analysis .second-evidence blockquote {
   max-height: none;
   margin: 0;
-  padding: .55rem .75rem;
+  padding: 0 0 0 .75rem;
   border-inline-start: 2px solid var(--line-strong);
-  background: var(--soft);
+  background: transparent;
   color: var(--ink);
-  font-size: .9375rem;
+  font-size: var(--text-small);
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -76,16 +78,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 .65rem;
+  gap: 0 .5rem;
   margin-block-start: .25rem;
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: var(--text-meta);
 }
 .second-evidence figcaption strong { color: var(--amber); font-weight: 600; }
 .second-evidence a, .second-checks button {
   min-height: 44px;
   color: var(--link);
-  font-size: .8125rem;
+  font-size: var(--text-small);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: .15em;
@@ -93,8 +95,8 @@
 .second-evidence a { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; }
 .second-evidence svg { flex: none; }
 .second-checks button { display: block; padding: .5rem 0; text-align: start; }
-.second-alternative { margin: .65rem 0 0; }
-.second-alternative dt { font-size: .8125rem; font-weight: 650; }
-.second-alternative dd { margin: 0; }
+.second-alternative { margin: .75rem 0 0; }
+.second-alternative dt { font-size: var(--text-small); font-weight: 600; }
+.second-alternative dd { margin: .25rem 0 0; }
 .second-report ul { margin: 0; padding-inline-start: 1.15rem; }
 .second-report .second-checks { padding: 0; list-style: none; }

@@ -30,5 +30,5 @@ export async function expectCardTeaching(card: Locator, quote: string, reference
   await expect(teaching.getByRole('link')).toHaveText(reference);
   await expect(teaching.getByRole('link')).toHaveAttribute('href', url);
   const visible = (await teaching.innerText()).replace(/\s+/g, ' ').trim();
-  expect(visible).toBe(`White Jesus says ${quote} ${reference} Judgement: ${judgement}`);
+  expect(visible).toBe(`White Jesus says Judgement: ${judgement} ${quote} ${reference}`);
 }

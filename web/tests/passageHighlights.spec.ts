@@ -467,7 +467,7 @@ test('a long archived post keeps its original intact and its full report and sou
   await citation.focus();
   await expect(citation).toBeInViewport();
   expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBeTruthy();
-  await dialog.getByRole('button', {name: /Claims and sources/}).click();
+  await expect(report.getByRole('button', {name: /Claims and sources|Score breakdown/})).toHaveCount(0);
   await dialog.locator('.review-appendix > summary').click();
   await expect(dialog.locator('.article-claim-notes')).toContainText(explanation);
   await page.keyboard.press('Escape');
