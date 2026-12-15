@@ -21,6 +21,32 @@ test('each unsupported claim gets a risk score even when research is still open'
   expect(factualityRating(posts[0], fact, false, result).label).toBe('3 unsupported');
 });
 
+test('claim counts appear in the score preview and review instead of a second card button', async ({page}, info) => {
+  const result = review(posts[0].content_text);
+  const fact = result.fact_check!;
+  const verdicts = ['disputed', 'disputed', 'mixed', 'unverifiable', 'unverifiable', 'unverifiable', 'unverifiable', 'supported'] as const;
+  fact.claims = verdicts.map((verdict, index) => ({...fact.claims[0], verdict, claim: 'Assertion ' + index}));
+  result.harm_composition!.claim_risks = [3, 4, 5, 6].map(claim_index => ({
+    claim_index, points: claim_index === 6 ? 5 : 20, editorial_label: claim_index === 6 ? 'unsupported' : 'lie',
+  }));
+  const tally = '2 disputed · 1 mixed · 3 lies (editorial) · 1 unsupported · 1 supported';
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': result}});
+  await page.goto('/');
+  const card = page.locator('#post-501');
+  const meter = card.getByTestId('harm-meter');
+  await expect(meter).toBeVisible();
+  await expect(card.locator('.card-fact-trigger')).toHaveCount(0);
+  await expect(card).not.toContainText(tally);
+  if (info.project.name === 'mobile') {
+    await meter.tap();
+  } else {
+    await meter.hover();
+    await expect(page.getByRole('tooltip')).toContainText(tally);
+    await meter.click();
+  }
+  await expect(page.getByRole('region', {name: 'Detailed harm score'})).toContainText(tally);
+});
+
 test('a single editorial rating appears once in the article and preserves the research outcome', async ({page}) => {
   const item = {...posts[0], id: '87654', content_text: 'The bridge opened on Friday.'};
   const result = review(item.content_text, 0, 'unverifiable');

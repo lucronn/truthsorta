@@ -51,11 +51,11 @@ test('a disputed claim vetoes Sorta true regardless of order, other findings, or
   expect(cardVerdict(direct, true).label).toBe('Contradicted by sources');
 });
 
-test('a completed multi-claim review summarizes supported and unresolved claims on its card', () => {
+test('a legacy review marks the supported and unresolved breakdown as a tally', () => {
   const fact = savedFact(['supported', 'unverifiable', 'supported', 'unverifiable']);
   fact.verdict = 'unverifiable';
   fact.claim_research = [1, 3].map(claim_index => ({claim_index, query: 'public records', status: 'inconclusive', sources_reviewed: 3}));
-  expect(cardVerdict(fact)).toEqual({label: '2 supported · 2 unresolved', verdict: 'unverifiable'});
+  expect(cardVerdict(fact)).toEqual({label: '2 supported · 2 unresolved', verdict: 'unverifiable', isTally: true});
   fact.claims[0].verdict = 'disputed';
   expect(cardVerdict(fact).verdict).toBe('disputed');
 });
