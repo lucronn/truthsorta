@@ -10,8 +10,12 @@ The comparison SHALL select scripture by the conduct supported in the particular
 - **THEN** their assessments identify the respective behavior and apply appropriate passages with a traceable excerpt, without forcing a moral judgment on routine or ambiguous material.
 
 #### Scenario: Precaution alongside blanket blame
-- **WHEN** a review lists a precaution and its harm findings identify the speaker assigning blanket responsibility for hypothetical harm
-- **THEN** the card displays MIXED with the finding of blame first and the precaution available in the review.
+- **WHEN** a review lists a precaution, identifies blanket responsibility for hypothetical harm, and assigns high or critical combined harm
+- **THEN** the whole-item judgement is in tension. The card leads with the finding of blame and the review retains the precaution.
+
+#### Scenario: Constructive and conflicting passages at lower harm
+- **WHEN** both types of conduct are documented and the combined harm is below the high tier
+- **THEN** the comparison can display MIXED with both observations available.
 
 #### Scenario: Narrower evidence
 - **WHEN** an attributable claim broadens a documented conclusion and the saved review identifies that discrepancy with an audited excerpt

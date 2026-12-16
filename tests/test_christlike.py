@@ -394,13 +394,18 @@ def test_saved_blame_survives_partial_or_empty_posture_list(include_precaution, 
     blame = "I will hold the incoming Governor responsible for any and all death or destruction."
     harm = findings("scapegoating", blame, "Rob Sand", "The post assigns Sand blanket blame for hypothetical harm.")
     act = posture("take_safety_precaution", safety, "The proposal aims to protect people exposed to the danger.")
-    fact = saved_fact(harm=harm, rhetorical_postures=[act] if include_precaution else [])
-    body = ReviewRequest(text=f"{safety} {blame}")
+    claims = [
+        dispute("The governor can override any court order.", "The order binds the governor."),
+        dispute("The court has already approved the proposal.", "The court has scheduled a hearing."),
+    ]
+    fact = saved_fact(harm=harm, claims=claims, verdict="disputed", rhetorical_postures=[act] if include_precaution else [])
+    body = ReviewRequest(text=f"{safety} {claims[0]['claim']} {claims[1]['claim']} {blame}")
     monkeypatch.setattr("app.review.fact_review", lambda _: fact)
     fresh = review_item(body)
     saved = compose_saved_review(body, fact, persist_grade=False)
     assert fresh.christlike == saved.christlike
-    assert saved.christlike.verdict == ("mixed" if include_precaution else "in_tension")
+    assert saved.content_harm.level == "low" and saved.harm.level == "high"
+    assert saved.christlike.verdict == "in_tension"
     primary, = [s for s in saved.christlike.signals if s.primary]
     assert primary.scripture.reference == "John 7:24" and primary.excerpt == blame
     assert "Rob Sand" in primary.application
@@ -515,6 +520,10 @@ def test_saved_acts_keep_dominance_mixed_direction_and_express_violence():
     comparison = christian_alignment(body, saved_fact(rhetorical_postures=acts))
     assert comparison.verdict == "mixed"
     assert [(s.excerpt, s.primary) for s in comparison.signals] == [(appeal, True), (boast, False)]
+    for level in ("high", "critical"):
+        serious = christian_alignment(body, saved_fact(rhetorical_postures=acts), harm_level=level)
+        assert serious.verdict == "in_tension"
+        assert [(s.excerpt, s.primary) for s in serious.signals] == [(appeal, False), (boast, True)]
     threat = "Attack anyone who comes to the shelter."
     harm = findings("incitement", threat, "Shelter visitors", "The writer directs readers to attack shelter visitors.")
     comparison = christian_alignment(ReviewRequest(text=f"{body.text} {threat}"), saved_fact(harm=harm, rhetorical_postures=acts))

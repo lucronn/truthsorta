@@ -18,7 +18,7 @@ from .review_models import (
 )
 from .text import clean_text
 
-RUBRIC_VERSION = "christian-alignment-v8"
+RUBRIC_VERSION = "christian-alignment-v9"
 COMMITMENT = r"(?:we (?:should|must|will|can|need to)|i will|let['’]s|please)\s+"
 NEIGHBORS = r"(?:the (?:hungry|homeless|poor|sick|unhoused)|(?:hungry|unhoused) people|refugees|families in need)"
 NEGATION = re.compile(r"\b(?:not|never|didn['’]t|haven['’]t)\b", re.I)
@@ -497,10 +497,13 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
         application = f"{basis} {bridge}"
         add(reading, direction, excerpt, posture.evidence_from, _image_application(posture, fact, application), url, posture.conduct)
 
-    # Preserve the provider's ordering when it considered both sides. A
-    # positive-only selection cannot outrank an independently established clash.
+    # The overall grade includes factuality risk. It can prioritize a documented
+    # conflict, but cannot establish a conflict on its own.
+    serious = (harm_level or fact.content_harm.level) in {"high", "critical"}
     reviewed_clashes = [s for s in signals.values() if s.direction == "clashes"]
-    reviewed_lead = next(iter(signals.values())) if reviewed_clashes else None
+    reviewed_lead = None
+    if reviewed_clashes:
+        reviewed_lead = reviewed_clashes[0] if serious else next(iter(signals.values()))
     legacy = fact.rhetorical_postures is None
 
     safety_context = SAFETY_CONTEXT.search(text)
@@ -607,8 +610,8 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
     violence = {THREAT.behavior, PUNISH.behavior, ESCALATE.behavior}
     lead = next((s for s in signals.values() if s.behavior in violence), None) or reviewed_lead
     if not lead:
-        lead = next((s for s in observations if s.direction == "clashes" and s.behavior != CORRECT.behavior), None)
-        lead = lead or next((s for s in observations if s.direction == "clashes"), None) or next(iter(observations), None)
+        lead = next((s for s in signals.values() if s.direction == "clashes" and s.behavior != CORRECT.behavior), None)
+        lead = lead or next((s for s in signals.values() if s.direction == "clashes"), None) or next(iter(observations), None)
     if lead:
         lead.primary = True
         if lead not in observations:
@@ -617,7 +620,10 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
     if len(directions) == 2 and len({s.direction for s in observations}) == 1:
         slot = -2 if observations[-1].primary else -1
         observations[slot] = next(s for s in signals.values() if s.direction != observations[0].direction)
-    verdict = "mixed" if len(directions) == 2 else "aligns" if "supports" in directions else "in_tension" if directions else "unclear"
+    if "clashes" in directions:
+        verdict = "mixed" if "supports" in directions and not serious else "in_tension"
+    else:
+        verdict = "aligns" if "supports" in directions else "unclear"
     missing = "clashes" not in directions and any(
         f.status == "identified" and (f.category in VIOLENCE or severe and f.category in TARGETED)
         for f in fact.content_harm.findings
@@ -625,7 +631,6 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
     note = "The saved finding lacks a passage that can be confidently attributed or matched to a specific teaching." if missing else None
     if verdict == "aligns":
         unresolved = any(c.verdict in {"mixed", "disputed", "unverifiable"} for _, c in fact.material_claims())
-        serious = (harm_level or fact.content_harm.level) in {"high", "critical"}
         if missing or (serious and (unresolved or findings)):
             verdict = "unclear"
             note = note or "The comparison applies to this passage. The review identifies other risks in the same message."
