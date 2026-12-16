@@ -1,23 +1,30 @@
 /* Inline marks preserve the original text flow, including line and paragraph breaks. */
-.original-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.original-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(.original-text, .rank-attachment-note):has(.passage-pill) { line-height: 1.7; }
 .passage-pill {
-  border-inline-start: 2px solid currentColor;
+  --marker: color-mix(in srgb, var(--passage-severity) 30%, transparent);
+  --link: color-mix(in srgb, var(--primary) 70%, var(--ink));
+  color: var(--ink);
+  font-weight: 500;
+  border-inline-start: 3px solid currentColor;
   border-inline-start-color: color-mix(in srgb, var(--passage-kind) 78%, var(--ink));
-  padding-inline-start: .18em;
+  padding-inline: .22em .08em;
+  /* The marker follows each line, with a single category bar at the start. */
+  box-shadow: inset 0 -.7em var(--marker);
 }
 .passage-text-control, .post-copy .passage-pill .highlighted-link {
   text-decoration-line: underline;
   text-decoration-color: currentColor;
   text-decoration-color: color-mix(in srgb, var(--passage-severity) 58%, var(--ink));
-  text-decoration-thickness: var(--passage-weight);
-  text-underline-offset: .19em;
+  text-decoration-thickness: max(2px, .125em);
+  text-underline-offset: .24em;
 }
 .passage-text-control { cursor: pointer; -webkit-user-select: text; user-select: text; }
 .uncertain-passage .passage-text-control,
 .post-copy .uncertain-passage .highlighted-link { text-decoration-style: dashed; }
-.passage-pill:focus-within, .passage-pill:active { background: color-mix(in srgb, var(--passage-severity) 16%, transparent); }
+.passage-pill:is(:focus-within, :active) { background-color: var(--marker); box-shadow: none; }
 @media (hover: hover) {
-  .passage-pill:hover { background: color-mix(in srgb, var(--passage-severity) 12%, transparent); }
+  .passage-pill:hover { background-color: var(--marker); box-shadow: none; }
 }
 .passage-text-control:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .post-copy .passage-link-control{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;min-width:28px;min-height:28px;padding:3px;color:var(--link)}

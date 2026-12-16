@@ -278,6 +278,7 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   for (const mark of await card.getByTestId('passage-pill').all()) {
     await expect(mark).toHaveCSS('display', 'inline');
     await expect(mark).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(mark).toHaveCSS('box-shadow', /inset/);
   }
   await expect(card.locator('.annotation-key')).toHaveCount(0);
   if (info.project.name === 'desktop') {

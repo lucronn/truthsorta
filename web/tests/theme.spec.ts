@@ -130,7 +130,13 @@ test('the OS theme reaches the feed, open replies and review controls without a 
       await expectContrast(text);
     }
     await expect(mark).toHaveCSS('text-decoration-line', 'underline');
+    await expect(mark).toHaveCSS('font-weight', '500');
+    const passage = post.getByTestId('passage-pill').first();
+    await mark.focus();
+    expect((await colors(mark)).background, 'focused passage tint').not.toEqual(surfaces[scheme]);
+    await expectContrast(mark);
     await expectContrast(mark, 3, 'text-decoration-color');
+    await expectContrast(passage, 3, 'border-inline-start-color');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await opener.press('Enter');
@@ -158,7 +164,8 @@ test('the OS theme reaches the feed, open replies and review controls without a 
 
 test('Hall of Claims rows use the same surface and keep the factuality ratings distinct', async ({page}) => {
   await mockAPI(page);
-  const entries = posts.slice(0, 2).map((item, index) => ({
+  const linked = {...posts[0], content_text: 'See https://example.org/report for the original record.'};
+  const entries = [linked, posts[1]].map((item, index) => ({
     item, rank: index + 1, parent: null, review: review(item.content_text, item.media_attachments.length, index ? 'mixed' : 'disputed'),
     factuality_points: index ? 20 : 30, disputed_claims: index ? 0 : 1, mixed_claims: index ? 1 : 0,
     unverified_claims: 0, harmful_comments: 0, avatar_available: false,
@@ -188,5 +195,9 @@ test('Hall of Claims rows use the same surface and keep the factuality ratings d
       await expectContrast(card.locator('.rank-score-value'));
     }
     expect((await colors(ratings.first())).foreground).not.toEqual((await colors(ratings.last())).foreground);
+    const link = cards.first().locator('.highlighted-link');
+    await link.focus();
+    await expectContrast(link);
+    await expectContrast(cards.first().locator('.passage-link-control'));
   }
 });
