@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockAPI, posts, review } from './fixtures';
-import type { FactReview, HarmFinding, Rankings } from '../src/types';
+import { enableReaderFeatures, mockAPI, posts, review } from './fixtures';
+import type { FactReview, HarmComposition, HarmFinding, Rankings } from '../src/types';
 
 const source = 'https://sources.example/bridge';
 const bridge = 'The bridge cost 12 million.';
@@ -11,7 +11,7 @@ const possible = 'Those invaders are replacing us.';
 const original = `[LAYOUT FIXTURE] ${bridge} ${insult}\n\n${unresolved} ${overlap} ${possible}`;
 const finding = (excerpt: string, category: string, status: 'identified' | 'possible' = 'identified'): HarmFinding => ({excerpt, category, status, evidence_from: 'text', target: 'Fictional fixture target', explanation: `Finding for this passage: ${category}.`, confidence: 'medium', source_urls: [`https://sources.example/${category}`], claim_indices: [], intent_evidence: null, campaign_scope: null});
 
-async function setupRanking(page: Page, text = original, adjust?: (fact: FactReview) => void) {
+async function setupRanking(page: Page, text = original, adjust?: (fact: FactReview, composition: HarmComposition) => void) {
   const stats = await mockAPI(page);
   const item = {...posts[0], content_text: text};
   const result = review(text, 0, 'mixed');
@@ -27,7 +27,7 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
   fact.content_harm.level = 'high';
   fact.content_harm.findings = [finding(insult,'harassment'), finding(overlap,'dehumanization'), finding(possible,'dog_whistle','possible')];
   fact.sources = [{url:source,title:'Bridge cost record'}, {url:'https://sources.example/harassment',title:'Abuse context'}, {url:'https://sources.example/dehumanization',title:'Dehumanization context'}];
-  adjust?.(fact);
+  adjust?.(fact, result.harm_composition!);
   const row = {rank:1, item, parent:null, review:result, factuality_points:30,disputed_claims:2,mixed_claims:0,unverified_claims:1,harmful_comments:1,avatar_available:false};
   const data: Rankings = {untruthful_posts:[row],harmful_posts:[row],commenters:[{...row,item:{...item,id:'800',account:{acct:'fixture_commenter',display_name:'Fixture commenter'}},parent:posts[0]}],
     coverage:{posts_observed:1,posts_reviewed:1,comments_observed:1,comments_reviewed:1,excluded_reviews:0,harmful_commenters:1,oldest_post:null,newest_post:null},
@@ -37,31 +37,170 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
   return stats;
 }
 
-test('a passage lists each document once and keeps its reference next to each finding', async ({page}) => {
+test('a passage ends with its cited documents, matching findings and saved excerpts', async ({page}) => {
   const urls = [source, ...['budget', 'board', 'audit'].map(id => 'https://sources.example/' + id)];
   await setupRanking(page, original, fact => {
-    fact.sources = urls.map((url, index) => ({url, title: `Source document ${index + 1}`}));
-    fact.claims[0].source_urls = [urls[0], urls[1], urls[2]];
+    fact.sources = [...urls.map((url, index) => ({url, title: `Source document ${index + 1}`})),
+      {url: 'https://sources.example/unrelated', title: 'Retrieved but uncited'}];
+    fact.claims[0].source_urls = [urls[0], urls[1], urls[2], urls[1] + '?utm_source=search'];
     fact.content_harm.findings = [{...finding(bridge, 'misinformation'), source_urls: [urls[0], urls[1], urls[3]], claim_indices: [0]}];
-    fact.evidence_quotes = [{claim_index: 0, source_url: urls[0] + '#table', quote: 'Table of bridge costs.'}];
+    fact.evidence_quotes = [
+      {claim_index: 0, source_url: urls[0] + '#table', quote: 'Table of bridge costs.'},
+      {claim_index: 0, source_url: urls[0] + '#table', quote: 'Table of bridge costs.'},
+      {claim_index: 2, source_url: urls[0], quote: 'A different passage from the same record.'},
+    ];
   });
   const mark = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: bridge}).getByRole('button');
   await mark.press('Enter');
-  const dialog = page.getByRole('dialog', {name: 'This passage'});
-  const links = dialog.getByRole('link');
+  const dialog = page.getByRole('dialog', {name: 'Review & sources'});
+  const sources = dialog.getByRole('region', {name: 'Sources', exact: true});
+  await expect(sources).toHaveCount(1);
+  expect(await sources.evaluate(el => el.nextElementSibling === null)).toBe(true);
+  const links = sources.getByRole('link');
   await expect(links).toHaveCount(4);
   expect(new Set(await links.evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).href))).size).toBe(4);
   expect(await links.evaluateAll(nodes => nodes.every(node => node.getBoundingClientRect().height >= 44))).toBe(true);
-  const claim = dialog.locator('.passage-claim');
-  const reference = claim.getByRole('button', {name: 'Source 1: Source document 1', exact: true}).first();
-  await expect(dialog.locator('.passage-finding').getByRole('button', {name: 'Source 1: Source document 1'})).toBeVisible();
-  await reference.press('Enter');
-  await expect(links.first()).toBeFocused();
+  await expect(dialog.locator('.source-refs:visible')).toHaveCount(0);
+  await expect(sources).not.toContainText('Retrieved but uncited');
+  const row = sources.getByRole('listitem').filter({has: page.getByRole('link', {name: 'Source document 1', exact: true})});
+  const notes = sources.getByRole('button', {name: '1 excerpt', exact: true});
+  await expect(notes).toHaveAttribute('aria-expanded', 'false');
+  await expect(row).not.toContainText('Claim 1');
+  const excerpt = row.getByRole('blockquote');
+  await expect(excerpt).toBeHidden();
+  await notes.press('Enter');
+  await expect(row).toContainText('Claim 1');
+  await expect(row).toContainText('Finding (misinformation)');
+  await expect(excerpt).toHaveText('Table of bridge costs.');
+  await expect(row.getByRole('link', {name: 'Open cited section'})).toHaveAttribute('href', urls[0] + '#table');
+  await expect(sources).not.toContainText('A different passage from the same record.');
   await page.keyboard.press('Escape');
   await expect(mark).toBeFocused();
 });
 
-test('attachments keep the correct image, speaker, wording and uncertain transcription together', async ({page}) => {
+test('the bibliography distinguishes exact original statements, reporting and independently addressed records', async ({page}) => {
+  const entries = [
+    {url: 'https://www.wwno.org/news/fixture-record', title: 'District results in the public ledger'},
+    {url: 'https://trumpstruth.org/statuses/12345', title: 'Donald J. Trump: ' + bridge},
+    {url: 'https://truthsocial.com/@realDonaldTrump/posts/501', title: 'The original post'},
+    {url: 'https://trumpstruth.org/collections/12345', title: 'Collection page'},
+    {url: 'https://trumpstruth.org.sources.example/statuses/12345', title: 'Separate host'},
+    {url: 'https://records.example/app#/record/1', title: 'First hosted record'},
+    {url: 'https://records.example/app#/record/2', title: 'Second hosted record'},
+    {url: 'https://records.example/document?id=1', title: 'First edition'},
+    {url: 'https://records.example/document?id=2', title: 'Second edition'},
+    {url: 'https://truthsocial.com/@reader/posts/823', title: 'A reader quotes the same bridge figure'},
+    {url: 'https://trumpstruth.org/statuses/43210', title: 'Another archived statement about the bridge'},
+  ];
+  await setupRanking(page, original, fact => {
+    fact.sources = [...entries, {url: 'https://unused.example/', title: 'Unused search result'}];
+    fact.claims[0].source_urls = [...entries.map(entry => entry.url), 'javascript:alert(1)'];
+    fact.claims[2].source_urls = [];
+    fact.content_harm.findings = [];
+    fact.evidence_quotes = [0, 1, 9].map(index => ({claim_index: 0, source_url: entries[index].url, quote: bridge}));
+    fact.evidence_quotes.push({claim_index: 0, source_url: entries[10].url, quote: 'Wording from another announcement.'});
+  });
+  await page.getByTestId('ranked-card').getByRole('button', {name: 'Review & sources', exact: true}).click();
+  const sources = page.getByRole('dialog').getByRole('region', {name: 'Sources', exact: true});
+  await expect(sources.getByRole('link')).toHaveText(entries.map((entry, index) => index === 1 ? 'Original statement' : entry.title));
+  const archive = sources.getByRole('link', {name: 'Original statement', exact: true});
+  await expect(archive).toHaveAttribute('title', entries[1].title);
+  await expect(archive).toHaveAccessibleDescription(/Trump’s Truth · Wording only/);
+  await expect(archive).not.toHaveAccessibleDescription(/Original statement/);
+  await expect(sources.getByRole('link', {name: entries[0].title})).toHaveAccessibleDescription(/WWNO/);
+  for (const title of ['The original post', entries[9].title, entries[10].title]) {
+    await expect(sources.getByRole('link', {name: title})).toHaveAccessibleDescription(/Original statement \(wording only\)/);
+  }
+  for (const title of [entries[0].title, 'Collection page', 'Separate host']) {
+    await expect(sources.getByRole('link', {name: title})).not.toHaveAccessibleDescription(/Original statement/);
+  }
+  for (const {title, url} of entries.slice(5)) {
+    await expect(sources.getByRole('link', {name: title})).toHaveAttribute('href', url);
+  }
+  await expect(sources).not.toContainText('Unused search result');
+});
+
+test('a legacy source list stays with the whole review when it has no passage citations', async ({page}) => {
+  await mockAPI(page);
+  const item = {...posts[0], content_text: original};
+  const saved = review(original);
+  const fact = saved.fact_check!;
+  fact.claim_research = [];
+  fact.evidence_quotes = [];
+  fact.claims = [{claim: bridge, verdict: 'supported', explanation: 'The saved record gives the total.', source_urls: []}];
+  fact.content_harm.findings = [{...finding(insult, 'harassment'), source_urls: []}];
+  fact.sources = [{url: source, title: 'Legacy bridge record'}];
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-501');
+  const card = page.getByTestId('post-card');
+  await card.getByRole('button', {name: 'Review & sources', exact: true}).click();
+  const sources = page.getByRole('dialog').getByRole('region', {name: 'Sources', exact: true});
+  await expect(sources.getByRole('link', {name: 'Legacy bridge record'})).toHaveAttribute('href', source);
+  await page.keyboard.press('Escape');
+  await card.getByTestId('passage-highlight').filter({hasText: insult}).getByRole('button').press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(sources).toHaveCount(0);
+});
+
+test('a shared reply passage survives reload and switches scope in the same report', async ({page}) => {
+  const stats = await mockAPI(page);
+  const item = {...posts[0], id: '947', account: {acct: 'fixture_reader'}, content_text: bridge + ' ' + insult};
+  const result = review(item.content_text, 0, 'disputed');
+  Object.assign(result.fact_check!, {claims: [{claim: bridge, verdict: 'disputed', explanation: 'The ledger gives a different cost.', source_urls: [source]}],
+    sources: [{url: source, title: 'Bridge cost record'}]});
+  result.fact_check!.content_harm.findings = [finding(insult, 'harassment')];
+  await page.route('**/api/editorial/posts/501/comments/947', route => route.fulfill({json: {item, parent: posts[0], review: result}}));
+  const path = '/#post-501/comment-947';
+  await page.goto(path + '?review=overview&passage=text-0');
+  await page.reload();
+  const report = page.getByRole('dialog', {name: 'Review & sources'});
+  await expect(report).toHaveAccessibleDescription(/Reply by @fixture_reader/);
+  await expect(report.locator('.selected-passage')).toHaveText('CLAIM: ' + bridge);
+  await expect(report.getByRole('link', {name: 'Bridge cost record'})).toHaveCount(1);
+  await expect(report.locator('.passage-finding')).toHaveCount(0);
+  const shell = await report.elementHandle();
+  await report.getByRole('button', {name: 'Whole review'}).click();
+  await expect(page).toHaveURL(/comment-947\?review=overview$/);
+  await report.locator('.review-appendix > summary').click();
+  await report.locator('.original-item > summary').click();
+  await report.getByRole('button', {name: new RegExp(insult)}).press('Enter');
+  await expect(report.locator('.selected-passage')).toHaveText(insult);
+  await expect(report.getByRole('link', {name: 'Bridge cost record'})).toHaveCount(0);
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
+  expect(await shell!.evaluate(element => document.querySelector('dialog[open]') === element)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/#post-501\/comment-947$/);
+  await expect(report).toHaveCount(0);
+  await page.goto(path + '?review=overview&passage=text-999999');
+  await expect(report.getByRole('status').filter({hasText: 'passage has changed'})).toBeVisible();
+  await expect(report.getByRole('article', {name: 'The Actual Truth', exact: true})).toBeVisible();
+  expect(stats.batchCalls).toBe(0);
+  expect(stats.reviews).toEqual([]);
+});
+
+test('saved transcript links open the full review without exposing image text', async ({page}) => {
+  const item = {...posts[1], content_text: ''};
+  const saved = review('', 1, 'disputed');
+  saved.has_post_claim = true;
+  saved.fact_check!.claims[0].claim = 'The writer claims that Apollo 11 landed in 1970.';
+  saved.fact_check!.screenshot_transcripts = [{image_index: 0, speaker: '@writer',
+    text: 'Apollo 11 landed in 1970. Additional screenshot text.', uncertain: false}];
+  const stats = await mockAPI(page);
+  await page.route('**/api/editorial/posts/500', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-500?review=overview&passage=transcript-0-0');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('actual-truth')).toContainText(saved.fact_check!.claims[0].claim);
+  await expect(dialog.getByRole('link', {name: 'Apollo 11 — NASA'})).toBeVisible();
+  await expect(dialog.locator('.selected-passage, .claim-quote')).toHaveCount(0);
+  await expect(dialog).not.toContainText('passage has changed');
+  await dialog.locator('.review-appendix > summary').click();
+  await expect(dialog.getByRole('figure', {name: 'Image 1'})).toBeVisible();
+  await expect(dialog).not.toContainText(/transcript|@writer|Additional screenshot text/i);
+  expect(stats.reviews).toEqual([]);
+});
+
+test('attachments keep the correct image, speaker, wording and uncertain transcription together when enabled', async ({page}) => {
+  await enableReaderFeatures(page, {showImageTranscripts: true});
   const img = (id: string) => ({type: 'image', id, url: `https://fixtures.invalid/${id}.svg`});
   const item = {...posts[0], media_attachments: [img('a'), {type: 'video', url: 'https://fixtures.invalid/movie'}, img('b'),
     {...img('c'), description: 'A handwritten account'}, img('d')]};
@@ -78,7 +217,7 @@ test('attachments keep the correct image, speaker, wording and uncertain transcr
   await toggle.press('Enter');
   await expect(third.getByRole('blockquote')).toHaveText('The signed figure is [unclear].');
   await expect(third.getByText('Some text is uncertain')).toBeVisible();
-  await expect(third.getByText('Screenshot transcript · Speaker not visible')).toBeVisible();
+  await expect(third.getByText('Speaker not visible', {exact: true})).toBeVisible();
   await expect(third).not.toContainText('Wording for image');
   await expect(page.getByRole('figure', {name: 'Image 4', exact: true}).locator('details')).not.toHaveAttribute('open');
 });
@@ -100,7 +239,7 @@ test('contextual corrections name their sources and show only evidence for the s
   const mark = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: bridge});
   if (info.project.name === 'mobile') await mark.tap();
   else await mark.getByRole('button').press('Enter');
-  const dialog = page.getByRole('dialog', {name: 'This passage', exact: true});
+  const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog.getByText('Disputed · Context missing', {exact: true})).toBeVisible();
   await expect(dialog.getByRole('heading', {name: 'Framing'})).toBeVisible();
   await expect(dialog.getByText(framing, {exact: true})).toBeVisible();
@@ -109,7 +248,8 @@ test('contextual corrections name their sources and show only evidence for the s
   await expect(dialog.locator('.contextual-rebuttal li strong')).toHaveText(['Inspection scope', 'Second phase']);
   await expect(dialog.getByRole('link')).toHaveText(['City capital ledger', 'Capital project audit']);
   await expect(dialog.getByText(/Search:|Abuse context/)).toHaveCount(0);
-  const details = dialog.locator('details').filter({has: page.locator('summary', {hasText: 'Search details'})});
+  await dialog.locator('.review-appendix > summary').click();
+  const details = dialog.locator('.passage-search-details');
   await expect(details).not.toHaveAttribute('open');
   await expect(dialog.getByText('City capital ledger 2024', {exact: true})).toBeHidden();
   if (info.project.name === 'mobile') await details.locator('summary').tap();
@@ -138,6 +278,7 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   for (const mark of await card.getByTestId('passage-pill').all()) {
     await expect(mark).toHaveCSS('display', 'inline');
     await expect(mark).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(mark).toHaveCSS('box-shadow', /inset/);
   }
   await expect(card.locator('.annotation-key')).toHaveCount(0);
   if (info.project.name === 'desktop') {
@@ -156,39 +297,40 @@ test('passage hover and tap expose only matched evidence and keep original wordi
     await page.mouse.move(word.right, word.y, {steps: 10});
     await page.mouse.up();
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('bridge');
-    await expect(page.getByRole('dialog', {name:'This passage', exact:true})).toHaveCount(0);
+    await expect(page.getByRole('dialog', {name:'Review & sources', exact:true})).toHaveCount(0);
     await page.evaluate(() => window.getSelection()?.removeAllRanges());
     await page.mouse.move(0, 0);
     await first.hover();
-    const preview = page.getByRole('dialog',{name:'Passage preview',exact:true});
+    const preview = page.getByRole('complementary',{name:'Passage preview',exact:true});
     await expect(preview).toBeVisible();
-    await expect(preview.getByRole('link',{name:'Bridge cost record'})).toBeVisible();
+    await expect(preview).toContainText('The documented cost differs from this assertion.');
+    await expect(preview.getByRole('link')).toHaveCount(0);
     await expect(preview.getByText('Abuse context')).toHaveCount(0);
     await expect(preview.getByText('Whole-item summary should not appear in passage details.')).toHaveCount(0);
     await preview.hover();
     await page.waitForTimeout(300);
     await expect(preview).toBeVisible();
-    await preview.getByRole('button',{name:'Keep details open'}).click();
+    await preview.getByRole('button',{name:'Review & sources'}).click();
   } else await first.tap();
-  const dialog = page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.locator('.selected-passage')).toHaveText(`[LAYOUT FIXTURE] ${bridge}`);
+  const dialog = page.getByRole('dialog',{name:'Review & sources',exact:true});
+  await expect(dialog.locator('.selected-passage > span')).toHaveText(`[LAYOUT FIXTURE] ${bridge}`);
   await expect(dialog.getByRole('link',{name:'Bridge cost record'})).toBeVisible();
   await expect(dialog.locator('.passage-finding')).toHaveCount(0);
   await expect(dialog).not.toContainText('Whole-item');
   await expect(dialog.getByText('Abuse context')).toHaveCount(0);
-  const close = dialog.getByRole('button',{name:'Close passage details'});
+  const close = dialog.getByRole('button',{name:'Close review'});
   await expect(close).toBeFocused();
   await close.press('Shift+Tab');
-  await expect(dialog.locator('.passage-shading summary')).toBeFocused();
+  await expect(dialog.getByRole('region', {name: 'Sources', exact: true}).getByRole('link', {name: 'Bridge cost record'})).toBeFocused();
   await page.keyboard.press('Tab'); await expect(close).toBeFocused();
   await page.screenshot({path:info.outputPath('scoped-passage-details.png')});
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0); await expect(firstControl).toBeFocused();
   if (info.project.name === 'desktop') {
     await second.hover();
-    const preview = page.getByRole('dialog',{name:'Passage preview',exact:true});
+    const preview = page.getByRole('complementary',{name:'Passage preview',exact:true});
     await expect(preview).toBeVisible();
-    await preview.getByRole('button', {name: 'Close passage preview'}).focus();
+    await preview.getByRole('button', {name: 'Review & sources'}).focus();
     await page.keyboard.press('Escape');
     await expect(preview).toHaveCount(0);
     await expect(second.getByRole('button')).toBeFocused();
@@ -200,6 +342,28 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   expect(stats.feedCalls).toBe(0); expect(stats.reviews).toHaveLength(0); expect(stats.batchCalls).toBe(0);
 });
 
+test('an overlapping harm finding keeps the unsupported claim grade and its evidence visible', async ({page}, info) => {
+  const report = 'The audit identifies no recipient of the funds.';
+  await setupRanking(page, original, (fact, composition) => {
+    fact.claims[1].explanation = report;
+    fact.content_harm.findings.push(finding(unresolved, 'harassment'));
+    composition.claim_risks = [{claim_index: 1, editorial_label: 'unsupported', points: 8}];
+  });
+  const button = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: unresolved}).getByRole('button');
+  await expect(button).toHaveAccessibleName(/harassment · Unsupported · 8\/30 risk/);
+  if (info.project.name === 'desktop') {
+    await button.hover();
+    const preview = page.getByRole('complementary', {name: 'Passage preview'});
+    await expect(preview).toContainText('Unsupported · 8/30 risk');
+    await expect(preview).toContainText(report);
+    await preview.getByRole('button', {name: 'Review & sources'}).click();
+  } else await button.tap();
+  const dialog = page.getByRole('dialog', {name: 'Review & sources'});
+  await expect(dialog.locator('.passage-claim')).toContainText('Unsupported · 8/30 risk');
+  await expect(dialog.locator('.passage-claim')).toContainText(report);
+  await expect(dialog.locator('.passage-finding')).toContainText('harassment');
+});
+
 test('uncertain and overlapping passages keep distinct labels, colors, sources and severity basis', async ({page}, info) => {
   await setupRanking(page);
   const card = page.getByTestId('ranked-card');
@@ -208,7 +372,7 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(uncertain).toHaveClass(/uncertain-passage/);
   await expect(uncertain.getByRole('button')).toHaveCSS('text-decoration-style', 'dashed');
   await uncertain.click();
-  const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
+  const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});
   await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText('Insufficient public data');
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await page.keyboard.press('Escape');
@@ -219,6 +383,7 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   await expect(dialog.locator('.passage-claim')).toHaveCount(1);
   await expect(dialog.getByRole('link',{name:'Dehumanization context'})).toBeVisible();
   await expect(dialog.getByRole('link',{name:'Bridge cost record'})).toBeVisible();
+  await dialog.locator('.review-appendix > summary').click();
   await dialog.locator('.passage-shading summary').click();
   await expect(dialog.getByText('Harm intensity reflects the item’s', {exact:false})).toBeVisible();
   await expect(dialog.getByText('high content-harm level',{exact:true})).toBeVisible();
@@ -226,27 +391,32 @@ test('uncertain and overlapping passages keep distinct labels, colors, sources a
   const tentative=card.getByTestId('passage-highlight').filter({hasText:possible});
   await expect(tentative).toHaveClass(/uncertain-passage/);
   await tentative.click();
-  await expect(dialog.getByText('Possible interpretation · medium confidence')).toBeVisible();
-  expect(await dialog.locator('.passage-body').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
+  await expect(dialog.getByRole('heading', {name: 'Possible dog whistle'})).toBeVisible();
+  await expect(dialog.locator('.passage-finding')).toContainText('medium confidence');
+  expect(await dialog.locator('.scoped-review').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.screenshot({path:info.outputPath('possible-passage.png')});
-  await dialog.getByRole('button',{name:'Close passage details'}).click();
+  await dialog.getByRole('button',{name:'Close review'}).click();
   const openReview = card.getByRole('button', {name: 'Review & sources'});
   await openReview.click();
-  const fullReview = page.getByRole('dialog', {name: 'Post review · @realDonaldTrump'});
+  const fullReview = page.getByRole('dialog', {name: 'Review & sources'});
+  await fullReview.locator('.review-appendix > summary').click();
   const originalReview = fullReview.locator('.original-item');
   await originalReview.locator(':scope > summary').click();
   await originalReview.locator('.annotation-key summary').click();
   await expect(originalReview.getByText('Open a highlight to see every category that applies.',{exact:false})).toBeVisible();
   const embedded = originalReview.getByTestId('passage-highlight').filter({hasText: bridge}).getByRole('button');
+  const shell = await fullReview.elementHandle();
   await embedded.press('Enter');
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
+  expect(await shell!.evaluate(el => el === document.querySelector('dialog[open]'))).toBe(true);
   await expect(dialog.locator('.selected-passage')).toContainText(bridge);
   await expect(dialog.getByRole('link', {name: 'Bridge cost record'})).toHaveAttribute('href', source);
-  await expect(dialog.getByRole('button', {name: 'Close passage details'})).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(fullReview).toBeVisible();
-  await expect(embedded).toBeFocused();
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await dialog.getByRole('button', {name: 'Whole review'}).click();
+  await expect(fullReview.getByRole('article', {name: 'The Actual Truth', exact: true})).toBeVisible();
+  await expect(fullReview.locator('.selected-passage')).toHaveCount(0);
+  expect(await shell!.evaluate(el => el === document.querySelector('dialog[open]'))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(fullReview).toHaveCount(0);
   await expect(openReview).toBeFocused();
@@ -270,17 +440,18 @@ test('long ranked posts show the full original immediately and keep highlighted 
   await expect(link).toHaveAttribute('href','https://example.org/report');
   expect(await link.evaluate(el=>!!el.closest('button,[role="button"]'))).toBe(false);
   await card.getByTestId('passage-highlight').last().getByRole('button').focus(); await page.keyboard.press('Enter');
-  const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.locator('.selected-passage')).toHaveText(linked);
+  const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});
+  await expect(dialog.locator('.selected-passage > span')).toHaveText(linked);
   await page.keyboard.press('Escape');
   expect(stats.batchCalls).toBe(0); expect(stats.reviews).toHaveLength(0);
 });
 
 test('four keyboard and touch ratings leave the editorial score and the feed filter in place', async ({page}, info) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   await mockAPI(page, {savedReads: true});
   await page.goto('/');
   const filters = page.getByRole('group', {name: 'Feed filters'});
-  const selectedFilter = filters.getByRole('button', {name: 'Has Claims'});
+  const selectedFilter = filters.getByRole('button', {name: 'With claims'});
   const card = page.getByTestId('post-card').first();
   await expect(card).toBeVisible();
   const ratings = card.getByRole('group', {name: 'Community harm rating'});
@@ -334,17 +505,17 @@ test('a long archived post keeps its original intact and its full report and sou
   const open = card.getByRole('button', {name: 'Review & sources'});
   await open.click();
   const dialog = page.getByRole('dialog');
-  const report = dialog.getByRole('region', {name: 'The Actual Truth'});
+  const report = dialog.getByRole('article', {name: 'The Actual Truth', exact: true});
   await expect(report).toContainText('Phase 1 lists separate repair and inspection costs.');
   await expect(report).not.toContainText('See the final ledger entry.');
-  const citation = report.getByRole('link', {name: 'Bridge cost record'});
+  const citation = dialog.getByRole('link', {name: 'Bridge cost record'});
   await expect(citation).toHaveAttribute('href', source);
   await citation.focus();
   await expect(citation).toBeInViewport();
   expect(await dialog.locator('.dialog-body').evaluate(body => body.scrollWidth <= body.clientWidth)).toBeTruthy();
-  await dialog.getByRole('button', {name: /Claims and sources/}).click();
-  await dialog.getByText('Why this verdict', {exact: true}).click();
-  await expect(dialog.locator('.claim-assessment')).toContainText(explanation);
+  await expect(report.getByRole('button', {name: /Claims and sources|Score breakdown/})).toHaveCount(0);
+  await dialog.locator('.review-appendix > summary').click();
+  await expect(dialog.locator('.article-claim-notes')).toContainText(explanation);
   await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
 });
@@ -365,16 +536,16 @@ test('feed, bookmarks, regular comments and ranked commenters use the same passa
   const author=await comment.locator('.ranked-author a').textContent();
   const before={batch:stats.batchCalls,reviews:stats.reviews.length};
   await comment.getByTestId('passage-highlight').first().click();
-  const dialog=page.getByRole('dialog',{name:'This passage',exact:true});
-  await expect(dialog.locator('.selected-passage')).toHaveText(text!);
-  await expect(dialog.locator('.passage-attribution')).toContainText(author!);
+  const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});
+  await expect(dialog.locator('.selected-passage > span')).toHaveText(text!);
+  await expect(dialog.locator('.selected-passage')).toHaveAccessibleName('Original wording · ' + author);
   await page.keyboard.press('Escape');
   expect(stats.batchCalls).toBe(before.batch); expect(stats.reviews).toHaveLength(before.reviews);
   const rankingStats=await setupRanking(page);
   await page.getByRole('tab',{name:'Commenters',exact:true}).click();
   await page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText:insult}).click();
-  await expect(dialog.locator('.selected-passage')).toHaveText(insult);
-  await expect(dialog.locator('.passage-attribution')).toContainText('@fixture_commenter');
+  await expect(dialog.locator('.selected-passage > span')).toHaveText(insult);
+  await expect(dialog.locator('.selected-passage')).toHaveAccessibleName('Original wording · @fixture_commenter');
   expect(rankingStats.batchCalls).toBe(0); expect(rankingStats.reviews).toHaveLength(0);
 });
 

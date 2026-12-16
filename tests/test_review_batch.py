@@ -381,7 +381,9 @@ def test_all_queries_unavailable_still_completes_unverified_review(batch_provide
     assert state.status == "done"
     assert state.result.fact_check.verdict == "unverifiable"
     assert not state.result.fact_check.sources_checked
-    assert state.result.harm_composition.factuality_risk == 0
+    assert state.result.harm_composition.factuality_risk == 5
+    assert state.result.harm_composition.claim_risks[0].editorial_label == "unsupported"
+    assert state.result.harm_composition.graded_at
 
 
 def test_transient_retry_survives_restart_and_reuses_completed_stages(batch_provider):

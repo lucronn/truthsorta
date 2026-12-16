@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { ArrowUpRight, ChevronDown, FileSearch } from 'lucide-react';
+import { ChevronDown, FileSearch } from 'lucide-react';
 import { APIError } from './api';
+import { showImageTranscripts } from './readerFeatures';
 import { numberedImages } from './reviewImages';
 import { fetchSecondAnalysis, secondAnalysisPath, type AnalysisEvidence, type AnalysisFinding, type SecondAnalysisReport } from './secondAnalysisApi';
 import { safeUrl } from './text';
-import type { Post } from './types';
+import type { Post, Source } from './types';
 import './second-analysis.css';
 
 type RequestIntent = 'open' | 'check' | 'retry';
@@ -97,6 +98,7 @@ function Evidence({evidence, isReply, images}: {evidence: AnalysisEvidence; isRe
     case 'source': label = 'Source passage'; break;
     case 'reviewed_claim': label = 'Saved review'; break;
     case 'screenshot': {
+      if (!showImageTranscripts) return null;
       const number = image_index == null ? undefined : images[image_index];
       label = number ? `Image ${number} transcript` :
         `Saved screenshot transcript${image_index == null ? '' : ' ' + (image_index + 1)}`;
@@ -110,10 +112,17 @@ function Evidence({evidence, isReply, images}: {evidence: AnalysisEvidence; isRe
         {origin === 'screenshot' && !speaker && ' · Speaker unclear'}
         {evidence.uncertain && <strong> · {origin === 'screenshot' ? 'Transcription uncertain' : 'Evidence uncertain'}</strong>}
       </span>
-      {link && <a href={link} target="_blank" rel="noreferrer">{new URL(link).hostname.replace(/^www\./, '')}<ArrowUpRight aria-hidden="true" size={14} /></a>}
+      {link && <span>{new URL(link).hostname.replace(/^www\./, '')}</span>}
     </figcaption>
   </figure>;
 }
+
+// Preserve the scope of the second reading while image text is hidden.
+const imageLimits = new Map([
+  ['The second reading used saved text and transcripts. It did not inspect the original media.', 'The second reviewer relied on saved text and did not inspect the original media.'],
+  ['At least one attached image has no saved transcript.', 'Text from at least one image was unavailable for this analysis.'],
+  ['The original review marked at least one screenshot transcript as uncertain.', 'The original reviewer was unsure of some wording in an image.'],
+]);
 
 function Report({report, applied, item, isReply}: {report: SecondAnalysisReport; applied: string[]; item: Post; isReply: boolean}) {
   const id = useId();
@@ -146,7 +155,7 @@ function Report({report, applied, item, isReply}: {report: SecondAnalysisReport;
     })}
     {!!report.limitations?.length && <section aria-labelledby={id + '-limits'}>
       <h4 id={id + '-limits'}>Limits of this analysis</h4>
-      <ul>{report.limitations.map(limit => <li key={limit}>{limit}</li>)}</ul>
+      <ul>{report.limitations.map(limit => <li key={limit}>{showImageTranscripts ? limit : imageLimits.get(limit) ?? limit}</li>)}</ul>
     </section>}
     <section aria-labelledby={id + '-checks'}>
       <h4 id={id + '-checks'}>Future reviewer checks</h4>
@@ -168,8 +177,20 @@ const statusMessages = {
   ready: 'Second analysis ready.',
 };
 
-function AnalysisBody({path, item, isReply, toggleID}: {path: string; item: Post; isReply: boolean; toggleID: string}) {
+type PublishSources = (sources: Source[]) => void;
+
+function AnalysisBody({path, item, isReply, toggleID, onSources}: {path: string; item: Post; isReply: boolean; toggleID: string; onSources: PublishSources}) {
   const {state, retry} = useAnalysis(path);
+  const report = state.phase === 'ready' ? state.report : undefined;
+  useEffect(() => {
+    if (!report) return;
+    const urls = new Set(report.findings.flatMap(finding => finding.evidence.flatMap(evidence => {
+      const url = safeUrl(evidence.source_url);
+      return url ? [url] : [];
+    })));
+    onSources([...urls].map(url => ({url, title: ''})));
+    return () => onSources([]);
+  }, [report, onSources]);
   const status = state.phase === 'error' ? state.message : statusMessages[state.phase];
   const action = state.phase === 'error' ? 'retry' : state.phase === 'waiting' ? 'check' : undefined;
   return <>
@@ -184,7 +205,7 @@ function AnalysisBody({path, item, isReply, toggleID}: {path: string; item: Post
   </>;
 }
 
-export function SecondAnalysis({item, parent}: {item: Post; parent?: Post}) {
+export function SecondAnalysis({item, parent, onSources}: {item: Post; parent?: Post; onSources: PublishSources}) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const path = secondAnalysisPath(parent?.id ?? item.id, parent ? item.id : undefined);
@@ -194,7 +215,7 @@ export function SecondAnalysis({item, parent}: {item: Post; parent?: Post}) {
       <FileSearch size={17} aria-hidden="true" />Second analysis<ChevronDown size={16} aria-hidden="true" />
     </button></h3>
     <div className="second-body" id={id + '-body'} hidden={!expanded}>
-      {expanded && <AnalysisBody key={path} path={path} item={item} isReply={!!parent} toggleID={id} />}
+      {expanded && <AnalysisBody key={path} path={path} item={item} isReply={!!parent} toggleID={id} onSources={onSources} />}
     </div>
   </section>;
 }

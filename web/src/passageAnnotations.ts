@@ -1,9 +1,9 @@
-import { claimQuote, containsClaimNumbers, screenshotClaimQuote } from './claimQuote';
-import { researchedVerdict } from './claimResearch';
+import { containsClaimNumbers, savedClaimQuote, screenshotClaimQuote } from './claimQuote';
+import { claimRiskText, researchedVerdict, unsupportedRisk } from './claimResearch';
 import { cleanText } from './text';
 import { findingPassage, rejectsImage } from './reviewStatus';
 import { factualityStrength, severityLevel, severityPalette, severityStrength } from './severity';
-import type { ClaimContribution, ClaimResearch, FactReview, HarmFinding, Level, ScreenshotTranscript } from './types';
+import type { ClaimResearch, ClaimRisk, FactReview, HarmComposition, HarmFinding, Level, ScreenshotTranscript } from './types';
 
 export const highlightKinds = {
   violence: { label: 'Threats / violence', rgb: '198, 48, 76' },
@@ -18,7 +18,7 @@ export type HighlightKind = keyof typeof highlightKinds;
 export interface PassageSignal { kind: HighlightKind; intensity: number; uncertain: boolean }
 export interface Passage {
   start: number; end: number; text: string;
-  claims: { index: number; claim: FactReview['claims'][number]; research?: ClaimResearch; context?: string; points?: number }[];
+  claims: { index: number; claim: FactReview['claims'][number]; research?: ClaimResearch; context?: string; points?: number; risk?: ClaimRisk }[];
   findings: { index: number; finding: HarmFinding }[];
   signals: PassageSignal[];
 }
@@ -58,12 +58,13 @@ function uniqueRange(text: string, excerpt: string): [number, number] | null {
 
 /** Local presentation only. No new detection, score, or source lookup. */
 export function annotatePassages(
-  text: string, fact?: FactReview | null, contributions?: ClaimContribution[], screenshot?: ScreenshotTranscript,
+  text: string, fact?: FactReview | null,
+  composition?: Pick<HarmComposition, 'claim_risks' | 'contributions'> | null, screenshot?: ScreenshotTranscript,
 ): Passage[] {
   text = cleanText(text);
   const plain = (start: number, end: number): Passage => ({ start, end, text: text.slice(start, end), claims: [], findings: [], signals: [] });
   if (!fact) return [plain(0, text.length)];
-  const pointsByClaim = new Map(contributions?.map(claim => [claim.claim_index, claim.base_points]));
+  const pointsByClaim = new Map(composition?.contributions?.map(claim => [claim.claim_index, claim.base_points]));
   const passages: Passage[] = [];
   const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
   let cursor = 0;
@@ -84,9 +85,10 @@ export function annotatePassages(
   const intersects = (p: Passage, range: [number, number]) => p.text.trim() && p.start < range[1] && p.end > range[0];
   fact.claims.forEach((claim, index) => {
     const match = screenshot ? screenshotClaimQuote(claim.claim, fact.screenshot_transcripts || []) : undefined;
-    const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : claimQuote(claim.claim, text);
-    const saved = {index, claim, research: fact.claim_research?.find(check => check.claim_index === index),
-      context: quote?.context, points: pointsByClaim.get(index)};
+    const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : savedClaimQuote(fact, index, text);
+    const risk = claim.verdict === 'unverifiable' ? unsupportedRisk(composition, index) : undefined;
+    const saved = {index, claim, risk, research: fact.claim_research?.find(check => check.claim_index === index),
+      context: quote?.context, points: claim.verdict === 'unverifiable' ? risk?.points : pointsByClaim.get(index)};
     if (!screenshot) {
       const exact = findingPassage(text, claim.claim) ?? findingPassage(text, claim.claim.replace(/[.!?]$/, ''));
       if (exact) {
@@ -112,7 +114,9 @@ export function annotatePassages(
       if (claim.verdict === 'disputed' || claim.verdict === 'mixed') {
         signals.push({kind: 'misinfo', intensity: factualityStrength(claim.verdict, points)!, uncertain: false});
       }
-      if (claim.verdict === 'unverifiable') signals.push({ kind: 'uncertain', intensity: .12, uncertain: true });
+      if (claim.verdict === 'unverifiable') {
+        signals.push({kind: 'uncertain', intensity: factualityStrength(claim.verdict, points) ?? 0, uncertain: true});
+      }
     }
     for (const kind of Object.keys(highlightKinds) as HighlightKind[]) {
       const matches = signals.filter(s => s.kind === kind);
@@ -131,14 +135,20 @@ export function primaryPassageSignal(signals: PassageSignal[]): PassageSignal | 
 }
 
 export function passageColor(signal: PassageSignal): string {
-  const rgb = signal.kind === 'uncertain' ? highlightKinds.uncertain.rgb : severityPalette[severityLevel(signal.intensity)].rgb;
-  return `rgba(${rgb}, ${.65 + signal.intensity * .35})`;
+  const unscored = signal.kind === 'uncertain' && signal.intensity === 0;
+  const rgb = unscored ? highlightKinds.uncertain.rgb : severityPalette[severityLevel(signal.intensity)].rgb;
+  const strength = unscored ? severityStrength.none : signal.intensity;
+  return `rgba(${rgb}, ${.65 + strength * .35})`;
 }
 
 export function passageLabel(passage: Passage): string {
   const labels = passage.findings.map(({finding}) => `${finding.status === 'possible' ? 'Possible ' : ''}${categoryName(finding.category)}`);
-  passage.claims.forEach(({claim, research}) => {
+  passage.claims.forEach(({claim, research, risk}) => {
     if (claim.verdict === 'supported' || claim.verdict === 'satire') return;
+    if (risk) {
+      labels.push(claimRiskText(risk));
+      return;
+    }
     labels.push(claim.verdict === 'disputed' && !research ? 'Disputed claim' : researchedVerdict(claim.verdict, research));
   });
   return [...new Set(labels)].join(' · ');

@@ -1,18 +1,12 @@
-import { ArrowUpRight, BookOpen, ChevronDown } from 'lucide-react';
+import { BookOpen, ChevronDown } from 'lucide-react';
 import { safeUrl } from './api';
-import { SourceRefs } from './ReviewSources';
 import { scriptureExcerpt, scripturePassage } from './scriptureExcerpts';
-import type { ChristianAlignmentAssessment, ChristianObservation, Level } from './types';
+import type { ChristianAlignmentAssessment, ChristianObservation, Level, Review } from './types';
 import './christlike.css';
 
-export const verdictLabels = {
-  aligns: 'Aligns',
-  in_tension: 'In tension',
-  mixed: 'Mixed',
-  unclear: 'No clear comparison',
-};
+export const bibleHeading = 'The Bible says...';
 
-export function christianJudgment(verdict: ChristianAlignmentAssessment['verdict'], level?: Level) {
+function christianJudgment(verdict: ChristianAlignmentAssessment['verdict'], level?: Level) {
   if (verdict === 'in_tension') {
     return level === 'critical' || level === 'high' ? {latin: 'Gehenna', label: 'HELL'} : {latin: 'Reprehensio', label: 'REBUKE'};
   }
@@ -22,13 +16,32 @@ export function christianJudgment(verdict: ChristianAlignmentAssessment['verdict
 
 const violentConduct = new Set(['Promoting violence or intimidation', 'Calling for summary punishment', 'Urging force to settle a dispute']);
 
-export function leadingChristianObservation(signals: ChristianAlignmentAssessment['signals']) {
+function leadingChristianObservation(signals: ChristianAlignmentAssessment['signals']) {
   const primary = signals.find(signal => signal.primary);
   if (primary) return primary;
   // Cached assessments from older readers did not identify a primary observation.
   const clashes = signals.filter(signal => signal.direction === 'clashes');
   return clashes.find(signal => violentConduct.has(signal.behavior))
     || clashes.find(signal => signal.behavior !== 'An assertion contradicted by evidence') || clashes[0] || signals[0];
+}
+
+export function cardTeaching(review: Review) {
+  const assessment = review.christlike;
+  if (!assessment) return;
+  const {verdict, signals} = assessment;
+  const judgement = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
+  if (!judgement) return;
+  const matching = signals.filter(signal =>
+    verdict === 'mixed' || signal.direction === (verdict === 'aligns' ? 'supports' : 'clashes'));
+  const lead = leadingChristianObservation(matching.filter(signal => scriptureExcerpt(signal.scripture.reference)));
+  const verse = lead && scriptureExcerpt(lead.scripture.reference);
+  if (verse) return {verse, judgement};
+}
+
+export function Judgement({label}: {label: string}) {
+  return <span className="bible-judgement" role="group" aria-label="Biblical judgement">
+    <strong data-verdict={label}>{label}</strong>
+  </span>;
 }
 
 function groupObservations(observations: ChristianObservation[], keyFor: (observation: ChristianObservation) => string) {
@@ -45,16 +58,15 @@ function groupObservations(observations: ChristianObservation[], keyFor: (observ
 function TeachingReading({ observations, verdict }: {
   observations: ChristianObservation[]; verdict: ChristianAlignmentAssessment['verdict'];
 }) {
-  const {behavior, direction, scripture: {reference, url, teaching}} = observations[0];
+  const {behavior, direction, scripture: {reference, teaching}} = observations[0];
   const scripture = scripturePassage(reference);
-  const href = scripture?.url || safeUrl(url);
   const supports = direction === 'supports';
   const needsDirection = verdict === 'mixed' || verdict === 'unclear' || (verdict === 'aligns') !== supports;
   const evidence = groupObservations(observations, item => JSON.stringify([item.source, safeUrl(item.fact_source_url)]));
   return <li>
     <h4 className={`christian-${direction}`}>{behavior}{needsDirection && <small>{supports ? 'Aligns' : 'In tension'}</small>}</h4>
     <div className="christian-scripture">
-      {href ? <a href={href} target="_blank" rel="noreferrer">{reference}<ArrowUpRight size={13} aria-hidden="true" /></a> : <strong>{reference}</strong>}
+      <strong>{reference}</strong>
       {scripture ? <>
         <small className="christian-translation">World English Bible Classic</small>
         <blockquote className="christian-verse-text" cite={scripture.url}>
@@ -63,8 +75,7 @@ function TeachingReading({ observations, verdict }: {
       </> : <p>Teaching summary · {teaching}</p>}
     </div>
     {evidence.map(([key, examples]) => {
-      const {source, fact_source_url} = examples[0];
-      const factSource = safeUrl(fact_source_url);
+      const {source} = examples[0];
       const scope = source === 'reviewed_claim' ? (examples.length === 1 ? 'Reviewed assertion' : 'Reviewed assertions')
         : source === 'image' ? 'Evidence from the shared image' : undefined;
       return <div className="christian-evidence" key={key}>
@@ -75,7 +86,6 @@ function TeachingReading({ observations, verdict }: {
             <p className="christian-application">{application}</p>
           </li>)}
         </ul>
-        {factSource && <SourceRefs urls={[factSource]} />}
       </div>;
     })}
   </li>;
@@ -91,12 +101,12 @@ export function ChristianAlignment({ assessment, contentLevel }: {
   const observations = lead ? [lead, ...assessment.signals.filter(signal => signal !== lead).sort(
     (a, b) => Number(a.direction === 'supports') - Number(b.direction === 'supports'),
   )] : [];
-  const status = verdictLabels[verdict];
   const judgment = christianJudgment(verdict, contentLevel);
   const preview = lead && scriptureExcerpt(lead.scripture.reference);
-  const label = <span className="christian-label"><BookOpen size={16} aria-hidden="true" />Christian teaching</span>;
-  const state = <span className={`christian-state christian-${verdict}`}>
-    {judgment && <span className="christian-latin" lang="la">{judgment.latin}</span>}<span>{status}</span>
+  const label = <span className="christian-label"><BookOpen size={16} aria-hidden="true" />{preview ? bibleHeading : 'Christian teaching'}</span>;
+  const state = <span className="christian-state">
+    {judgment ? <><span className="christian-latin" lang="la">{judgment.latin}</span>
+      <Judgement label={judgment.label} /></> : 'No clear comparison'}
   </span>;
   if (!lead) return <div className="christian-status" data-testid="christian-alignment">
     {label}{state}

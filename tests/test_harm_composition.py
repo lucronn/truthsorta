@@ -62,7 +62,7 @@ def test_later_audited_conclusions_resolve_source_access_gaps_and_preserve_other
 
 @pytest.mark.parametrize("verdict,points,level", [
     ("disputed", 20, "medium"), ("mixed", 10, "low"), ("supported", 0, "low"),
-    ("unverifiable", 0, "low"), ("opinion", 0, "low"), ("satire", 0, "low"),
+    ("unverifiable", 5, "low"), ("opinion", 0, "low"), ("satire", 0, "low"),
 ])
 def test_factuality_contribution(verdict, points, level):
     result = compose_harm(content(), fact(verdict))
@@ -76,7 +76,7 @@ def test_distinct_claims_accumulate_with_diminishing_weights():
     result = compose_harm(content(), fact("mixed", ["mixed", "disputed", "disputed", "unverifiable"]))
     assert result.harm.score == 45
     assert result.composition.basis == "disputed"
-    assert result.composition.claim_indices == [1, 2, 0]
+    assert result.composition.claim_indices == [1, 2, 0, 3]
     assert compose_harm(content(), fact("mixed", ["mixed"] * 4)).harm.score == 31
 
 
@@ -268,13 +268,14 @@ def test_factuality_distinguishes_public_stakes_audited_provenance_and_minor_err
         EvidenceQuote(claim_index=0, source_url=second, quote="This unaffiliated passage does not belong to claim zero."),
     ]
     result = compose_harm(content(0, "none"), evidence).composition
-    serious, mixed, minor = result.contributions
+    serious, mixed, unsupported, minor = result.contributions
     assert (serious.claim_index, serious.base_points, serious.factors.evidence_points) == (1, 29, 4)
     assert serious.factors.stakes_points == 5
     assert (minor.claim_index, minor.base_points, minor.factors.evidence_points) == (0, 5, 0)
     assert minor.factors.materiality == "incidental"
     assert (mixed.claim_index, mixed.base_points, mixed.weight) == (2, 10, 0.5)
-    assert result.factuality_risk == 35 and result.uncertain_claim_indices == [3]
+    assert (unsupported.claim_index, unsupported.base_points, unsupported.weight) == (3, 10, 0.25)
+    assert result.factuality_risk == 37 and result.uncertain_claim_indices == [3]
 
     evidence.evidence_quotes[1].quote = evidence.evidence_quotes[0].quote
     assert compose_harm(content(), evidence).composition.contributions[0].base_points == 27

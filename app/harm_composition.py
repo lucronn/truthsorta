@@ -3,6 +3,7 @@
 Weights are explicit product policy, not calibrated probabilities or proof of harm.
 """
 from datetime import datetime, timezone
+from pathlib import Path
 import math
 import re
 import unicodedata
@@ -12,17 +13,19 @@ from .agent import _release
 from .budget import wait_for_result
 from .cache import ResultCache, cache_key
 from .claim_context import PUBLIC_STAKES, is_incidental
+from .claim_risk import editorial_lie_indices
 from .errors import CacheError
 from .harm import _LEVEL_THRESHOLDS
 from .models import HarmScore
 from .review_models import (
-    ClaimContribution, ComposedHarm, FactReview, FactualityFactors, HarmComposition, ReviewRequest, SpeakerContext,
+    ClaimContribution, ClaimRisk, ComposedHarm, FactReview, FactualityFactors, HarmComposition, ReviewRequest, SpeakerContext,
 )
 from .settings import get_settings
 
-POLICY_VERSION = "impact-v4"
+POLICY_VERSION = "impact-v5"
 MAX_COMBINED_HARM = 100
 FACTUALITY_POINTS = {"disputed": 20, "mixed": 10}
+UNSUPPORTED_POINTS = {"unresearched": 5, "researched": 10, "lie": 20}
 PUBLIC_STAKES_POINTS = 5
 AUDITED_PASSAGE_POINTS = 2
 LINKED_HARM_POINTS = 3
@@ -31,7 +34,6 @@ CLAIM_CAP = 30
 LINKED_HARM = {"misinformation", "disinformation", "scapegoating", "conspiratorial_targeting", "exclusionary_rhetoric"}
 ORIGINAL_POST_HOSTS = {"truthsocial.com", "trumpstruth.org"}
 AUTHORITY_UPLIFT = 0.5
-ROLE_VERIFIED_THROUGH = "2026-11-26"
 ROLE_SOURCE = "https://www.whitehouse.gov/administration/donald-j-trump/"
 PARTIAL_COVERAGE = re.compile(r"\b(partial|unexamined|not checked|not verified|could not|unable to|insufficient|unavailable|not analyzed|not analysed|cannot verify|limited source coverage|missing context)\b", re.I)
 SOURCE_ACCESS = re.compile(
@@ -62,7 +64,8 @@ def _round(value: float) -> int:
     return math.floor(value + 0.5)
 
 
-def speaker_context(body: ReviewRequest | None = None) -> SpeakerContext:
+def speaker_context(body: ReviewRequest | None = None, fact: FactReview | None = None, *,
+                    cache_path: Path | None = None) -> SpeakerContext:
     # Context is supplied attribution, not proof that an arbitrary API input was
     # actually authored by this person. Match the first-party prefix only: parent
     # text, a quoted username and ordinary commenters cannot acquire this role.
@@ -77,13 +80,16 @@ def speaker_context(body: ReviewRequest | None = None) -> SpeakerContext:
             return SpeakerContext()
         stamp = stamp.astimezone(timezone.utc)
         first = datetime(2017, 1, 20, 17, tzinfo=timezone.utc) <= stamp < datetime(2021, 1, 20, 17, tzinfo=timezone.utc)
-        second = datetime(2025, 1, 20, 17, tzinfo=timezone.utc) <= stamp and stamp.date().isoformat() <= ROLE_VERIFIED_THROUGH
+        second = (datetime(2025, 1, 20, 17, tzinfo=timezone.utc) <= stamp < datetime(2029, 1, 20, 17, tzinfo=timezone.utc)
+                  and stamp <= datetime.now(timezone.utc))
         if not (first or second):
             return SpeakerContext(basis="The supplied date is outside the documented presidential periods.")
     except ValueError:
         return SpeakerContext()
+    indices = editorial_lie_indices(body, fact, cache_path or get_settings().cache_path) if fact else []
     return SpeakerContext(role="us_president", uplift=AUTHORITY_UPLIFT, role_source=ROLE_SOURCE,
-                          basis=f"Attributed author/date: @realDonaldTrump, {stamp.date().isoformat()}. Role profile verified through {ROLE_VERIFIED_THROUGH}; attribution is supplied context.",
+                          editorial_lie_indices=indices,
+                          basis=f"Attributed author/date: @realDonaldTrump, {stamp.date().isoformat()}.",
                           potential_reach="Presidential authority and potential national/global amplification; actual exposure is not measured.")
 
 
@@ -92,26 +98,32 @@ def _claim_identity(text: str) -> str:
 
 
 
-def _factuality_contributions(fact: FactReview) -> list[ClaimContribution]:
-    if not fact.sources_checked or fact.verification_method != "web_sources":
-        return []
-    sources = {source.url for source in fact.sources}
+def _factuality_contributions(fact: FactReview, speaker: SpeakerContext) -> tuple[list[ClaimContribution], list[ClaimRisk]]:
+    sources = {source.url for source in fact.sources} if fact.sources_checked and fact.verification_method == "web_sources" else set()
+    researched = {n.claim_index for n in fact.claim_research if n.status == "inconclusive" and n.sources_reviewed > 0}
+    risks = []
     audits = {audit.url: audit.content_sha256 for audit in fact.evidence_audit if audit.content_sha256}
     linked_claims = {index for finding in fact.content_harm.findings
                      if finding.status == "identified" and finding.confidence != "low" and finding.category in LINKED_HARM
                      for index in finding.claim_indices}
     unique = {}
     for index, claim in enumerate(fact.claims):
-        if claim.verdict not in FACTUALITY_POINTS or not claim.source_urls or not set(claim.source_urls).issubset(sources):
+        tier = None
+        if claim.verdict == "unverifiable":
+            tier = "researched" if index in researched else "unresearched"
+            if index in researched and speaker.role == "us_president" and index in speaker.editorial_lie_indices:
+                tier = "lie"
+            base = UNSUPPORTED_POINTS[tier]
+        elif claim.verdict in FACTUALITY_POINTS and claim.source_urls and set(claim.source_urls).issubset(sources):
+            base = FACTUALITY_POINTS[claim.verdict]
+        else:
             continue
-        identity = _claim_identity(claim.claim)
-        if not identity:
-            continue
+        identity = _claim_identity(claim.claim) or claim.claim.strip()
         materiality = "incidental" if is_incidental(claim.claim, has_images=bool(fact.images_included)) else (
             "public" if any(pattern.search(claim.claim) for pattern, _ in PUBLIC_STAKES) else "ordinary"
         )
         matched = []
-        for quote in fact.evidence_quotes:
+        for quote in (() if tier else fact.evidence_quotes):
             if quote.claim_index != index or quote.source_url not in claim.source_urls or quote.source_url not in audits:
                 continue
             host = (urlsplit(quote.source_url).hostname or "").lower().rstrip(".").removeprefix("www.")
@@ -120,13 +132,15 @@ def _factuality_contributions(fact: FactReview) -> list[ClaimContribution]:
         distinct = any(all(a != b for a, b in zip(left, right))
                        for i, left in enumerate(matched) for right in matched[i + 1:])
         factors = FactualityFactors(
-            verdict_points=FACTUALITY_POINTS[claim.verdict], materiality=materiality,
+            verdict_points=base, materiality=materiality,
             stakes_points=PUBLIC_STAKES_POINTS if materiality == "public" else 0,
             evidence_points=AUDITED_PASSAGE_POINTS * (2 if distinct else int(bool(matched))),
             linked_harm_points=LINKED_HARM_POINTS if index in linked_claims else 0,
         )
         cap = MINOR_CLAIM_CAP if materiality == "incidental" else CLAIM_CAP
         points = min(cap, factors.verdict_points + factors.stakes_points + factors.evidence_points + factors.linked_harm_points)
+        if tier:
+            risks.append(ClaimRisk(claim_index=index, points=points, editorial_label="lie" if tier == "lie" else "unsupported"))
         previous = unique.get(identity)
         if previous is None or (points, claim.verdict == "disputed") > (previous[0], previous[2] == "disputed"):
             unique[identity] = (points, index, claim.verdict, factors)
@@ -134,22 +148,23 @@ def _factuality_contributions(fact: FactReview) -> list[ClaimContribution]:
     return [ClaimContribution(
         claim_index=index, verdict=verdict, base_points=points, weight=0.5 ** rank,
         weighted_points=points * 0.5 ** rank, factors=factors,
-    ) for rank, (points, index, verdict, factors) in enumerate(ordered)]
+    ) for rank, (points, index, verdict, factors) in enumerate(ordered)], risks
 
 
 def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None) -> ComposedHarm:
     speaker = speaker or SpeakerContext()
     risk, basis, contributions = 0, "no_adjustment" if fact else "unavailable", []
-    uncertain, partial = [], False
+    uncertain, partial, claim_risks = [], False, []
     if fact:
         uncertain = [i for i, claim in enumerate(fact.claims) if claim.verdict == "unverifiable"]
         partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations) and not _source_access_resolved(fact)
         if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
-        contributions = _factuality_contributions(fact)
+        contributions, claim_risks = _factuality_contributions(fact, speaker)
         risk = _round(sum(c.weighted_points for c in contributions))
         if contributions:
-            basis = "disputed" if any(c.verdict == "disputed" for c in contributions) else "mixed"
+            verdicts = {c.verdict for c in contributions}
+            basis = next(v for v in ("disputed", "mixed", "unverifiable") if v in verdicts)
     # Influence can amplify identified risk, never manufacture it from zero or
     # from an unavailable source review. It does not assert a measured audience.
     authority = _round((content.score + risk) * speaker.uplift) if fact else 0
@@ -161,19 +176,19 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     if fact is None:
         explanation = "Fact check unavailable. This is the content score only; no regrade has been completed."
     elif contributions:
-        explanation = (f"{len(contributions)} distinct cited disputed/mixed claim(s) contribute {risk} information-risk points. "
-                       "Each claim is weighted by its saved verdict, public stakes, matched evidence and any linked harm finding. "
-                       "Minor errors are capped at five points. Each additional distinct claim counts half as much as the previous one.")
+        explanation = f"Factuality risk adds {applied} points."
+        if len(contributions) > 1:
+            explanation += " Each additional distinct claim counts half as much as the previous one."
     else:
-        explanation = "No cited disputed or mixed claim adds information-risk points. Unverified does not mean false."
+        explanation = "No factuality adjustment."
     if authority:
-        explanation += f" Presidential authority and potential reach add {authority_applied} points. The requested adjustment is 50% of identified risk, and actual audience size is unknown."
+        explanation += f" Presidential reach adds {authority_applied} points."
     if limited:
         explanation += f" The components total {requested_total} before the 100-point limit."
     evidence_status = "unavailable" if fact is None else "gaps" if uncertain or partial or (fact.verdict == "unverifiable" and not fact.claims) else "complete"
     evidence_note = ("Saved evidence is unavailable." if fact is None else
-                     f"{len(uncertain)} claim(s) remain unverified. " + ("The saved review reports incomplete coverage. " if partial else "") +
-                     "Uncertainty is not a falsehood finding; the displayed score covers identified risks, and unresolved risks may be missing."
+                     ("The saved review reports incomplete coverage. " if partial else "") +
+                     ("Unsupported claims receive editorial risk points. Intent remains unknown." if uncertain else "")
                      if evidence_status == "gaps" else
                      "Uses the saved claims and citations only; original source dates and limitations still apply.")
     level, ordinal = content.level, content.ordinal
@@ -187,7 +202,7 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
         policy_version=POLICY_VERSION, status="complete" if fact else "unavailable",
         content_score=content.score, factuality_risk=risk, factuality_adjustment=applied,
         authority_risk=authority, authority_adjustment=authority_applied, speaker=speaker,
-        contributions=contributions, uncertain_claim_indices=uncertain, evidence_status=evidence_status,
+        contributions=contributions, claim_risks=claim_risks, uncertain_claim_indices=uncertain, evidence_status=evidence_status,
         evidence_note=evidence_note, severity_ceiling=MAX_COMBINED_HARM, ceiling_applied=limited,
         combined_score=total, basis=basis, claim_indices=[c.claim_index for c in contributions], explanation=explanation,
         graded_at=datetime.now(timezone.utc).isoformat(),
@@ -201,7 +216,8 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
 
 def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContext | None = None) -> str:
     return cache_key("composed-harm", {
-        "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
+        "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "unsupported": UNSUPPORTED_POINTS,
+        "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
         "max_combined_harm": MAX_COMBINED_HARM, "rounding": "half_up", "coverage_pattern": PARTIAL_COVERAGE.pattern,

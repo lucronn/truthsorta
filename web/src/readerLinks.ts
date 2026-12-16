@@ -1,12 +1,22 @@
-import type { ReviewSection } from './Assessment';
+import { showImageTranscripts } from './readerFeatures';
 import type { ArchiveFilter } from './types';
+
+export type PassageKey = `text-${number}` | `transcript-${number}-${number}` | `image-${number}`;
+export type ReviewTarget = 'overview' | PassageKey;
+
+export function isPassageKey(value: string | null): value is PassageKey {
+  // Older links to hidden transcripts open the item's full review.
+  if (!showImageTranscripts && value?.startsWith('transcript-')) return false;
+  return !!value && /^(?:text-\d{1,9}|transcript-\d{1,5}-\d{1,9}|image-\d{1,5})$/.test(value);
+}
 
 export type ReaderPage = 'feed' | 'saved' | 'rankings' | 'recap' | 'archive';
 export type FeedView = { filter: ArchiveFilter; query: string; media: boolean };
 
-export function reviewHash(postID: string, commentID?: string, section: ReviewSection = 'overview') {
+export function reviewHash(postID: string, commentID?: string, target: ReviewTarget = 'overview') {
   const comment = commentID ? `/comment-${encodeURIComponent(commentID)}` : '';
-  return `#post-${encodeURIComponent(postID)}${comment}?review=${section}`;
+  const query = isPassageKey(target) ? `review=overview&passage=${target}` : 'review=overview';
+  return `#post-${encodeURIComponent(postID)}${comment}?${query}`;
 }
 
 export function reviewUrl(postID: string, commentID?: string) {
@@ -21,15 +31,17 @@ export function readerRoute(hash: string) {
   const archive = /^#post-([0-9]{1,64})(?:\/comment-([0-9]{1,64}))?$/.exec(path);
   const page: ReaderPage = archive ? 'archive' : path === '#saved' ? 'saved' :
     path === '#hall-of-claims' || path === '#top20' ? 'rankings' : path === '#weekly-recap' ? 'recap' : 'feed';
-  const target = params.get('review');
-  const section: ReviewSection | undefined = archive && target ?
-    target === 'harm' || target === 'facts' ? target : 'overview' : undefined;
+  // Older shared links used review=harm or review=facts for the same item.
+  const review = !!(archive && params.get('review'));
+  const passage = params.get('passage');
+  const claim = params.get('claim');
+  const focusClaim = review && claim && /^\d{1,6}$/.test(claim) && Number(claim) > 0 ? Number(claim) - 1 : undefined;
   const filter = params.get('filter');
   const view: FeedView = {
     filter: filter === 'reviewed' || filter === 'high_harm' ? filter : 'claims',
     query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media',
   };
-  return {page, postID: archive?.[1], commentID: archive?.[2], section, view};
+  return {page, postID: archive?.[1], commentID: archive?.[2], review, focusClaim, passage: review && isPassageKey(passage) ? passage : undefined, view};
 }
 
 export function listHash(page: 'feed' | 'saved', view: FeedView) {

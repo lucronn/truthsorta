@@ -303,6 +303,7 @@ class SpeakerContext(BaseModel):
     role_source: str | None = None
     potential_reach: str = "Unknown; actual audience was not measured."
     uplift: float = Field(default=0.0, ge=0, le=0.5)
+    editorial_lie_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=list, max_length=8)
 
 
 class FactualityFactors(BaseModel):
@@ -315,10 +316,18 @@ class FactualityFactors(BaseModel):
     linked_harm_points: int
 
 
+class ClaimRisk(BaseModel):
+    """Per-assertion editorial rating, before the duplicate and decay rules."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    claim_index: int = Field(ge=0, le=7)
+    points: int = Field(ge=1, le=30)
+    editorial_label: Literal["lie", "unsupported"]
+
+
 class ClaimContribution(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     claim_index: int = Field(ge=0, le=7)
-    verdict: Literal["disputed", "mixed"]
+    verdict: Literal["disputed", "mixed", "unverifiable"]
     base_points: int = Field(ge=0, le=30)
     weight: float = Field(gt=0, le=1)
     weighted_points: float = Field(gt=0, le=30)
@@ -336,6 +345,7 @@ class HarmComposition(BaseModel):
     authority_adjustment: int = Field(default=0, ge=0, le=80)
     speaker: SpeakerContext = Field(default_factory=SpeakerContext)
     contributions: list[ClaimContribution] = Field(default_factory=list, max_length=8)
+    claim_risks: list[ClaimRisk] = Field(default_factory=list, max_length=8)
     uncertain_claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=list, max_length=8)
     evidence_status: Literal["complete", "gaps", "unavailable"] = "complete"
     evidence_note: str = ""
@@ -343,7 +353,7 @@ class HarmComposition(BaseModel):
     ceiling_applied: bool = False
     graded_at: str | None = None
     combined_score: int = Field(ge=0, le=100)
-    basis: Literal["disputed", "mixed", "no_adjustment", "unavailable"]
+    basis: Literal["disputed", "mixed", "unverifiable", "no_adjustment", "unavailable"]
     claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(default_factory=list, max_length=8)
     explanation: str
     cached: bool = False
@@ -414,5 +424,9 @@ class ItemReview(BaseModel):
     @property
     def publishable(self) -> bool:
         fact = self.fact_check
-        return bool(self.harm and fact and not self.error_code and not fact.pending_research()
-                    and (fact.claims or fact.fact_check_status != "insufficient_evidence"))
+        if not self.harm or not fact or self.error_code:
+            return False
+        if not fact.claims:
+            return fact.fact_check_status != "insufficient_evidence"
+        graded = {r.claim_index for r in self.harm_composition.claim_risks} if self.harm_composition else set()
+        return fact.pending_research().keys() <= graded

@@ -20,8 +20,9 @@ export interface ScreenshotTranscript { image_index: number; speaker: string | n
 export interface FactReview { screenshot_transcripts?: ScreenshotTranscript[]; claim_research?: ClaimResearch[]; summary: string; verdict: ReviewVerdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
 export interface SpeakerContext { role: 'us_president' | 'ordinary_or_unknown'; basis: string; role_source: string | null; potential_reach: string; uplift: number }
 export interface FactualityFactors { verdict_points: number; materiality: 'incidental' | 'ordinary' | 'public'; stakes_points: number; evidence_points: number; linked_harm_points: number }
-export interface ClaimContribution { claim_index: number; verdict: 'disputed' | 'mixed'; base_points: number; weight: number; weighted_points: number; factors?: FactualityFactors | null }
-export interface HarmComposition { policy_version: string; status: 'complete' | 'unavailable'; content_score: number; factuality_risk: number; factuality_adjustment: number; authority_risk?: number; authority_adjustment?: number; speaker?: SpeakerContext; contributions?: ClaimContribution[]; uncertain_claim_indices?: number[]; evidence_status?: 'complete' | 'gaps' | 'unavailable'; evidence_note?: string; severity_ceiling?: number; ceiling_applied?: boolean; graded_at?: string | null; combined_score: number; basis: 'disputed' | 'mixed' | 'no_adjustment' | 'unavailable'; claim_indices: number[]; explanation: string; cached: boolean }
+export interface ClaimContribution { claim_index: number; verdict: 'disputed' | 'mixed' | 'unverifiable'; base_points: number; weight: number; weighted_points: number; factors?: FactualityFactors | null }
+export interface ClaimRisk { claim_index: number; points: number; editorial_label: 'lie' | 'unsupported' }
+export interface HarmComposition { claim_risks?: ClaimRisk[]; policy_version: string; status: 'complete' | 'unavailable'; content_score: number; factuality_risk: number; factuality_adjustment: number; authority_risk?: number; authority_adjustment?: number; speaker?: SpeakerContext; contributions?: ClaimContribution[]; uncertain_claim_indices?: number[]; evidence_status?: 'complete' | 'gaps' | 'unavailable'; evidence_note?: string; severity_ceiling?: number; ceiling_applied?: boolean; graded_at?: string | null; combined_score: number; basis: 'disputed' | 'mixed' | 'unverifiable' | 'no_adjustment' | 'unavailable'; claim_indices: number[]; explanation: string; cached: boolean }
 export interface ChristianObservation {
   trait: 'compassion' | 'humility' | 'mercy' | 'care_for_vulnerable' | 'truthful_speech';
   behavior: string;
@@ -58,6 +59,7 @@ export const rankingCategoryNames: Record<RankingContext['category'], string> = 
 
 export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim'; claim_excerpt?: string | null }
 export interface ExamplePost { posted_at: string; excerpt: string; reviewed: boolean }
+export interface ClaimExample { claim: string; claim_index: number; points: number | null }
 export interface PatternCount { label: string; count: number; post_count?: number | null; example_ids?: string[] }
 export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[]; samples?: Record<string, string[]> }
 export interface WordUsage { text_posts: number; terms: PatternCount[]; example_ids?: string[] }
@@ -69,6 +71,11 @@ export interface ArchiveStats {
   harm_levels: Record<Level, number>;
   posts_with_claims: number;
   posts_with_disputed_claims: number;
+  posts_with_flagged_claims?: number;
+  posts_with_unsupported_claims?: number;
+  editorial_lie_claims?: number;
+  scored_unsupported_claims?: number;
+  claim_examples?: Record<string, Record<string, ClaimExample>>;
   claim_verdicts: Record<'supported' | 'mixed' | 'disputed' | 'unverifiable', number>;
   oldest_post: string | null;
   newest_post: string | null;

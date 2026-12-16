@@ -1,21 +1,21 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, Home, Info, LoaderCircle, MessageCircle, RefreshCw, Search, ShieldCheck, Trophy, X } from 'lucide-react';
-import { ReviewDialog, type ReviewSection } from './Assessment';
+import { ReviewDialog } from './Assessment';
 import { fetchArchivedComment, fetchArchivedPost, fetchEditorial, fetchFeed, fetchThread, reviewKey, reviews } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { RankingsView } from './Rankings';
 import { WeeklyRecap } from './Editorial';
-import { CardAuthor, CardOriginal, CardReview, CardScore } from './ReviewCard';
+import { ReviewCard } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
-import { listHash, readerRoute, reviewHash, type FeedView, type ReaderPage } from './readerLinks';
+import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewTarget } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
 import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
 import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
 
-type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, section?: ReviewSection) => void;
+type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, target?: ReviewTarget) => void;
 
 function count(n?: number) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
 function PostCard({ post, entries, saved, onSave, onDetails, archived = false, bookmarkNote, onRetry }: {
@@ -31,7 +31,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const threadToggle = useRef<HTMLButtonElement>(null);
   const threadID = useId();
   const entry = entries.get(reviewKey(post));
-  const review = entry?.result;
   async function loadThread() {
     setOpen(true);
     if (thread || threadPending.current) return;
@@ -59,27 +58,28 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const pending = replies.filter(({review}) => !completedReview(review?.result) && (!review || review.status === 'queued' || review.status === 'checking')).length;
   const unavailable = replies.length - reviewed - pending;
   const complete = !!thread && replies.length > 0 && reviewed === replies.length;
+  const progress = replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies.';
+  const note = bookmarkNote && <p className="bookmark-note" role="status">
+    {bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}
+  </p>;
   return <article className="post-card" data-testid="post-card" id={`post-${post.id}`} tabIndex={-1}>
     <div className="post-body capture-card ranked-comment-card">
-      <header className="rank-comment-header">
-        <CardAuthor item={post} headingLevel={2} permalink={archived ? undefined : `#post-${post.id}`} />
-        {completedReview(review) && <CardScore item={post} review={review} onOpen={section => onDetails(post, undefined, undefined, section)} />}
-      </header>
-      <CardOriginal kind="post" item={post} entry={entry} />
-      {bookmarkNote && <p className="bookmark-note" role="status">{bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}</p>}
-      <CardReview item={post} kind="post" entry={completedReview(review) ? entry : undefined} onOpen={section => onDetails(post, undefined, undefined, section)}>
+      <ReviewCard item={post} kind="post" entry={entry} permalink={archived ? undefined : `#post-${post.id}`}
+        note={note} onOpen={target => onDetails(post, undefined, undefined, target)}>
         <div className="post-actions">
           <button ref={threadToggle} className={open ? 'active-action' : ''} onClick={() => open ? setOpen(false) : loadThread()} aria-expanded={open} aria-controls={open ? threadID : undefined} aria-label={open ? 'Hide comments' : 'Show first 100 comments'}
             aria-description={post.replies_count == null ? undefined : `${post.replies_count.toLocaleString()} ${post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social`}>
-            <MessageCircle aria-hidden="true" size={15} />{count(post.replies_count)}
+            <MessageCircle aria-hidden="true" size={15} /><span className="comment-count">{count(post.replies_count)}</span>
           </button>
           <button onClick={onSave} className={saved ? 'bookmark-action saved' : 'bookmark-action'} aria-pressed={saved} aria-label={saved ? 'Remove bookmark' : 'Bookmark post'}><Bookmark aria-hidden="true" size={16} fill={saved ? 'currentColor' : 'none'} /></button>
         </div>
-      </CardReview>
+      </ReviewCard>
     </div>
     {open && <section id={threadID} className="thread" aria-label="Comments" data-testid="thread">
-      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Comments with identified harm <span>{harmful.length}</span></> : 'Comment reviews'}</h3>
-        {thread && <p role="status">{replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies in this sample.'}{unavailable > 0 && ` · ${unavailable} unavailable`}</p>}
+      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Flagged replies <span>{harmful.length}</span></> : 'Replies'}</h3>
+        {thread && <p role="status" className={complete ? 'visually-hidden' : undefined}>
+          {complete ? 'Reply reviews complete.' : progress}{unavailable > 0 && ` · ${unavailable} unavailable`}
+        </p>}
       </div><button className="icon-button" onClick={() => {
         setOpen(false);
         threadToggle.current?.focus();
@@ -89,28 +89,26 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
       {thread && <>
         <details className="thread-coverage">
           <summary>First 100 replies · Highest harm first</summary>
+          {complete && <p>{progress}</p>}
           {post.replies_count != null && <p>{post.replies_count.toLocaleString()} {post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social</p>}
           <p>{thread.comments_fetched} retrieved · {thread.comments_skipped} routine replies skipped · {hidden} without identified harm</p>
         </details>
         {!thread.comments_coverage.complete && thread.comments_coverage.stop_reason !== 'comment_limit' && <div className="partial-notice"><Info aria-hidden="true" size={15} />Only part of this thread is available.</div>}
-        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} onOpen={section => onDetails(comment, post, undefined, section)} />)}
+        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} threaded onOpen={section => onDetails(comment, post, undefined, section)} />)}
         {visible < harmful.length && <button className="more-comments" onClick={() => setVisible(v => Math.min(v + 20, 100))}>Show {Math.min(20, harmful.length - visible)} more comments<ChevronDown aria-hidden="true" size={16} /></button>}
       </>}
     </section>}
   </article>;
 }
-function Comment({ item, parent, entry, onOpen }: { item: Post; parent: Post; entry?: ReviewEntry; onOpen: (section: ReviewSection) => void }) {
+function Comment({ item, parent, entry, threaded, onOpen }: {
+  item: Post; parent: Post; entry?: ReviewEntry; threaded?: boolean; onOpen: (target: ReviewTarget) => void;
+}) {
   return <article className="comment capture-card ranked-comment-card" id={`comment-${item.id}`} tabIndex={-1} data-testid="comment">
-    <header className="rank-comment-header">
-      <CardAuthor item={item} headingLevel={4} />
-      {entry?.result && <CardScore item={item} review={entry.result} onOpen={onOpen} />}
-    </header>
-    <CardOriginal kind="comment" item={item} entry={entry} />
-    <CardReview item={item} kind="comment" parent={parent} entry={entry} onOpen={onOpen} />
+    <ReviewCard item={item} kind="comment" parent={parent} entry={entry} heading={threaded ? 'h4' : 'h2'} onOpen={onOpen} />
   </article>;
 }
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
-const feedFilters = [['claims', 'Has Claims'], ['reviewed', 'Reviewed'], ['high_harm', 'High Harm']] as const;
+const feedFilters = [['claims', 'With claims'], ['reviewed', 'All reviewed'], ['high_harm', 'High harm']] as const;
 const postTypes = [['all', 'Posts'], ['media', 'Media']] as const;
 const scale = [
   ['none', 'Minimal', '0–9'], ['low', 'Low', '10–24'], ['medium', 'Moderate', '25–44'],
@@ -139,7 +137,7 @@ function PageLinks({ page, visits, bookmarks, mobile = false }: {
   });
 }
 
-type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; section?: ReviewSection};
+type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; passage?: PassageKey; focusClaim?: number};
 type ArchiveItem = ArchivedPost & {parent?: Post};
 
 export default function App() {
@@ -207,7 +205,7 @@ export default function App() {
     catch { setEditorialError(true); }
     finally { editorialPending.current = false; }
   }
-  const needsEditorial = page === 'rankings' || page === 'recap' || !!(route.section && !route.commentID);
+  const needsEditorial = page === 'rankings' || page === 'recap' || (route.review && !route.passage && !route.commentID);
   useEffect(() => { if (needsEditorial) void loadEditorial(); }, [needsEditorial]);
   const archiveKey = postID ? [postID, commentID].filter(Boolean).join('/') : '';
   async function loadArchive() {
@@ -233,13 +231,14 @@ export default function App() {
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, []);
-  function showReview(item: Post, parent?: Post, rankingContext?: RankingContext, section: ReviewSection = 'overview') {
+  function showReview(item: Post, parent?: Post, rankingContext?: RankingContext, target: ReviewTarget = 'overview', within = false) {
     // A legacy Hall row without its parent can still be read in the originating list.
     const hash = rankingContext?.category === 'commenters' && !parent
-      ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id)
-      : reviewHash(parent?.id || item.id, parent ? item.id : undefined, section);
-    openedReviews.current.set((baseHash || '#home') + hash, {item, parent, rankingContext, section});
-    navigate(hash, 'review');
+      ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id) + (isPassageKey(target) ? '&passage=' + target : '')
+      : reviewHash(parent?.id || item.id, parent ? item.id : undefined, target);
+    openedReviews.current.set((baseHash || '#home') + hash, {item, parent, rankingContext,
+      passage: isPassageKey(target) ? target : undefined});
+    navigate(hash, within ? 'section' : 'review');
   }
   function closeReview() {
     if (history.state?.readerBackground) history.back();
@@ -249,7 +248,7 @@ export default function App() {
   const networkArchive = archives[archiveKey];
   const archived: ArchiveItem | null | undefined = networkArchive || (archivedBookmark?.review ?
     {item: archivedBookmark.item, review: archivedBookmark.review} : networkArchive);
-  const details: ReviewDetail | undefined = opened || (route.section && archived ? {...archived, section: route.section} : undefined);
+  const details: ReviewDetail | undefined = opened || (route.review && archived ? {...archived, passage: route.passage, focusClaim: route.focusClaim} : undefined);
   const detailsEntry = details ? entries.get(reviewKey(details.item, details.parent)) : undefined;
   const refining = !!query.trim() || media;
   const bookmarkCount = Object.keys(saved).length;
@@ -274,12 +273,13 @@ export default function App() {
   const loadingFeed = page === 'feed' && (archiveFeed.loading || loading && !refining && !cachedPage?.items.length);
   const feedError = page === 'feed' && error && (!refining || archiveFeed.failed) && !cachedPage?.items.length && !shown.length;
   const done = posts.some(post => completedReview(entries.get(reviewKey(post))?.result));
-  const emptyTitle = page === 'saved' ? bookmarkCount ? 'No matching bookmarks' : 'No bookmarks yet' :
-    refining ? 'No matching reviewed posts' : done && filter === 'claims' ? 'No scored posts with claims' : 'No completed reviews to show';
-  const status = page === 'saved' ? (bookmarkCount ? (refining ? shown.length + ' of ' + bookmarkCount + ' bookmarks' :
-    bookmarkCount + (bookmarkCount === 1 ? ' bookmark' : ' bookmarks') + ' on this device') : 'Saved on this device') :
-    loadingFeed && !shown.length ? 'Loading posts…' :
-    shown.length + (shown.length === 1 ? ' reviewed post' : ' reviewed posts') + ' shown';
+  const emptyTitle = page === 'saved' ? bookmarkCount ? 'No matching bookmarks' : 'No bookmarks on this device' :
+    refining ? 'No matching posts' : filter === 'high_harm' ? 'No high-harm posts in this view' :
+    done && filter === 'claims' ? 'No scored posts with claims' : 'No completed reviews to show';
+  const status = page === 'saved' && bookmarkCount > 0 ?
+    (refining ? `${shown.length} of ${bookmarkCount}` : bookmarkCount) + ' on this device' :
+    page === 'feed' && shown.length ? `${shown.length} reviewed ${shown.length === 1 ? 'post' : 'posts'}` :
+    loadingFeed ? 'Loading posts…' : '';
   function renderPost(post: Post) {
     const bookmark = page === 'saved' ? saved[post.id] : undefined;
     const check = bookmarks.checks[post.id];
@@ -310,7 +310,7 @@ export default function App() {
             {page !== 'feed' && <img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="TruthSorta" />}
             <div className="feed-page-title">
               <h1>{page === 'feed' ? <><span className="home-page-name">{pageNames.feed}</span>{wordmark}</> : commentID ? 'Archived reply' : pageNames[page]}</h1>
-              {(page === 'feed' || page === 'saved') && <p className="feed-status" role="status">{status}</p>}
+              {status && <p className="feed-status" role="status" aria-label={page === 'saved' ? 'Bookmark count' : undefined}>{status}</p>}
             </div>
           </div>
           <div className="feed-header-actions">{page === 'feed' &&
@@ -347,9 +347,9 @@ export default function App() {
             }}>{label}</button>)}</div>
         <div className="feed-search"><Search aria-hidden="true" size={17} /><input ref={searchRef} type="search" name="q" maxLength={300} autoComplete="off" aria-label={page === 'saved' ? 'Search bookmarks' : 'Search reviewed archive'} aria-keyshortcuts="/" placeholder={page === 'saved' ? 'Search bookmarks' : 'Search archive'} value={query} onChange={event => setView({query: event.target.value})} />{query && <button className="icon-button" aria-label="Clear search" onClick={() => { setView({query: ''}); searchRef.current?.focus(); }}><X aria-hidden="true" size={15} /></button>}</div></div>
         {page === 'feed' && <div className="feed-filters" role="group" aria-label="Feed filters">{feedFilters.map(([value, label]) =>
-          <button key={value} aria-label={label} aria-pressed={filter === value} onClick={() => setView({filter: value})}
+          <button key={value} aria-pressed={filter === value} onClick={() => setView({filter: value})}
             aria-description={value === 'claims' ? 'Browse scored posts with checkable claims. Search also includes completed claim reviews without a harm score.' : undefined}>
-            {value === 'claims' ? 'Claims' : label}
+            {label}
           </button>)}</div>}
         </div>}
         <div id="feed-results" role={page === 'feed' || bookmarkCount ? 'tabpanel' : undefined} aria-labelledby={page === 'feed' || bookmarkCount ? `feed-tab-${tab}` : undefined}>
@@ -361,10 +361,12 @@ export default function App() {
         {page === 'feed' && archiveFeed.failed && !feedError && <div className="partial-notice" role="status"><Info aria-hidden="true" size={15} />Archive unavailable.<button className="text-button" onClick={() => archiveFeed.load()}>Retry</button></div>}
         {shown.map(renderPost)}
         {!loadingFeed && !feedError && !(page === 'feed' && archiveFeed.failed) && !shown.length && <div className="empty-feed">
-          <h2>{emptyTitle}</h2>
-          {refining && (page === 'feed' || bookmarkCount > 0) ? <button className="secondary-button" onClick={() => setView({query: '', media: false})}>Clear filters</button> :
-            page === 'saved' ? <a className="secondary-button" href={visitedPages.current.feed || '#home'}>Browse posts</a> :
-            filter !== 'reviewed' ? <button className="secondary-button" onClick={() => setView({filter: 'reviewed'})}>Show reviewed posts</button> : null}
+          <h2 aria-live="polite">{emptyTitle}</h2>
+          {page === 'saved' && !bookmarkCount ? <a className="secondary-button" href={visitedPages.current.feed || '#home'}>Browse posts</a> :
+            (refining || page === 'feed' && filter !== 'reviewed') && <button className="secondary-button" onClick={() => {
+              setView({query: '', media: false, filter: page === 'feed' ? 'reviewed' : filter});
+              document.getElementById('feed-tab-all')?.focus();
+            }}>{page === 'saved' ? 'Show all bookmarks' : 'Show all reviewed posts'}</button>}
         </div>}
         {nextPage && page === 'feed' && <button className="load-more" disabled={loadingFeed} onClick={() => cachedPage?.next_cursor ? archiveFeed.load(cachedPage.next_cursor) : load()}>{loadingFeed ? <LoaderCircle aria-hidden="true" size={18} className="spin" /> : <ArrowDown aria-hidden="true" size={17} />}Load more posts</button>}
         </div>
@@ -374,7 +376,7 @@ export default function App() {
     <nav className="bottom-nav" aria-label="Mobile navigation"><PageLinks page={page} visits={visitedPages.current} bookmarks={bookmarkCount} mobile /></nav>
     {details && completedReview(detailsEntry?.result) && <ReviewDialog key={`${reviewKey(details.item, details.parent)}:${details.rankingContext?.category || 'reader'}`} {...details} entry={detailsEntry}
       callback={details.parent || details.rankingContext?.category === 'commenters' ? undefined : editorial?.callbacks[details.item.id]}
-      onClose={closeReview} />}
+      onTarget={target => showReview(details.item, details.parent, details.rankingContext, target, true)} onClose={closeReview} />}
     {about && <About onClose={() => setAbout(false)} />}
   </>;
 }
@@ -384,26 +386,28 @@ function About({ onClose }: { onClose: () => void }) {
   return <dialog className="about-dialog" ref={ref} aria-labelledby="about-title" onCancel={onClose} onClick={dismissOnBackdrop(onClose)}>
     <button className="icon-button about-close" onClick={onClose} aria-label="Close about"><X aria-hidden="true" size={21} /></button>
     <h2 id="about-title">About the scores</h2>
-    <p>TruthSorta uses AI to review Donald Trump’s public posts and replies. Each review shows the wording, its sources and what they establish.</p>
+    <p>TruthSorta uses AI to review Donald Trump’s public posts and replies to them.</p>
     <h3>Harm scale</h3>
     <ul className="about-scale">{scale.map(([level, label, range]) => <li key={level}>
       <i aria-hidden="true" style={{backgroundColor: severityInk(level)}} /><strong>{label}</strong><span>{range}</span>
     </li>)}</ul>
-    <details className="about-section"><summary>How the score is calculated</summary>
-      <p>The score combines harm in the wording or images with the risk of misleading claims. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matching passages and related harm can raise those points. Minor errors are capped at five. Each additional distinct claim carries half the previous weight.</p>
-      <p>Presidential authority adds a separate 50% adjustment for potential reach. Actual exposure is unknown. The total is capped at 100.</p>
+    <details className="about-section"><summary>Score calculation</summary>
+      <p>The score combines harm in the text or images with factuality risk. Cited disputes start at 20 points and mixed claims at 10. Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.</p>
+      <p>TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
+      <p>Public stakes, matching passages and related harm can raise the score. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
+      <p>Presidential authority adds 50% for potential reach. Actual exposure is unknown. The total is capped at 100. Partial scores count only documented harm.</p>
     </details>
-    <details className="about-section"><summary>Evidence and comment selection</summary>
-      <p>Reviews check who made each claim, including quotations in memes, and compare it with available sources. The findings explain what those sources establish and where evidence is still missing. Claims about intent or coordination require evidence.</p>
-      <p>Opening a thread checks its first 100 available replies, skips routine acknowledgments and shows reviewed comments with identified harm. Highlighted passages link to their findings.</p>
+    <details className="about-section"><summary>Sources and replies</summary>
+      <p>Reviews identify who made a claim, including quotations in memes, and what sources can verify. Findings about intent or coordination require evidence. Select a highlighted passage for its findings.</p>
+      <p>Each opened thread samples the first 100 available replies. It skips routine acknowledgments and shows replies with documented harm.</p>
     </details>
     <details className="about-section"><summary>Christian teaching</summary>
-      <p>The comparison links the reviewed words or images to selected biblical teachings on mercy, humility, dignity, service and truth. Verses may come from the Hebrew Bible or the New Testament. A post can express both agreement and tension. Factual comparisons require a consequential claim and sources showing what it gets wrong or leaves out.</p>
-      <p>“White Jesus says” gives a satirical judgment on the wording. The linked verses use the World English Bible Classic.</p>
+      <p>“The Bible says...” quotes the Hebrew Bible or the New Testament from the World English Bible Classic. TruthSorta adds its own satirical judgement of the post or reply.</p>
+      <p>A post may support or conflict with teachings on mercy, humility, dignity, service and truth, or do both. Factual comparisons require a consequential claim and sources documenting an error or omission.</p>
     </details>
     <details className="about-section"><summary>Saved reviews</summary>
-      <p>A bookmark keeps the post and its last completed review on this device. Regrading an individual review recalculates its score from saved evidence and keeps the source-check date. “Recheck sources” requests a fresh check.</p>
+      <p>Bookmarks keep the post and its last completed review on this device. Regrading uses saved evidence and preserves the source-check date. “Recheck sources” requests a fresh check.</p>
     </details>
-    <p className="about-source">TruthSorta is independent of Truth Social. No account is required. <a href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer">Trump’s profile<ArrowUpRight aria-hidden="true" size={14} /></a></p>
+    <p className="about-source">Independent of Truth Social. No account required. <a href="https://truthsocial.com/@realDonaldTrump" target="_blank" rel="noreferrer">Trump’s profile<ArrowUpRight aria-hidden="true" size={14} /></a></p>
   </dialog>;
 }

@@ -1,127 +1,130 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Highlighter, X } from 'lucide-react';
-import { dismissOnBackdrop, useModal } from './useModal';
-import { claimExplanation, claimVerdict } from './claimResearch';
-import { SourceList, SourceProvider, SourceRefs } from './ReviewSources';
-import { ContextualRebuttal } from './ContextualRebuttal';
-import { SearchDetails } from './SearchDetails';
-import { categoryKind, categoryName, highlightKinds, type Passage } from './passageAnnotations';
-import { factualityColor, severityLabel } from './severity';
-import type { FactReview } from './types';
+import { annotatePassages, imageEvidencePassages, passageLabel, type Passage } from './passageAnnotations';
+import type { PassageKey } from './readerLinks';
 
-export interface PassageSelection { passage: Passage; fact: FactReview; author?: string; attribution?: string; anchor: HTMLElement }
-interface ActivePassage extends PassageSelection { mode: 'hover' | 'dialog'; rect: DOMRect }
-interface PassageActions { preview: (selection: PassageSelection) => void; open: (selection: PassageSelection) => void; leave: () => void }
-const PassageContext = createContext<PassageActions | null>(null);
+import { screenshotAttribution } from './claimQuote';
+import { claimExplanation, publicExplanation, reportSentences } from './claimResearch';
+import { numberedImages } from './reviewImages';
+import type { Post, Review } from './types';
+
+type PassageTrigger = {anchor: HTMLElement; passage: Passage; key: PassageKey};
+type Preview = PassageTrigger & {rect: DOMRect; openReview: (key: PassageKey) => void};
+
+export const PassageOpener = createContext<((key: PassageKey) => void) | null>(null);
+const PreviewContext = createContext<{
+  preview: (trigger: PassageTrigger, openReview: Preview['openReview']) => void;
+  leave: () => void;
+  close: () => void;
+} | null>(null);
 
 export function usePassageReview() {
-  const actions = useContext(PassageContext);
-  if (!actions) throw new Error('PassageProvider is required');
-  return actions;
+  const hover = useContext(PreviewContext);
+  const openReview = useContext(PassageOpener);
+  if (!hover || !openReview) throw new Error('A passage needs a review target');
+  return {
+    preview: (trigger: PassageTrigger) => hover.preview(trigger, openReview),
+    leave: hover.leave,
+    open: (trigger: PassageTrigger) => {
+      hover.close();
+      trigger.anchor.focus({preventScroll: true});
+      openReview(trigger.key);
+    },
+  };
 }
 
-export function PassageProvider({ children }: { children: ReactNode }) {
-  const [active, setActive] = useState<ActivePassage | null>(null);
-  const showTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancel = useCallback(() => { clearTimeout(showTimer.current); clearTimeout(hideTimer.current); }, []);
+export function PassageProvider({children}: {children: ReactNode}) {
+  const [active, setActive] = useState<Preview | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancel = useCallback(() => clearTimeout(timer.current), []);
   const close = useCallback(() => { cancel(); setActive(null); }, [cancel]);
-  const leave = useCallback(() => {
-    cancel(); hideTimer.current = setTimeout(() => setActive(value => value?.mode === 'hover' ? null : value), 220);
-  }, [cancel]);
-  const preview = useCallback((selection: PassageSelection) => {
+  const leave = useCallback(() => { cancel(); timer.current = setTimeout(close, 220); }, [cancel, close]);
+  const preview = useCallback((trigger: PassageTrigger, openReview: Preview['openReview']) => {
     cancel();
     if (document.querySelector('dialog[open]')) return;
-    showTimer.current = setTimeout(() => {
-      if (selection.anchor.isConnected && !document.querySelector('dialog[open]')) setActive({ ...selection, mode: 'hover', rect: selection.anchor.getBoundingClientRect() });
+    timer.current = setTimeout(() => {
+      if (trigger.anchor.isConnected && !document.querySelector('dialog[open]')) {
+        setActive({...trigger, openReview, rect: trigger.anchor.getBoundingClientRect()});
+      }
     }, 250);
-  }, [cancel]);
-  const open = useCallback((selection: PassageSelection) => {
-    cancel();
-    selection.anchor.focus({ preventScroll: true });
-    setActive({ ...selection, mode: 'dialog', rect: selection.anchor.getBoundingClientRect() });
   }, [cancel]);
   useEffect(() => {
     window.addEventListener('hashchange', close);
     return () => { window.removeEventListener('hashchange', close); cancel(); };
   }, [cancel, close]);
-  const actions = useMemo(() => ({ preview, open, leave }), [preview, open, leave]);
-  return <PassageContext.Provider value={actions}>{children}{active && (active.mode === 'hover'
-    ? <PassagePreview selection={active} onClose={close} onEnter={cancel} onLeave={leave} onOpen={() => open(active)} />
-    : <PassageDialog selection={active} onClose={close} />)}</PassageContext.Provider>;
+  const actions = useMemo(() => ({preview, close, leave}), [preview, close, leave]);
+  return <PreviewContext.Provider value={actions}>
+    {children}
+    {active && <PassagePreview selection={active} close={close} enter={cancel} leave={leave} />}
+  </PreviewContext.Provider>;
 }
 
-function PassageBody({ selection }: { selection: PassageSelection }) {
-  const { passage, fact, author, attribution } = selection;
-  const contexts = [...new Set(passage.claims.map(c => c.context).filter((c): c is string => !!c && c !== passage.text))];
-  return <SourceProvider fact={fact} selection={{claims: passage.claims.map(c => c.index), findings: passage.findings.map(f => f.index)}}><div className="passage-body">
-    <div className="passage-type-list">{passage.signals.map(signal => <span key={signal.kind} className={`passage-kind kind-${signal.kind}`}>{highlightKinds[signal.kind].label}{signal.uncertain && signal.kind !== 'uncertain' ? ' · possible' : ''}</span>)}</div>
-    {passage.findings.map(({finding, index}) => <section className="passage-finding" key={`finding-${index}`}>
-      <div className="passage-finding-heading"><h3 className={`kind-${categoryKind(finding.category)}`}>{categoryName(finding.category)}</h3><span className={finding.status === 'possible' ? 'possible-finding' : ''}>{finding.status === 'possible' ? 'Possible interpretation' : 'Identified'} · {finding.confidence} confidence</span></div>
-      {finding.target && <p className="passage-target"><strong>Target:</strong> {finding.target}</p>}
-      <p>{finding.explanation}<SourceRefs urls={finding.source_urls} /></p>
-      {finding.intent_evidence && <p><strong>Intent evidence:</strong> {finding.intent_evidence}</p>}
-      {finding.campaign_scope && <p className="passage-caveat">{({mobilization_call: 'A call to mobilize harassment; participation is not established.', observed_repetition: 'Repeated text observed; coordination is not established.', documented_campaign: 'Campaign context is supported by the cited evidence.'})[finding.campaign_scope]}</p>}
-    </section>)}
-    {passage.claims.map(({claim, index, points, research}) => {
-      const explanation = claimExplanation(claim, research);
-      return <section className="passage-claim" key={`claim-${index}`}>
-      <h3><span className={`claim-verdict verdict-${claim.verdict}`} style={{color: factualityColor(claim.verdict, points)}}>{claimVerdict(fact, index)}</span></h3>
-      {research?.rebuttal ? <ContextualRebuttal report={research.rebuttal} /> : <>
-        <p>{explanation}<SourceRefs urls={claim.source_urls} /></p>
-      </>}
-      {claim.claim.trim() !== passage.text.trim() && <p className="passage-assertion"><strong>Reviewed assertion · paraphrase:</strong> {claim.claim}</p>}
-      <SearchDetails research={research} />
-      {!!fact.evidence_quotes?.some(q => q.claim_index === index) && <details className="passage-context"><summary>Evidence passages</summary>{fact.evidence_quotes.filter(q => q.claim_index === index).map((q, i) => <figure key={i}><blockquote>{q.quote}</blockquote><figcaption><SourceRefs urls={[q.source_url]} /></figcaption></figure>)}</details>}
-    </section>; })}
-    <div className="passage-attribution">{attribution || `Original wording${author ? ` · @${author}` : ''}`}</div>
-    <blockquote className="selected-passage"><span>{passage.text}</span></blockquote>
-    {!!contexts.length && <details className="passage-context"><summary>Preceding context</summary>{contexts.map(context => <blockquote key={context}>{context}</blockquote>)}</details>}
-    <SourceList visible={Infinity} />
-    <details className="passage-shading"><summary>How to read the color intensity</summary>
-      {!!passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
-      {passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>Slate marks a claim the sources could not settle.</p>}
-    </details>
-    <p className="passage-date">Saved review · {new Date(fact.checked_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</p>
-  </div></SourceProvider>;
-}
-
-function PassagePreview({ selection, onClose, onEnter, onLeave, onOpen }: { selection: ActivePassage; onClose: () => void; onEnter: () => void; onLeave: () => void; onOpen: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ top: 12, left: 12 });
+function PassagePreview({selection, close, enter, leave}: {selection: Preview; close: () => void; enter: () => void; leave: () => void}) {
+  const ref = useRef<HTMLElement>(null);
+  const [position, setPosition] = useState({top: 12, left: 12});
   useLayoutEffect(() => {
-    const rect = ref.current!.getBoundingClientRect();
-    setPosition({ left: Math.max(12, Math.min(selection.rect.left, innerWidth - rect.width - 12)), top: selection.rect.bottom + rect.height + 10 < innerHeight - 12 ? selection.rect.bottom + 10 : Math.max(12, selection.rect.top - rect.height - 10) });
+    const {height, width} = ref.current!.getBoundingClientRect();
+    const anchor = selection.rect;
+    setPosition({left: Math.max(12, Math.min(anchor.left, innerWidth - width - 12)),
+      top: anchor.bottom + height + 10 < innerHeight - 12 ? anchor.bottom + 10 : Math.max(12, anchor.top - height - 10)});
   }, [selection]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (ref.current?.contains(document.activeElement)) selection.anchor.focus({ preventScroll: true });
-      onClose();
+      if (ref.current?.contains(document.activeElement)) selection.anchor.focus({preventScroll: true});
+      close();
     };
-    const moved = (event: Event) => { if (!(event.target instanceof Node) || !ref.current?.contains(event.target)) onClose(); };
-    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !selection.anchor.contains(event.target)) onClose(); };
-    window.addEventListener('keydown', escape); window.addEventListener('scroll', moved, true); window.addEventListener('resize', moved); document.addEventListener('pointerdown', outside);
-    return () => { window.removeEventListener('keydown', escape); window.removeEventListener('scroll', moved, true); window.removeEventListener('resize', moved); document.removeEventListener('pointerdown', outside); };
-  }, [onClose, selection.anchor]);
-  return createPortal(<div ref={ref} className="passage-preview" role="dialog" aria-label="Passage preview" style={position}
-    onPointerEnter={onEnter} onPointerLeave={event => { if (!event.currentTarget.contains(document.activeElement)) onLeave(); }}
-    onFocusCapture={onEnter} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) onLeave(); }}>
-    <header className="passage-header"><span><Highlighter size={15} aria-hidden="true" /> THIS PASSAGE</span><button className="icon-button" onClick={() => {
-      selection.anchor.focus({ preventScroll: true });
-      onClose();
-    }} aria-label="Close passage preview"><X size={18} aria-hidden="true" /></button></header>
-    <PassageBody selection={selection} /><footer className="passage-footer"><button className="text-button" onClick={onOpen}>Keep details open</button></footer>
-  </div>, document.body);
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !ref.current?.contains(event.target) && !selection.anchor.contains(event.target)) close();
+    };
+    window.addEventListener('keydown', escape);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', outside, true);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', outside, true);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [selection, close]);
+  const claim = selection.passage.claims.find(c => c.risk) ?? selection.passage.claims[0];
+  const finding = selection.passage.findings[0]?.finding;
+  const reading = finding && !claim?.risk ? publicExplanation(finding.explanation) : claim?.research?.rebuttal?.framing ??
+    (claim ? claimExplanation(claim.claim, claim.research, claim.risk) : undefined);
+  const firstSentence = reading && reportSentences(reading)[0];
+  return createPortal(<aside ref={ref} className="passage-preview" aria-label="Passage preview" style={position}
+    onPointerEnter={enter} onPointerLeave={() => { if (!ref.current?.contains(document.activeElement)) leave(); }}
+    onFocusCapture={enter} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) leave(); }}>
+    <strong>{passageLabel(selection.passage)}</strong>
+    {firstSentence && <p>{firstSentence}</p>}
+    <button type="button" className="review-action" aria-haspopup="dialog" onClick={() => {
+      close();
+      selection.anchor.focus({preventScroll: true});
+      selection.openReview(selection.key);
+    }}><span>Review &amp; sources</span></button>
+  </aside>, document.body);
 }
 
-function PassageDialog({ selection, onClose }: { selection: PassageSelection; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useModal(ref);
-  return createPortal(<dialog ref={ref} className="passage-dialog" aria-labelledby="passage-review-title" onCancel={onClose} onClick={dismissOnBackdrop(onClose)}>
-    <header className="passage-header"><h2 id="passage-review-title"><Highlighter size={16} aria-hidden="true" /> This passage</h2><button className="icon-button" onClick={onClose} aria-label="Close passage details"><X size={20} aria-hidden="true" /></button></header>
-    <PassageBody selection={selection} />
-  </dialog>, document.body);
+/** Resolve shared passage links against the saved review, including its original image and speaker. */
+export function resolvePassage(key: PassageKey | undefined, item: Post, review?: Review | null) {
+  const fact = review?.fact_check;
+  if (!key || !fact) return;
+  const [source, index, offset] = key.split('-');
+  if (source === 'image') {
+    const passage = imageEvidencePassages(fact, item.content_text).find(p => p.findings[0]?.index === Number(index));
+    if (passage) return {passage, attribution: 'Reviewer description of attached image', description: true};
+    return;
+  }
+  const transcript = source === 'transcript' ? fact.screenshot_transcripts?.[Number(index)] : undefined;
+  if (source === 'transcript' && !transcript) return;
+  const text = transcript?.text ?? item.content_text;
+  const passage = annotatePassages(text, fact, review.harm_composition, transcript)
+    .find(p => p.start === Number(transcript ? offset : index) && p.signals.length);
+  if (!passage) return;
+  const imageNumber = transcript && item.media_attachments.filter(m => m.type === 'image').length > 1
+    ? numberedImages(item)[transcript.image_index] : undefined;
+  const acct = item.account.acct || item.account.username;
+  return {passage, attribution: transcript ? screenshotAttribution(transcript, imageNumber)
+    : acct ? `Original wording · @${acct}` : 'Original wording', description: false};
 }

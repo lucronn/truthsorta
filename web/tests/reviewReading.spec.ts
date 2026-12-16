@@ -1,6 +1,6 @@
 import {expect, test} from '@playwright/test';
 import {cardVerdict} from '../src/claimResearch';
-import {displayHarm, factBrief, groundedFindings, reviewReading} from '../src/reviewStatus';
+import {displayHarm, factBrief, factualityRisk, groundedFindings, reviewReading} from '../src/reviewStatus';
 import type {ReviewVerdict, Verdict} from '../src/types';
 import {posts, review} from './fixtures';
 import {announcementReview, announcementSource} from './fixtures/announcement';
@@ -35,25 +35,44 @@ test('a disputed claim vetoes Sorta true regardless of order, other findings, or
     for (const claims of [['disputed', 'supported'], ['mixed', 'disputed'], ['supported', 'mixed', 'disputed']] as Verdict[][]) {
       const fact = savedFact(claims, overall);
       expect(cardVerdict(fact)).toEqual({verdict: 'disputed', label: 'Disputed'});
-      expect(cardVerdict(fact, true)).toEqual({verdict: 'disputed', label: 'no'});
     }
   }
   const contextual = savedFact(['unverifiable', 'mixed']);
   const check = {claim_index: 0, status: 'concluded' as const, sources_reviewed: 2, query: 'Records',
     rebuttal: {status: 'disputed_context' as const, framing: 'A benchmark is missing.', baseline: null, counter_context: []}};
   contextual.claim_research = [check];
-  expect(cardVerdict(contextual, true).verdict).toBe('disputed');
+  expect(cardVerdict(contextual).verdict).toBe('disputed');
   const single = savedFact(['unverifiable']);
   single.claim_research = [check];
-  expect(cardVerdict(single, true).label).toBe('Disputed · Context missing');
+  expect(cardVerdict(single).label).toBe('Disputed · Context missing');
   const direct = savedFact(['disputed']);
   direct.claim_research = [{...check, rebuttal: null}];
-  expect(cardVerdict(direct, true).label).toBe('Contradicted by sources');
+  expect(cardVerdict(direct).label).toBe('Contradicted by sources');
+});
+
+test('a capped harm adjustment never replaces the stored risk or creates a score for an opinion', () => {
+  const saved = review(posts[0].content_text, 0, 'disputed');
+  Object.assign(saved.harm_composition!, {combined_score: 100, factuality_risk: 58, factuality_adjustment: 45});
+  expect(factualityRisk(saved)).toBe(58);
+  saved.harm_composition!.status = 'unavailable';
+  expect(factualityRisk(saved)).toBeUndefined();
+  expect(factualityRisk(review('A preference.', 0, 'opinion'))).toBeUndefined();
+  expect(factualityRisk(review('An unresolved claim.', 0, 'unverifiable'))).toBeUndefined();
+  expect(factualityRisk(review(posts[0].content_text))).toBe(0);
+});
+
+test('a legacy review marks the supported and unresolved breakdown as a tally', () => {
+  const fact = savedFact(['supported', 'unverifiable', 'supported', 'unverifiable']);
+  fact.verdict = 'unverifiable';
+  fact.claim_research = [1, 3].map(claim_index => ({claim_index, query: 'public records', status: 'inconclusive', sources_reviewed: 3}));
+  expect(cardVerdict(fact)).toEqual({label: '2 supported · 2 unresolved', verdict: 'unverifiable', isTally: true});
+  fact.claims[0].verdict = 'disputed';
+  expect(cardVerdict(fact).verdict).toBe('disputed');
 });
 
 test('Sorta true requires a supported or mixed assertion linked to its own checked source', () => {
   const fact = savedFact(['mixed', 'supported']);
-  expect(cardVerdict(fact, true)).toEqual({verdict: 'mixed', label: 'Sorta true'});
+  expect(cardVerdict(fact)).toEqual({verdict: 'mixed', label: 'Sorta true'});
   fact.claims[0].source_urls = [];
   expect(cardVerdict(fact).label).toBe('Sorta true');
   fact.claims[1].source_urls = ['https://example.org/not-in-the-saved-review'];
@@ -68,7 +87,7 @@ test('Sorta true requires a supported or mixed assertion linked to its own check
   }
   expect(cardVerdict(savedFact([], 'mixed')).label).toBe('No checkable claim identified');
   expect(cardVerdict(savedFact(['supported'], 'supported')).label).toBe('Supported');
-  expect(cardVerdict(savedFact(['unverifiable'])).label).toBe('Pending review');
+  expect(cardVerdict(savedFact(['unverifiable'])).label).toBe('Unresolved');
   expect(cardVerdict(savedFact(['opinion'])).label).toBe('Unverifiable opinion');
   expect(cardVerdict(savedFact(['satire'])).label).toBe('Satire');
 });

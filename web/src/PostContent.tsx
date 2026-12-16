@@ -4,6 +4,8 @@ import { screenshotAttribution } from './claimQuote';
 import { safeUrl } from './api';
 import { annotatePassages, highlightKinds, imageEvidencePassages, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
+import { showImageTranscripts } from './readerFeatures';
+import type { PassageKey } from './readerLinks';
 import { numberedImages } from './reviewImages';
 import { cleanText } from './text';
 import { severityInk, severityPalette } from './severity';
@@ -12,21 +14,24 @@ import type { Account, FactReview, Level, Post, ReviewEntry, ScreenshotTranscrip
 export function Avatar({ account, size = '' }: { account: Account; size?: string }) {
   const [failed, setFailed] = useState(false);
   const url = safeUrl(account.avatar);
-  const name = account.display_name || account.acct || 'Reader';
-  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{name.split(/[\s._]/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}</span>}</span>;
+  const name = account.display_name?.trim() || account.acct || account.username || 'Reader';
+  const words = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu);
+  const initials = words?.slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{initials || '?'}</span>}</span>;
 }
 export function Verified() { return <img className="verified" width={15} height={15} src="/brand/verified.svg" alt="Verified account" />; }
-export function TextContent({ text: original, entry, author, hideAnnotationNotes = false, screenshot, imageNumber, asQuote }: {
-  text: string; entry?: ReviewEntry; author?: string; hideAnnotationNotes?: boolean; screenshot?: ScreenshotTranscript; imageNumber?: number; asQuote?: boolean;
+export function TextContent({ text: original, entry, hideAnnotationNotes = false, screenshot, imageNumber, asQuote }: {
+  text: string; entry?: ReviewEntry; hideAnnotationNotes?: boolean; screenshot?: ScreenshotTranscript; imageNumber?: number; asQuote?: boolean;
 }) {
   const text = cleanText(original);
   const fact = entry?.result?.fact_check;
-  const contributions = entry?.result?.harm_composition?.contributions;
-  const passages = useMemo(() => annotatePassages(text, fact, contributions, screenshot), [text, fact, contributions, screenshot]);
+  const composition = entry?.result?.harm_composition;
+  const passages = useMemo(() => annotatePassages(text, fact, composition, screenshot), [text, fact, composition, screenshot]);
   const highlighted = passages.filter(p => p.signals.length);
   const Original = asQuote ? 'blockquote' : 'div';
   return <div className="post-copy"><Original className="original-text">{passages.map(passage =>
-    <PassageText key={passage.start} passage={passage} text={passage.text} fact={fact} author={author}
+    <PassageText key={passage.start} passage={passage} text={passage.text} fact={fact}
+      location={screenshot ? `transcript-${fact?.screenshot_transcripts?.indexOf(screenshot) ?? -1}-${passage.start}` : `text-${passage.start}`}
       attribution={screenshot && screenshotAttribution(screenshot, imageNumber)} />)}</Original>
     {!hideAnnotationNotes && <>
       <AnnotationKey passages={highlighted} />
@@ -40,7 +45,7 @@ export function AnnotationKey({ passages }: { passages: Passage[] }) {
   if (!passages.length) return null;
   return <details className="annotation-key"><summary><Highlighter aria-hidden="true" size={12} />{passages.length} highlighted {passages.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => passages.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i aria-hidden="true" />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lowest</span>{(Object.keys(severityPalette) as Level[]).map(level =>
     <i key={level} aria-hidden="true" style={{backgroundColor: severityInk(level)}} />
-  )}<span>Extreme</span></div><p>The short bar marks the kind of finding. Underlines grow stronger with severity, from yellow at the lowest level to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
+  )}<span>Extreme</span></div><p>The short bar marks the category. Highlights range from yellow for minimal risk to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
 }
 
 export function ImageEvidence({ entry, caption = '' }: { entry?: ReviewEntry; caption?: string }) {
@@ -49,14 +54,14 @@ export function ImageEvidence({ entry, caption = '' }: { entry?: ReviewEntry; ca
   if (!passages.length) return null;
   return <div className="post-copy rank-attachment-note">
     <span className="rank-label">Image evidence · reviewer description</span>
-    {passages.map(passage => <div key={passage.findings[0].index}><PassageText passage={passage} text={passage.text}
+    {passages.map(passage => <div key={passage.findings[0].index}><PassageText passage={passage} text={passage.text} location={`image-${passage.findings[0].index}`}
       fact={fact} attribution="Reviewer description of attached image" /></div>)}
     <AnnotationKey passages={passages} />
   </div>;
 }
 
-function PassageText({ passage, text, fact, author, attribution }: {
-  passage: Passage; text: string; fact?: FactReview | null; author?: string; attribution?: string;
+function PassageText({ passage, text, fact, location, attribution }: {
+  passage: Passage; text: string; fact?: FactReview | null; location: PassageKey; attribution?: string;
 }) {
   const actions = usePassageReview();
   const marked = !!fact && !!passage.signals.length;
@@ -64,10 +69,9 @@ function PassageText({ passage, text, fact, author, attribution }: {
   const style = primary ? {
     '--passage-kind': `rgb(${highlightKinds[primary.kind].rgb})`,
     '--passage-severity': passageColor(primary),
-    '--passage-weight': `${1 + primary.intensity}px`,
   } as CSSProperties : undefined;
   const uncertain = passage.signals.every(s => s.uncertain);
-  const selection = (anchor: HTMLElement) => ({ passage, fact: fact!, author, attribution, anchor });
+  const selection = (anchor: HTMLElement) => ({passage, key: location, anchor});
   const hover = {
     onPointerEnter(event: PointerEvent<HTMLElement>) {
       if (event.pointerType !== 'mouse' || event.buttons) return;
@@ -104,17 +108,18 @@ function PassageText({ passage, text, fact, author, attribution }: {
 export function Media({ post, entry, hideAnnotationNotes = false }: {
   post: Post; entry?: ReviewEntry; hideAnnotationNotes?: boolean;
 }) {
-  const transcripts = entry?.result?.fact_check?.screenshot_transcripts || [];
+  const transcripts = showImageTranscripts ? entry?.result?.fact_check?.screenshot_transcripts ?? [] : [];
+  const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
   const positions = transcripts.length ? numberedImages(post) : [];
   const attachments = post.media_attachments || [];
   const count = attachments.filter(media => media.type === 'image').length;
   function transcriptGroup(blocks: ScreenshotTranscript[], number: number, description?: string, missing = false) {
     if (!blocks.length) return null;
-    return <details className="image-transcripts" open={count <= 1 || undefined}>
-      <summary>{missing ? `Reviewed image ${number} · original unavailable` : `Image ${number}`} transcript</summary>
+    return <details className="image-transcripts" open={missing || undefined}>
+      <summary>Image {number} transcript{missing && ' · Original unavailable'}</summary>
       {description && <p className="attachment-description">{description}</p>}
       {blocks.map((transcript, i) => <section className="screenshot-transcript" key={i} aria-label={screenshotAttribution(transcript)}>
-        <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
+        <header><strong>{transcript.speaker || 'Speaker not visible'}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
         <TextContent text={transcript.text} entry={entry} screenshot={transcript}
           imageNumber={count > 1 ? number : undefined} hideAnnotationNotes={hideAnnotationNotes} asQuote />
       </section>)}
@@ -131,11 +136,13 @@ export function Media({ post, entry, hideAnnotationNotes = false }: {
         const number = ++imageNumber;
         const blocks = transcripts.filter(segment => positions[segment.image_index] === number);
         const description = attachment.description?.trim();
+        const src = [preview, url].find(candidate => candidate && !failedImages.has(candidate));
         return <figure key={key} className="image-attachment" aria-label={`Image ${number}`}>
           {href && <a href={href} target="_blank" rel="noreferrer" aria-label={`Open full-size image ${number}${description ? ' · ' + description : ''}`}>
-            <img src={preview || href} alt={description || `Image ${number} of ${count}`} loading="lazy" referrerPolicy="no-referrer" />
+            {src ? <img src={src} alt={description || (blocks.length ? 'Image with transcribed text below' : `Image ${number} of ${count}`)}
+              loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedImages(previous => new Set(previous).add(src))} /> : 'Open original image'}
           </a>}
-          {blocks.length ? <figcaption>{transcriptGroup(blocks, number, description)}</figcaption>
+          {blocks.length ? <figcaption>{transcriptGroup(blocks, number, description, !src)}</figcaption>
             : !href ? <figcaption>Image {number} unavailable</figcaption> : null}
         </figure>;
       }

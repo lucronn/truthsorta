@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fixtureComment, mockAPI, posts, review } from './fixtures';
+import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
 
 test('default Claims keeps assessed zeros and an explicit search also finds unscored claims', async ({page}) => {
   const unscored = review(posts[0].content_text);
@@ -18,12 +18,21 @@ test('default Claims keeps assessed zeros and an explicit search also finds unsc
   });
   await page.goto('/');
   await expect(page.locator('#post-500').getByTestId('harm-meter')).toContainText('0/100');
+  const dialog = page.getByRole('dialog');
+  const article = dialog.getByTestId('actual-truth');
+  await page.locator('#post-500').getByRole('button', {name: 'Review & sources'}).click();
+  await expect(article).toContainText(/\b0\s*\/\s*100\b/, {useInnerText: true});
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
+  await dialog.getByRole('button', {name: 'Close review'}).click();
   await expect(page.locator('#post-501')).toHaveCount(0);
   expect(requests.some(params => params.get('filter') === 'claims' && params.get('scored') === 'true')).toBe(true);
   await page.getByRole('searchbox', {name: 'Search reviewed archive'}).fill('Apollo 11');
   await expect(page.locator('#post-501')).toBeVisible();
   await expect.poll(() => requests.some(params => params.get('q') === 'Apollo 11' && !params.has('scored'))).toBe(true);
   await expect(page.locator('#post-501').getByTestId('harm-meter')).toHaveText('Assessment limits');
+  await page.locator('#post-501').getByRole('button', {name: 'Review & sources'}).click();
+  await expect(article).toContainText('Assessment limits', {useInnerText: true});
+  await expect(article).not.toContainText(/\d+\s*\/\s*100\b/, {useInnerText: true});
 });
 
 test('archive search finds an older image by its transcript and retains the active filters', async ({page}) => {
@@ -39,7 +48,7 @@ test('archive search finds an older image by its transcript and retains the acti
     return route.fulfill({json: {items: match ? [{item, review: saved}] : [], next_cursor: null}});
   });
   await page.goto('/');
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await page.getByRole('tab', {name: 'Media'}).click();
   const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
   await search.fill('Older budget decision');
@@ -57,7 +66,7 @@ test('archive search finds an older image by its transcript and retains the acti
   await page.reload();
   await expect(search).toHaveValue('Older budget decision');
   await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', {name: 'Reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', {name: 'All reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(found).toBeVisible();
 });
 
@@ -103,7 +112,7 @@ test('bookmarks open independently of Home media and recover saved text and revi
   await page.route('**/api/editorial/posts/501', route => unavailable ?
     route.fulfill({status: 503, json: {}}) : route.fulfill({json: {item: posts[0], review: review(posts[0].content_text)}}));
   await page.goto('/#saved');
-  await expect(page.getByText('Saved on this device', {exact: true})).toBeVisible();
+  await expect(page.getByText('No bookmarks on this device', {exact: true})).toBeVisible();
   await expect(page.getByRole('searchbox')).toHaveCount(0);
   await expect(page.getByRole('tablist')).toHaveCount(0);
   await page.getByRole('link', {name: 'Browse posts'}).click();
@@ -130,22 +139,60 @@ test('bookmarks open independently of Home media and recover saved text and revi
 test('a copied comment link opens only the exact archived reply on a fresh visit', async ({page}) => {
   const stats = await mockAPI(page);
   const item = fixtureComment(4);
+  item.account.display_name = '@READER5';
   const saved = review(item.content_text);
   const route = '/api/editorial/posts/501/comments/' + item.id;
   const requests: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/')) requests.push(request.method() + ' ' + new URL(request.url()).pathname); });
   await page.route('**' + route, request => request.fulfill({json: {item, review: saved, parent: posts[0]}}));
   await page.goto('/#post-501/comment-' + item.id + '?review=harm');
-  const dialog = page.getByRole('dialog', {name: /Comment review · @reader5/});
+  const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('#review-harm')).toBeFocused();
+  await expect(dialog).toHaveAccessibleDescription(/Reply by @reader5/);
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await expect(dialog.getByTestId('actual-truth')).toBeInViewport();
+  await expect(dialog.locator('.dialog-body')).toHaveJSProperty('scrollTop', 0);
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await dialog.getByRole('button', {name: 'Close review'}).click();
-  await expect(page.getByTestId('comment')).toContainText(item.content_text);
-  await expect(page.getByTestId('comment').getByRole('link', {name: 'Original on Truth Social'}))
-    .toHaveAttribute('href', 'https://truthsocial.com/@reader5/posts/' + item.id);
-  await expect(page.getByTestId('comment').getByText('No ratings yet')).toBeVisible();
-  expect(new Set(requests)).toEqual(new Set(['GET ' + route, 'POST /api/community/ratings/lookup']));
-  expect(stats.ratingLookups.flat()).toEqual([item.id]);
+  const card = page.getByTestId('comment');
+  await expect(card).toContainText(item.content_text);
+  await expect(card.locator('.avatar')).toHaveText('R');
+  await expect(card.getByRole('heading', {name: '@reader5', exact: true}).getByRole('link')).toHaveAttribute('href', 'https://truthsocial.com/@reader5');
+  await expect(card.getByText('@reader5', {exact: true})).toHaveCount(1);
+  await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  const more = card.getByRole('button', {name: 'More actions'});
+  const original = card.getByRole('link', {name: 'Original reply on Truth Social'});
+  await expect(original).toBeHidden();
+  await more.press('Enter');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(original).toHaveAttribute('href', 'https://truthsocial.com/@reader5/posts/' + item.id);
+  const canonicalURL = new URL(page.url()).origin + '/#post-501/comment-' + item.id + '?review=overview';
+  await page.evaluate(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+      readText: async () => copied,
+      writeText: async (value: string) => {
+        if (copied) throw new DOMException('Fixture denies the second copy', 'NotAllowedError');
+        copied = value;
+      },
+    }});
+  });
+  const copy = card.getByRole('button', {name: 'Copy review link'});
+  await copy.click();
+  await expect(card.getByText('Link copied', {exact: true})).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(canonicalURL);
+  await copy.click();
+  const manualLink = card.getByRole('textbox', {name: 'Review link'});
+  await expect(manualLink).toBeFocused();
+  await expect(manualLink).toHaveValue(canonicalURL);
+  expect(await manualLink.evaluate((input: HTMLInputElement) =>
+    input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
+  await manualLink.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(original).toBeHidden();
+  await expect(card.locator('.community-rating')).toHaveCount(0);
+  expect(new Set(requests)).toEqual(new Set(['GET ' + route]));
+  expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
   expect(stats.reviews).toHaveLength(0);
 });
@@ -172,23 +219,25 @@ test('a full browser store keeps both original posts and the newest review snaps
   await expect(page.locator('#post-500').getByTestId('harm-meter')).toBeVisible();
 });
 
-test('legacy game links preserve ordinary feed order and keep completed limited reviews rateable', async ({page}) => {
+test('legacy game links preserve feed order and editorial scores with community ratings hidden', async ({page}) => {
   const limited = review(posts[0].content_text);
   limited.highlight_recheck_required = true;
   const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': limited}});
   await page.goto('/#home?game=1');
-  await expect(page.getByText('2 reviewed posts shown')).toBeVisible();
+  await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await expect(page.getByTestId('post-card').first()).toHaveAttribute('id', 'post-501');
   await expect(page.getByRole('slider')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
-  await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(2);
+  await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(0);
   await expect(page.getByTestId('harm-meter')).toHaveCount(2);
-  await page.getByRole('button', {name: 'Reviewed', exact: true}).click();
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await expect(page).toHaveURL(/#home\?filter=reviewed$/);
+  expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });
 
 test('a long archive reads community totals only for nearby cards and batches those reads', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true});
   const rows = Array.from({length: 20}, (_, i) => {
     const item = {...posts[0], id: String(910 - i), content_text: 'Archive report ' + i + '. ' + posts[0].content_text};
@@ -199,13 +248,13 @@ test('a long archive reads community totals only for nearby cards and batches th
   await page.setViewportSize({width: 760, height: 900});
   await page.goto('/');
   await expect(page.getByTestId('post-card')).toHaveCount(20);
-  await expect(page.getByTestId('post-card').first().getByText('No ratings yet')).toBeVisible();
+  await expect(page.getByTestId('post-card').first().getByRole('group', {name: 'Community harm rating'})).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.some(ids => ids.length > 1)).toBe(true);
   expect(stats.ratingLookups.flat().length).toBeLessThan(20);
   expect(stats.ratingLookups.flat()).not.toContain(rows[19].item.id);
   const last = page.getByTestId('post-card').last().getByRole('group', {name: 'Community harm rating'});
   await last.scrollIntoViewIfNeeded();
-  await expect(last.getByText('No ratings yet')).toBeVisible();
+  await expect(last).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.flat().filter(id => id === rows[19].item.id)).toHaveLength(1);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });

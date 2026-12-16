@@ -95,8 +95,17 @@ class ReviewQueue {
       }
       return;
     }
-    if (completedReview(existing?.result) && result.fact_check &&
-        Date.parse(existing.result.fact_check.checked_at) > Date.parse(result.fact_check.checked_at)) return;
+    if (completedReview(existing?.result) && result.fact_check) {
+      const previousCheck = Date.parse(existing.result.fact_check.checked_at);
+      const incomingCheck = Date.parse(result.fact_check.checked_at);
+      if (previousCheck > incomingCheck) return;
+      // Regrades reuse the original evidence, so their source-check dates are identical.
+      if (previousCheck === incomingCheck) {
+        const previousGrade = Date.parse(existing.result.harm_composition?.graded_at ?? '') || previousCheck;
+        const incomingGrade = Date.parse(result.harm_composition?.graded_at ?? '') || incomingCheck;
+        if (previousGrade > incomingGrade) return;
+      }
+    }
     this.update(key, { status: 'done', result });
   }
   enqueue(item: Post, parent?: Post, refresh = false, regradeOnly = false) {

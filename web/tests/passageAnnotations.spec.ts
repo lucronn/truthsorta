@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { annotatePassages, passageColor, primaryPassageSignal } from '../src/passageAnnotations';
+import { annotatePassages, highlightKinds, passageColor, passageLabel, primaryPassageSignal } from '../src/passageAnnotations';
 import { factualityColor, severityPalette } from '../src/severity';
 import { review } from './fixtures';
 
@@ -94,6 +94,28 @@ test('supported claims stay neutral unless independently annotated for harm', ()
   expect(passage.claims).toHaveLength(1); expect(passage.signals).toHaveLength(0);
 });
 
+test('a claim-indexed archived excerpt attaches the verdict to one authored sentence and keeps screenshot speakers separate', () => {
+  const sentence = 'Congratulations to Ava Reyes and Omar Cole on their marathon wins in London tonight.';
+  const text = sentence + ' They will be great coaches!';
+  const fact = review(text).fact_check!;
+  const url = 'https://truthsocial.com/@runner/posts/54321';
+  const assertion = 'The post implies that Ava Reyes and Omar Cole each won a marathon in London on the night referenced in the post.';
+  fact.claims = [{claim: assertion, verdict: 'supported', explanation: '', source_urls: [url]}];
+  fact.sources = [{url, title: 'Original post'}];
+  fact.evidence_quotes = [{claim_index: 0, source_url: url, quote: text}];
+  fact.content_harm.findings = [];
+  const matched = () => annotatePassages(text, fact).filter(p => p.claims.length);
+  expect(matched().map(p => [p.text, p.signals])).toEqual([[sentence, []]]);
+  fact.claims[0].verdict = 'disputed';
+  expect(matched().map(p => [p.text, p.signals[0].kind])).toEqual([[sentence, 'misinfo']]);
+
+  const transcript = {image_index: 0, speaker: '@other_runner', text, uncertain: false};
+  fact.screenshot_transcripts = [transcript];
+  expect(matched()).toHaveLength(0);
+  fact.claims[0].claim = '@other_runner says that they will be great coaches.';
+  expect(annotatePassages(text, fact, undefined, transcript).filter(p => p.claims.length).map(p => p.text)).toEqual(['They will be great coaches!']);
+});
+
 test('saved factuality points distinguish yellow, red, and orange even for the same verdict', () => {
   const text = 'County polling places closed early. The chart uses a July label.';
   const fact = review(text).fact_check!;
@@ -101,9 +123,9 @@ test('saved factuality points distinguish yellow, red, and orange even for the s
     claim, verdict: 'disputed', explanation: 'The record differs.', source_urls: [],
   }));
   fact.content_harm.findings = [];
-  const [strong, mild] = annotatePassages(text, fact, [25, 5].map((points, index) => ({
+  const [strong, mild] = annotatePassages(text, fact, {contributions: [25, 5].map((points, index) => ({
     claim_index: index, verdict: 'disputed', base_points: points, weight: 1, weighted_points: points,
-  }))).filter(passage => passage.signals.length);
+  }))}).filter(passage => passage.signals.length);
   const primary = primaryPassageSignal(strong.signals)!;
   expect(primary.kind).toBe('misinfo');
   expect(primary.intensity).toBeGreaterThan(primaryPassageSignal(mild.signals)!.intensity);
@@ -115,5 +137,27 @@ test('saved factuality points distinguish yellow, red, and orange even for the s
     expect(factualityColor('supported')).toContain(severityPalette.none[tone]);
     expect(factualityColor('disputed', 30)).toContain(severityPalette.critical[tone]);
   }
-  expect(factualityColor('unverifiable', 30)).toBeUndefined();
+  expect(factualityColor('unverifiable', 30)).toBe(factualityColor('disputed', 30));
+  expect(factualityColor('unverifiable', 0)).toBeUndefined();
+  expect(factualityColor('unverifiable')).toBeUndefined();
+});
+
+test('unsupported highlights keep the evidence gap and use each saved risk even without a harm contribution', () => {
+  const claims = ['The bridge is open.', 'The ferry is closed.', 'Repairs start on Friday.'];
+  const text = claims.join(' ');
+  const fact = review(text).fact_check!;
+  fact.claims = claims.map(claim => ({claim, verdict: 'unverifiable', explanation: '', source_urls: []}));
+  fact.content_harm.findings = [];
+  const marked = annotatePassages(text, fact, {claim_risks: [
+    {claim_index: 1, editorial_label: 'lie', points: 25},
+    {claim_index: 0, editorial_label: 'unsupported', points: 8},
+    {claim_index: 2, editorial_label: 'unsupported', points: 0},
+  ]}).filter(passage => passage.signals.length);
+  expect(marked.map(passageLabel)).toEqual(['Unsupported · 8/30 risk', 'Lie (editorial) · 25/30 risk', 'Unresolved']);
+  for (const passage of marked) {
+    expect(passage.signals).toEqual([expect.objectContaining({kind: 'uncertain', uncertain: true})]);
+  }
+  expect(passageColor(marked[0].signals[0])).toContain(severityPalette.low.rgb);
+  expect(passageColor(marked[1].signals[0])).toContain(severityPalette.high.rgb);
+  expect(passageColor(marked[2].signals[0])).toContain(highlightKinds.uncertain.rgb);
 });

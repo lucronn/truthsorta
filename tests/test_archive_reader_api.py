@@ -57,13 +57,17 @@ def test_searches_saved_transcripts_and_legacy_media_metadata():
     assert api.get("/editorial/feed", params={"q": "unrelated"}).json()["items"] == []
 
 
-def test_scored_archive_excludes_placeholder_zero_before_paging():
+def test_scored_archive_pages_through_unsupported_risk_and_genuine_zero():
     store = ReviewRegistry()
     save(store, item(112, text="A reviewed claim with no settled record."), verdict="unverifiable", score=0)
     save(store, item(109, text="The published ledger records 17 entries."), verdict="supported", score=0)
     save(store, item(108, text="A separate allegation about the ledger."), verdict="disputed", score=65)
     api = TestClient(create_app())
     result = api.get("/editorial/feed?scored=true&limit=1").json()
+    assert result["items"][0]["item"]["id"] == result["next_cursor"] == "112"
+    risk = result["items"][0]["review"]["harm_composition"]["claim_risks"]
+    assert risk == [{"claim_index": 0, "editorial_label": "lie", "points": 20}]
+    result = api.get("/editorial/feed?scored=true&limit=1&cursor=112").json()
     assert result["items"][0]["item"]["id"] == result["next_cursor"] == "109"
     assert result["items"][0]["review"]["harm"]["score"] == 0
     assert api.get("/editorial/feed?scored=true&cursor=109").json()["items"][0]["item"]["id"] == "108"
