@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { ChevronDown, FileSearch } from 'lucide-react';
 import { APIError } from './api';
+import { showImageTranscripts } from './readerFeatures';
 import { numberedImages } from './reviewImages';
 import { fetchSecondAnalysis, secondAnalysisPath, type AnalysisEvidence, type AnalysisFinding, type SecondAnalysisReport } from './secondAnalysisApi';
 import { safeUrl } from './text';
@@ -97,6 +98,7 @@ function Evidence({evidence, isReply, images}: {evidence: AnalysisEvidence; isRe
     case 'source': label = 'Source passage'; break;
     case 'reviewed_claim': label = 'Saved review'; break;
     case 'screenshot': {
+      if (!showImageTranscripts) return null;
       const number = image_index == null ? undefined : images[image_index];
       label = number ? `Image ${number} transcript` :
         `Saved screenshot transcript${image_index == null ? '' : ' ' + (image_index + 1)}`;
@@ -114,6 +116,13 @@ function Evidence({evidence, isReply, images}: {evidence: AnalysisEvidence; isRe
     </figcaption>
   </figure>;
 }
+
+// Preserve the scope of the second reading while image text is hidden.
+const imageLimits = new Map([
+  ['The second reading used saved text and transcripts. It did not inspect the original media.', 'The second reviewer relied on saved text and did not inspect the original media.'],
+  ['At least one attached image has no saved transcript.', 'Text from at least one image was unavailable for this analysis.'],
+  ['The original review marked at least one screenshot transcript as uncertain.', 'The original reviewer was unsure of some wording in an image.'],
+]);
 
 function Report({report, applied, item, isReply}: {report: SecondAnalysisReport; applied: string[]; item: Post; isReply: boolean}) {
   const id = useId();
@@ -146,7 +155,7 @@ function Report({report, applied, item, isReply}: {report: SecondAnalysisReport;
     })}
     {!!report.limitations?.length && <section aria-labelledby={id + '-limits'}>
       <h4 id={id + '-limits'}>Limits of this analysis</h4>
-      <ul>{report.limitations.map(limit => <li key={limit}>{limit}</li>)}</ul>
+      <ul>{report.limitations.map(limit => <li key={limit}>{showImageTranscripts ? limit : imageLimits.get(limit) ?? limit}</li>)}</ul>
     </section>}
     <section aria-labelledby={id + '-checks'}>
       <h4 id={id + '-checks'}>Future reviewer checks</h4>

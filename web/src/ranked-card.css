@@ -137,15 +137,30 @@
 
 .rank-teaching {
   display: grid;
-  gap: 4px;
+  gap: .375rem;
   font-size: var(--text-small);
   line-height: var(--leading-body);
 }
-.rank-teaching header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
-.rank-teaching h4 { margin: 0; font-size: inherit; }
-.rank-teaching p { margin: 0; }
-.rank-teaching header p { color: var(--muted); font-size: var(--text-meta); }
-.rank-scripture-row a { display: inline-block; max-width: 100%; color: var(--link); font-size: var(--text-meta); text-decoration: underline; text-underline-offset: 3px; }
+.rank-teaching header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  line-height: var(--leading-label);
+}
+.rank-teaching h4 { margin: 0; font-size: inherit; font-weight: 700; }
+.rank-scripture-row { margin: 0; color: var(--ink); text-wrap: pretty; }
+.rank-scripture-row a {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-start: .125rem;
+  color: var(--link);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
 
 .community-rating { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; line-height: var(--leading-label); }
 .community-rating-heading { display: grid; gap: 2px; }

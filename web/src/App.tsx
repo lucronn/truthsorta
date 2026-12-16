@@ -408,7 +408,7 @@ function About({ onClose }: { onClose: () => void }) {
       <p>Each opened thread samples the first 100 available replies. It skips routine acknowledgments and shows replies with documented harm.</p>
     </details>
     <details className="about-section"><summary>Christian teaching</summary>
-      <p>“White Jesus says” gives a satirical judgement on the post. Linked verses come from the Hebrew Bible or the New Testament in the World English Bible Classic.</p>
+      <p>“The Bible says...” quotes the Hebrew Bible or the New Testament from the World English Bible Classic. TruthSorta adds its own satirical judgement of the post or reply.</p>
       <p>A post may support or conflict with teachings on mercy, humility, dignity, service and truth, or do both. Factual comparisons require a consequential claim and sources documenting an error or omission.</p>
     </details>
     <details className="about-section"><summary>Saved reviews</summary>

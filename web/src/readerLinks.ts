@@ -1,9 +1,12 @@
+import { showImageTranscripts } from './readerFeatures';
 import type { ArchiveFilter } from './types';
 
 export type PassageKey = `text-${number}` | `transcript-${number}-${number}` | `image-${number}`;
 export type ReviewTarget = 'overview' | PassageKey;
 
 export function isPassageKey(value: string | null): value is PassageKey {
+  // Older links to hidden transcripts open the item's full review.
+  if (!showImageTranscripts && value?.startsWith('transcript-')) return false;
   return !!value && /^(?:text-\d{1,9}|transcript-\d{1,5}-\d{1,9}|image-\d{1,5})$/.test(value);
 }
 

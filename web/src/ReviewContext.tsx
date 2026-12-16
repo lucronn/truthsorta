@@ -1,6 +1,7 @@
 import { commenterBadges } from './commenterBadges';
 import { imageEvidencePassages } from './passageAnnotations';
 import { ImageEvidence, Media } from './PostContent';
+import { showImageTranscripts } from './readerFeatures';
 import { safeUrl } from './text';
 import { rankingCategoryNames, type HarmFinding, type Post, type RankingContext, type ReviewEntry } from './types';
 
@@ -57,7 +58,8 @@ export function ReviewTargets({ findings }: { findings: Iterable<HarmFinding> })
 export function ReviewAttachments({ item, entry }: { item: Post; entry?: ReviewEntry }) {
   const media = item.media_attachments || [];
   const fact = entry?.result?.fact_check;
-  if (!media.length && !fact?.screenshot_transcripts?.length && !imageEvidencePassages(fact, item.content_text).length) return null;
+  const hasTranscripts = showImageTranscripts && fact?.screenshot_transcripts?.length;
+  if (!media.length && !hasTranscripts && !imageEvidencePassages(fact, item.content_text).length) return null;
   const missing = media.filter(attachment => !safeUrl(attachment.url) && !safeUrl(attachment.preview_url)).length;
   return <section className="review-context review-attachments" aria-labelledby="review-attachments-title">
     <h3 id="review-attachments-title">Attachments</h3>

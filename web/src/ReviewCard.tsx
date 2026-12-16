@@ -1,15 +1,15 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Ellipsis, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
-import { christianJudgment, leadingChristianObservation } from './ChristianAlignment';
+import { bibleHeading, cardTeaching, Judgement } from './ChristianAlignment';
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
 import type { PassageKey, ReviewTarget } from './readerLinks';
 import { shareReceipt } from './receipt';
+import { showCommunityRatings, showImageTranscripts } from './readerFeatures';
 import { reviewUrl } from './readerLinks';
 import { completedReview } from './reviewStatus';
-import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText } from './text';
 import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
@@ -53,7 +53,7 @@ export function CardOriginal({ item, entry, kind, onPassage }: {
 }) {
   const hasText = !!cleanText(item.content_text).trim();
   if (!hasText && !item.media_attachments?.some(attachment => safeUrl(attachment.url) || safeUrl(attachment.preview_url))
-      && !entry?.result?.fact_check?.screenshot_transcripts?.length) {
+      && !(showImageTranscripts && entry?.result?.fact_check?.screenshot_transcripts?.length)) {
     return <p className="rank-attachment-note">Original unavailable.</p>;
   }
   return <PassageOpener.Provider value={onPassage}>
@@ -65,20 +65,13 @@ export function CardOriginal({ item, entry, kind, onPassage }: {
 }
 
 function CardTeaching({ review }: { review: Review }) {
-  const assessment = review.christlike;
-  if (!assessment || assessment.verdict === 'unclear') return null;
-  const {verdict} = assessment;
-  const matching = assessment.signals.filter(signal =>
-    verdict === 'mixed' || signal.direction === (verdict === 'aligns' ? 'supports' : 'clashes'));
-  const quotable = matching.filter(signal => scriptureExcerpt(signal.scripture.reference));
-  const observation = leadingChristianObservation(quotable);
-  const verse = observation && scriptureExcerpt(observation.scripture.reference);
-  const judgement = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
-  if (!verse || !judgement) return null;
+  const teaching = cardTeaching(review);
+  if (!teaching) return null;
+  const {verse, judgement} = teaching;
   return <section className="rank-teaching" aria-label="Christian teaching" data-testid="ranked-teaching">
     <header>
-      <h4>White Jesus says</h4>
-      <p>Judgement: {judgement.label[0] + judgement.label.slice(1).toLowerCase()}</p>
+      <h4>{bibleHeading}</h4>
+      <Judgement label={judgement.label} />
     </header>
     <p className="rank-scripture-row"><q cite={verse.url}>{verse.quote}</q>{' '}
       <a href={verse.url} title="World English Bible Classic" target="_blank" rel="noreferrer">{verse.label}</a>
@@ -122,7 +115,7 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
       </div>}
     </div>
     {review && <CardTeaching review={review} />}
-    {completedReview(review) && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
+    {showCommunityRatings && completedReview(review) && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
   </footer>;
 }
 

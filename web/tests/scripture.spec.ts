@@ -50,7 +50,7 @@ test('a mixed card follows the reviewed dominant act and a neutral card keeps it
   await page.goto('/');
   const [first, second] = [0, 1].map(index => page.getByTestId('post-card').nth(index));
   const teaching = first.getByTestId('ranked-teaching');
-  await expect(teaching).toContainText('Judgement: Mixed');
+  await expect(teaching).toContainText('Judgement: MIXED');
   await expect(teaching).not.toContainText('The writer asks for coats for the families.');
   await expect(teaching.locator('q')).toHaveText('He who has two coats, let him give to him who has none.');
   await expect(teaching.getByRole('link')).toHaveCount(1);
@@ -88,12 +88,12 @@ test('only a verified verse can appear on a card, including a compatible saved f
   const unsupported = page.locator('#post-501');
   await expect(unsupported.getByTestId('harm-meter')).toBeVisible();
   await expect(unsupported.getByTestId('ranked-teaching')).toHaveCount(0);
-  await expect(unsupported).not.toContainText(/White Jesus|Judgement:|Unlisted passage|reviewer paraphrase/);
+  await expect(unsupported).not.toContainText(/The Bible says|Judgement:|Unlisted passage|reviewer paraphrase/);
   const supported = page.locator('#post-500').getByTestId('ranked-teaching');
   await expect(supported.locator('q')).toHaveText('Test all things, and hold firmly that which is good.');
   await expect(supported.getByRole('link')).toHaveCount(1);
   await expect(supported.getByRole('link', {name: '1 Thessalonians 5:21'})).toHaveAttribute('href', 'https://ebible.org/eng-web/1TH05.htm#V21');
-  await expect(supported).toContainText('Judgement: Amen');
+  await expect(supported).toContainText('Judgement: AMEN');
   await expect(supported).not.toContainText(observation.application);
   await expect(supported).not.toContainText(observation.scripture.teaching);
   await unsupported.getByRole('button', {name: 'Review & sources'}).click();

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
-import { fixtureComment, mockAPI, posts, review } from './fixtures';
+import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
 import { expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import { postTags } from '../src/Editorial';
@@ -219,7 +219,7 @@ test('Home withholds pending work and opens the saved report from the reviewed p
   await expect(engagement.locator('dd')).toHaveText(['1,250', '3,400', '21,800']);
 });
 
-test('quick filters, a media-only badge, community ratings and sharing work together', async ({page}, info) => {
+test('filters and sharing preserve the editorial score without accessing community ratings', async ({page}, info) => {
   const major = review(posts[0].content_text, 0, 'disputed');
   Object.assign(major.harm!, {score: 68, level: 'high'});
   major.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
@@ -235,7 +235,9 @@ test('quick filters, a media-only badge, community ratings and sharing work toge
   media.fact_check!.fact_check_status = 'no_verifiable_claim';
   media.fact_check!.summary = 'The image shows water covering a tree-lined park.';
   media.fact_check!.content_harm.findings = [];
-  await mockAPI(page, {savedReads: true, savedReviews: {'501': major, '500': media}});
+  const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': major, '500': media}});
+  const priorVoter = 'ab5dd198-f1c7-438d-821c-1c06d0e0078a';
+  await page.addInitScript(id => localStorage.setItem('truthsorta-rating-browser', id), priorVoter);
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], {...posts[1], content_text: ''}], next_cursor: null}}));
   await page.route('**/api/editorial', route => route.fulfill({json: editorial}));
   await page.addInitScript(captureReceiptPaints);
@@ -260,12 +262,10 @@ test('quick filters, a media-only badge, community ratings and sharing work toge
   await expect(cards).toHaveCount(1);
   await page.getByRole('button', {name: 'High harm', exact: true}).click();
   await expect(cards.getByTestId('harm-meter')).toContainText('68/100');
-  const community = cards.getByRole('group', {name: 'Community harm rating'});
-  await expect(community.getByRole('button')).toHaveCount(4);
-  await community.getByRole('button', {name: 'Low'}).press('Enter');
-  await expect(community.getByRole('button', {name: 'Low'})).toHaveAccessibleDescription('1 rating');
+  await expect(cards.locator('.community-rating')).toHaveCount(0);
+  await expect(cards).not.toContainText('Rate the harm');
   await expectCardRatings(cards, '68/100', 'Disputed');
-  await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: Rebuke');
+  await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: REBUKE');
   const pendingDownload = page.waitForEvent('download');
   await cards.getByRole('button', {name: 'Share as image'}).click();
   const download = await pendingDownload;
@@ -279,6 +279,10 @@ test('quick filters, a media-only badge, community ratings and sharing work toge
   const receiptText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' '));
   expect(receiptText).toContain('68/100');
   expect(receiptText).toContain('Factuality: Disputed');
+  expect(receiptText).not.toMatch(/community rating|rate the harm/i);
+  expect(stats.ratingLookups).toHaveLength(0);
+  expect(stats.ratingSubmissions).toHaveLength(0);
+  expect(await page.evaluate(() => localStorage.getItem('truthsorta-rating-browser'))).toBe(priorVoter);
 });
 
 test('full post cards carry through bookmarks and archive, and replies export under their own author', async ({page}) => {
@@ -307,6 +311,7 @@ test('full post cards carry through bookmarks and archive, and replies export un
   const card = page.getByTestId('post-card');
   async function checkPost() {
     await expectCardRatings(card, '12/100', 'Supported');
+    await expect(card.locator('.community-rating')).toHaveCount(0);
     await expect(card.getByRole('link', {name: '@realDonaldTrump', exact: true})).toBeVisible();
     const original = card.getByRole('group', {name: 'Original post'});
     await expect(original.locator('.original-text')).toHaveText(item.content_text);
@@ -334,6 +339,7 @@ test('full post cards carry through bookmarks and archive, and replies export un
   await card.getByRole('button', {name: 'Show first 100 comments'}).click();
   const comment = card.getByTestId('comment').first();
   await expectCardRatings(comment, '12/100', 'Unverifiable opinion');
+  await expect(comment.locator('.community-rating')).toHaveCount(0);
   await expect(comment.getByRole('link', {name: '@reader1'})).toBeVisible();
   await expect(comment.getByRole('group', {name: 'Original comment'}).locator('.original-text')).toHaveText(reply.content_text);
   await expectCardTeaching(comment, 'Whoever says, ‘You fool!’ will be in danger of the fire of Gehenna.', 'Matthew 5:22',
@@ -663,7 +669,7 @@ test('claim-free recent page opens older saved claims and independent high-harm 
   expect(stats.reviews).toHaveLength(0);
 });
 
-test('claims filter uses saved assertion attribution for live image posts', async ({page}) => {
+test('image claims stay filterable and bookmarked while transcripts are hidden', async ({page}) => {
   const photo = {...posts[0], content_text: 'The new aircraft', media_attachments: posts[1].media_attachments};
   const screenshot = {...posts[1], content_text: ''};
   const photographed = review(photo.content_text, 1, 'supported');
@@ -673,6 +679,9 @@ test('claims filter uses saved assertion attribution for live image posts', asyn
   const quoted = review(screenshot.content_text, 1, 'supported');
   quoted.has_scored_evidence = true;
   quoted.fact_check!.claims[0].claim = 'The headline states that the bridge was closed for two years.';
+  quoted.fact_check!.screenshot_transcripts = [
+    {image_index: 0, speaker: '@reporter', text: 'The bridge was closed for two years. More on page 9.', uncertain: false},
+  ];
   quoted.has_post_claim = true;
   await mockAPI(page, {savedReads: true, savedReviews: {'501': photographed, '500': quoted}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [photo, screenshot], next_cursor: null}}));
@@ -684,10 +693,25 @@ test('claims filter uses saved assertion attribution for live image posts', asyn
   await expect(page.locator('#post-501')).toBeVisible();
   await page.getByRole('button', {name: 'With claims', exact: true}).click();
   await expect(page.locator('#post-501')).toHaveCount(0);
-  await expect(page.locator('#post-500')).toBeVisible();
+  const card = page.locator('#post-500');
+  await expect(card.getByRole('img', {name: 'A clearly labeled layout-test illustration of mountains'})).toBeVisible();
+  await expect(card.locator('.image-transcripts, .screenshot-transcript')).toHaveCount(0);
+  await expect(card).not.toContainText('More on page 9.');
+  await card.getByRole('button', {name: 'Bookmark post'}).click();
+  await expect.poll(() => page.evaluate(() => {
+    const bookmarks = JSON.parse(localStorage.getItem('truth-reader-bookmarks') || '{}');
+    return bookmarks['500']?.review?.fact_check?.screenshot_transcripts;
+  })).toEqual(quoted.fact_check!.screenshot_transcripts);
+  await card.getByTestId('harm-meter').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('actual-truth')).toContainText(quoted.fact_check!.claims[0].claim);
+  await dialog.getByText('Review details', {exact: true}).click();
+  await expect(dialog.locator('.image-transcripts, .screenshot-transcript')).toHaveCount(0);
+  await expect(dialog).not.toContainText(/screenshot transcript|More on page 9\.|@reporter/i);
 });
 
 test('screenshot text preserves speaker, uncertainty, and claim details', async ({page}) => {
+  await enableReaderFeatures(page, {showImageTranscripts: true, showCommunityRatings: true});
   const imagePost = {...posts[1], content_text: ''};
   const result = review('', 1, 'disputed');
   result.has_post_claim = true;
@@ -731,6 +755,7 @@ test('screenshot text preserves speaker, uncertainty, and claim details', async 
 });
 
 test('an anonymous rating survives reload and one click moves the same vote', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true});
   const card = page.locator('#post-501');
   const ratings = card.getByRole('group', {name: 'Community harm rating'});
@@ -762,6 +787,7 @@ test('an anonymous rating survives reload and one click moves the same vote', as
 });
 
 test('failed count lookups can retry, and a failed change preserves the confirmed community vote', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   await mockAPI(page, {savedReads: true});
   let readsFail = true;
   await page.route('**/api/community/ratings/lookup', route => readsFail
@@ -790,6 +816,7 @@ test('failed count lookups can retry, and a failed change preserves the confirme
 });
 
 test('a vote can finish before the first count lookup without losing the saved selection', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true});
   let finishLookup!: () => void;
   const gate = new Promise<void>(resolve => { finishLookup = resolve; });
@@ -816,6 +843,7 @@ test('a vote can finish before the first count lookup without losing the saved s
 });
 
 test('a browser that blocks identity storage can read ratings and gets an actionable voting error', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true});
   await page.addInitScript(() => {
     const setItem = Storage.prototype.setItem;

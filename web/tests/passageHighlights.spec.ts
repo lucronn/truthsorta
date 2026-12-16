@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockAPI, posts, review } from './fixtures';
+import { enableReaderFeatures, mockAPI, posts, review } from './fixtures';
 import type { FactReview, HarmFinding, Rankings } from '../src/types';
 
 const source = 'https://sources.example/bridge';
@@ -178,7 +178,29 @@ test('a shared reply passage survives reload and switches scope in the same repo
   expect(stats.reviews).toEqual([]);
 });
 
-test('attachments keep the correct image, speaker, wording and uncertain transcription together', async ({page}) => {
+test('saved transcript links open the full review without exposing image text', async ({page}) => {
+  const item = {...posts[1], content_text: ''};
+  const saved = review('', 1, 'disputed');
+  saved.has_post_claim = true;
+  saved.fact_check!.claims[0].claim = 'The writer claims that Apollo 11 landed in 1970.';
+  saved.fact_check!.screenshot_transcripts = [{image_index: 0, speaker: '@writer',
+    text: 'Apollo 11 landed in 1970. Additional screenshot text.', uncertain: false}];
+  const stats = await mockAPI(page);
+  await page.route('**/api/editorial/posts/500', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-500?review=overview&passage=transcript-0-0');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('actual-truth')).toContainText(saved.fact_check!.claims[0].claim);
+  await expect(dialog.getByRole('link', {name: 'Apollo 11 — NASA'})).toBeVisible();
+  await expect(dialog.locator('.selected-passage, .claim-quote')).toHaveCount(0);
+  await expect(dialog).not.toContainText('passage has changed');
+  await dialog.locator('.review-appendix > summary').click();
+  await expect(dialog.getByRole('figure', {name: 'Image 1'})).toBeVisible();
+  await expect(dialog).not.toContainText(/transcript|@writer|Additional screenshot text/i);
+  expect(stats.reviews).toEqual([]);
+});
+
+test('attachments keep the correct image, speaker, wording and uncertain transcription together when enabled', async ({page}) => {
+  await enableReaderFeatures(page, {showImageTranscripts: true});
   const img = (id: string) => ({type: 'image', id, url: `https://fixtures.invalid/${id}.svg`});
   const item = {...posts[0], media_attachments: [img('a'), {type: 'video', url: 'https://fixtures.invalid/movie'}, img('b'),
     {...img('c'), description: 'A handwritten account'}, img('d')]};
@@ -402,6 +424,7 @@ test('long ranked posts show the full original immediately and keep highlighted 
 });
 
 test('four keyboard and touch ratings leave the editorial score and the feed filter in place', async ({page}, info) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   await mockAPI(page, {savedReads: true});
   await page.goto('/');
   const filters = page.getByRole('group', {name: 'Feed filters'});

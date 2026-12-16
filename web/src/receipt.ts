@@ -1,10 +1,10 @@
-import { christianJudgment, leadingChristianObservation, verdictLabels } from './ChristianAlignment';
+import { bibleHeading, cardTeaching } from './ChristianAlignment';
 import { screenshotAttribution } from './claimQuote';
 import { publicExplanation, reportedScope, reportSentences } from './claimResearch';
+import { showImageTranscripts } from './readerFeatures';
 import { reviewHash } from './readerLinks';
 import { numberedImages } from './reviewImages';
 import { completedReview, displayHarm, factBrief, factualityRating, reviewReading } from './reviewStatus';
-import { scriptureExcerpt } from './scriptureExcerpts';
 import { cleanText, safeUrl } from './text';
 import { severityLabel, severityPalette } from './severity';
 import { rankingCategoryNames, type Post, type Review, type Source } from './types';
@@ -20,6 +20,7 @@ const ink = '#fbf7ff';
 const muted = '#d1bddf';
 const linkColor = '#e0c9ff';
 const rule = '#493950';
+const judgementInk: Record<string, string> = {HELL: severityPalette.high.darkInk, REBUKE: severityPalette.low.darkInk, MIXED: '#a5adff', AMEN: '#80d6aa'};
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const singleImageHeight = 1_500;
 
@@ -349,7 +350,9 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const original = cleanText(post.content_text);
   const attachment = post.media_attachments?.[0];
   const media = attachment?.type === 'video' ? 'Video attachment. ' : attachment ? 'Media attachment. ' : '';
-  const transcripts = fact?.screenshot_transcripts?.filter(item => cleanText(item.text).trim()).sort((a, b) => a.image_index - b.image_index) ?? [];
+  const transcripts = showImageTranscripts && fact?.screenshot_transcripts
+    ? fact.screenshot_transcripts.filter(item => cleanText(item.text).trim()).sort((a, b) => a.image_index - b.image_index)
+    : [];
   const imageNumbers = transcripts.length ? numberedImages(post) : [];
   const originalLabel = kind === 'comment' ? 'Original comment' : 'Original post';
   put(originalLabel, labelFont, ink, padding, y);
@@ -456,18 +459,25 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   }
   const notesEnd = y;
 
-  const teaching = saved?.christlike;
-  const signal = teaching && leadingChristianObservation(teaching.signals);
-  if (teaching && signal) {
-    const judgment = christianJudgment(teaching.verdict, saved?.content_harm?.level ?? fact?.content_harm.level);
-    const verse = scriptureExcerpt(signal.scripture.reference);
-    const verdict = judgment ? `${judgment.latin} · ${judgment.label}` : verdictLabels[teaching.verdict];
+  const teaching = saved && cardTeaching(saved);
+  if (teaching) {
+    const {verse, judgement} = teaching;
+    const verdict = `Judgement: ${judgement.label}`;
+    const verdictX = right - measure(verdict, labelFont);
     y += 14;
-    put('White Jesus says', labelFont, ink, padding, y);
-    put(verdict, metaFont, muted, right - measure(verdict, metaFont), y + 2);
-    const wording = verse ? `“${verse.quote}”` : signal.scripture.teaching;
-    y = block(wording, `400 28px ${verse ? serif : sans}`, ink, padding, y + 38, contentWidth, Infinity, 33);
-    y = block(verse ? `${verse.label} (WEB)` : signal.scripture.reference, metaFont, linkColor, padding, y + 2, contentWidth, Infinity, 28);
+    put(bibleHeading, labelFont, ink, padding, y);
+    put(judgement.latin, metaFont, muted, verdictX - 18 - measure(judgement.latin, metaFont), y);
+    put(verdict, labelFont, judgementInk[judgement.label] ?? ink, verdictX, y);
+    // Balance a short verse across its lines without adding a new line or page.
+    const quote = `“${verse.quote}”`;
+    const quoteFont = `400 28px ${serif}`;
+    const quoteWidth = measure(quote, quoteFont);
+    const lines = Math.ceil(quoteWidth / contentWidth);
+    let available = Math.ceil(quoteWidth / lines);
+    while (available < contentWidth && lineWrap(ctx, quote, available, lines).truncated) available += 28;
+    y = block(quote, quoteFont, ink, padding, y + 38, Math.min(available, contentWidth), Infinity, 35);
+    y = block(`${verse.label} (WEB)`, metaFont, linkColor, padding, y + 5, contentWidth, Infinity, 31);
+    together.push([notesEnd, y + 26]);
   }
   const archiveID = kind === 'comment' ? options.parent?.id : post.id;
   const reviewUrl = archiveID ? `truthsorta.com/${reviewHash(archiveID, kind === 'comment' ? post.id : undefined)}` : undefined;
