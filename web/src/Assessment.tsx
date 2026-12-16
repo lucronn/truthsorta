@@ -5,7 +5,7 @@ import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-rea
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment, Judgement } from './ChristianAlignment';
-import { articleVerdict, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
+import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
 import type { PassageKey, ReviewTarget } from './readerLinks';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
@@ -33,7 +33,8 @@ function ClaimTally({ entry }: { entry?: ReviewEntry }) {
   if (!fact) return null;
   const contributions = entry?.result?.harm_composition?.contributions || [];
   return <span className="claim-tally" role="group" aria-label="Claim verdict summary">{claimTallies(fact, entry?.result).map(({indices, label, verdict}) => {
-    const highest = Math.max(-1, ...contributions.filter(claim => indices.includes(claim.claim_index)).map(claim => claim.base_points));
+    const highest = Math.max(-1, ...indices.map(index => claimRisk(entry?.result, index)?.points
+      ?? contributions.find(claim => claim.claim_index === index)?.base_points ?? -1));
     return <span className={`verdict-${verdict}`} key={label} style={{color: factualityColor(verdict, highest < 0 ? undefined : highest)}}><b>{indices.length}</b> {label}</span>;
   })}</span>;
 }
@@ -46,7 +47,9 @@ export function Meter({ harm, large = false }: { harm?: Harm | null; large?: boo
 }
 
 function FactBadge({entry, label, verdict}: FactualityRating & {entry?: ReviewEntry}) {
-  const color = factualityColor(verdict, factualityRisk(entry?.result), 60);
+  const review = entry?.result;
+  const risk = review?.fact_check?.claims.length === 1 && claimRisk(review, 0);
+  const color = risk ? factualityColor(verdict, risk.points) : factualityColor(verdict, factualityRisk(review), 60);
   return <span className={`fact-badge verdict-${verdict}`} style={{color}}>{label}</span>;
 }
 
@@ -234,9 +237,9 @@ function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: Retur
   return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} label={label} /></span>;
 }
 
-export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, onTarget, onClose}: {
+export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, focusClaim, onTarget, onClose}: {
   item: Post; parent?: Post; entry?: ReviewEntry; rankingContext?: RankingContext; callback?: ArchiveCallback;
-  passage?: PassageKey; onTarget: (target: ReviewTarget) => void; onClose: () => void;
+  passage?: PassageKey; focusClaim?: number; onTarget: (target: ReviewTarget) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -257,8 +260,9 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   const claimCount = fact?.claims.length ?? 0;
   const rating = fact && factualityRating(item, fact, review);
   const risk = factualityRisk(review);
+  const singleRisk = claimCount === 1 ? claimRiskLabel(review, 0) : undefined;
   const articleRating = fact && claimCount === 1 ? {
-    label: claimRiskLabel(review, 0, false) ?? articleVerdict(fact, 0),
+    label: singleRisk ?? articleVerdict(fact, 0),
     verdict: hasConclusionEvidence(fact, 0) ? fact.claims[0].verdict : 'unverifiable' as const,
   } : rating;
   const verdictSummary = fact && claimCount > 1
@@ -286,13 +290,26 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     const body = ref.current?.querySelector('.dialog-body');
     if (body) body.scrollTop = 0;
     closeButton.current?.focus({preventScroll: true});
-  }, [passage]);
+  }, [passage, focusClaim]);
 
   const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
     verified={attributed.has(finding)} passage={selected?.passage} />);
-  const leadClaims = fact && !selected && indices.length > initialClaims
-    ? [...(fact.claim_research ?? []).filter(check => check.rebuttal?.status === 'disputed_context' && fact.claims[check.claim_index]).map(check => check.claim_index),
-      ...factBrief(fact, review).checked.filter(claim => claim.verdict !== 'supported').map(claim => claim.index)] : [];
+  const leadClaims: number[] = [];
+  if (!selected && fact) {
+    if (focusClaim != null && fact.claims[focusClaim]) leadClaims.push(focusClaim);
+    if (indices.length > initialClaims) {
+      const checks = factBrief(fact, review).checked.filter(claim => claim.verdict !== 'supported');
+      const unsupported = indices.flatMap(index => {
+        const risk = claimRisk(review, index);
+        return risk ? [{index, priority: risk.points}] : [];
+      });
+      const leads = [...checks, ...unsupported].sort((a, b) => b.priority - a.priority || a.index - b.index);
+      for (const check of fact.claim_research ?? []) {
+        if (check.rebuttal?.status === 'disputed_context' && fact.claims[check.claim_index]) leadClaims.push(check.claim_index);
+      }
+      leadClaims.push(...leads.map(claim => claim.index));
+    }
+  }
   const articleOrder = [...new Set([...leadClaims, ...indices])];
   const excerptKeys = articleOrder.map(index => {
     const text = excerpts[index];
@@ -330,7 +347,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
             {harm && <span className="article-harm" style={scored ? {color: severityInk(harm.level)} : undefined}>
               {scored ? <><strong>{harm.score}/100</strong> · {harmTier}</> : 'Assessment limits'}
             </span>}
-            {risk != null && <span className="article-risk" style={{color: riskInk(risk)}}><strong>{risk}/60</strong> · Factuality risk</span>}
+            {risk != null && !singleRisk && <span className="article-risk" style={{color: riskInk(risk)}}><strong>{risk}/60</strong> · Factuality risk</span>}
             {articleRating && <span className="article-verdict" role="group" aria-label={verdictSummary}>
               {claimCount > 1 ? `${claimCount} claims` : <FactBadge entry={entry} {...articleRating} />}
             </span>}
@@ -358,7 +375,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
           {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
           {selected.passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
-          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks a claim the sources could not settle.</p>}
+          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks an unsupported claim. Its color reflects the saved risk points.</p>}
         </details>}
         {!selected && <>
           {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score">

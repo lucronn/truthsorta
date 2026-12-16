@@ -140,7 +140,54 @@ def test_archive_metrics_include_zero_and_scored_unsupported_claims_and_exclude_
         {"none": 1, "low": 0, "medium": 1, "high": 0, "critical": 2}, 56.5)
     assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 2}
     assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (4, 1)
+    assert (stats.posts_with_flagged_claims, stats.posts_with_unsupported_claims) == (3, 2)
+    assert (stats.scored_unsupported_claims, stats.editorial_lie_claims) == (2, 1)
+    assert stats.samples["flagged"] == ["724", "723", "722"]
+    assert stats.samples["unsupported"] == ["724"]
+    assert stats.samples["editorial_lie"] == ["723"]
+    assert stats.claim_examples["unsupported"]["724"].points == 5
     assert stats.oldest_post.month == 7 and sum(w.observed for w in data.weeks) == 4
+
+
+def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editorial_label():
+    from app.review_models import FactReview
+    from test_reader import SOURCE, fact_content
+
+    store = ReviewRegistry()
+    statements = [
+        ("The terminal opened in May.", "disputed"),
+        ("Two buildings were demolished.", "unverifiable"),
+        ("The project cost $6 million.", "unverifiable"),
+        ("The court ruled against the project.", "unverifiable"),
+        ("The terminal serves three cities.", "mixed"),
+    ]
+    post = item(730, text=" ".join(text for text, _ in statements))
+    body = observed_input(post)
+    store.observe([body], [post])
+    claims = [{"claim": text, "verdict": verdict, "explanation": "Fixture assessment.",
+               "source_urls": [] if verdict == "unverifiable" else [SOURCE]} for text, verdict in statements]
+    research = [{"claim_index": 2, "status": "inconclusive", "query": "Public records", "sources_reviewed": 1}]
+    fact = FactReview(**fact_content(claims=claims, verdict="mixed"), model="fixture",
+                      checked_at="2026-11-26T10:00:00Z", verification_method="web_sources", sources_checked=True,
+                      claim_research=research, images_included=0, latency_ms=1)
+    key = "fixture:730"
+    seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
+    store.remember(body, key)
+    save(store, item(731), verdict="mixed", score=0)
+    save(store, item(732), verdict="supported", score=0)
+
+    stats = TestClient(create_app()).get("/editorial").json()["archive_stats"]
+    assert stats["claim_verdicts"] == {"supported": 1, "disputed": 1, "mixed": 2, "unverifiable": 3}
+    assert stats["posts_with_flagged_claims"] == 2
+    assert stats["posts_with_disputed_claims"] == stats["posts_with_unsupported_claims"] == 1
+    assert stats["scored_unsupported_claims"] == 3 and stats["editorial_lie_claims"] == 1
+    assert stats["samples"]["flagged"] == ["731", "730"]
+    for group in ("unverifiable", "unsupported", "editorial_lie"):
+        assert stats["samples"][group] == ["730"]
+    assert stats["claim_examples"] == {
+        "unsupported": {"730": {"claim": statements[3][0], "claim_index": 3, "points": 10}},
+        "editorial_lie": {"730": {"claim": statements[2][0], "claim_index": 2, "points": 20}},
+    }
 
 
 def test_joint_image_claim_does_not_count_plain_photo_description_in_factuality_stats():

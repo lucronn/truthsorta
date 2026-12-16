@@ -43,6 +43,7 @@ export function factualityRiskStrength(points: number, maximum: number) {
 
 export function factualityStrength(verdict: ReviewVerdict, points?: number, maximum = 30) {
   if (verdict === 'supported') return severityStrength.none;
+  if (verdict === 'unverifiable') return points !== undefined && points > 0 ? factualityRiskStrength(points, maximum) : undefined;
   if (verdict !== 'mixed' && verdict !== 'disputed') return undefined;
   return points === undefined ? severityStrength[verdict === 'disputed' ? 'high' : 'medium']
     : factualityRiskStrength(points, maximum);

@@ -4,7 +4,7 @@ import wordPolicy from '../../app/editorial_word_policy.json' with { type: 'json
 import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import { reviewHash } from './readerLinks';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
-import type { ArchiveCallback, ArchiveStats, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
+import type { ArchiveCallback, ArchiveStats, ClaimExample, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
 
 export const editorialTags = ['Repeat Claim', 'ALL CAPS Alert', 'Act of God'] as const;
 export type EditorialTag = typeof editorialTags[number];
@@ -52,15 +52,15 @@ export function CallbackLink({ callback }: { callback: ArchiveCallback }) {
   </a>;
 }
 
-type Sample = {title: string; ids: string[]; review?: boolean};
+type Sample = {title: string; ids: string[]; review?: boolean; claims?: Record<string, ClaimExample>; context?: string};
 const Samples = createContext<{posts: Record<string, ExamplePost>; open: (sample: Sample) => void} | null>(null);
 
-function Metric({ ids, title, review, className, children }: {ids?: string[]; title: string; review?: boolean; className?: string; children: ReactNode}) {
+function Metric({ ids, className, children, ...sample }: Omit<Sample, 'ids'> & {ids?: string[]; className?: string; children: ReactNode}) {
   const samples = useContext(Samples);
   const available = ids?.filter(id => samples?.posts[id]);
   if (!samples || !available?.length) return <span className={className}>{children}</span>;
-  return <button type="button" className={`recap-metric ${className || ''}`} aria-description={`View example posts for ${title}`}
-    aria-haspopup="dialog" onClick={modalTrigger(() => samples.open({title, review, ids: available}))}>{children}</button>;
+  return <button type="button" className={`recap-metric ${className || ''}`} aria-description={`View example posts for ${sample.title}`}
+    aria-haspopup="dialog" onClick={modalTrigger(() => samples.open({...sample, ids: available}))}>{children}</button>;
 }
 
 function ExampleDialog({ sample, posts, onClose }: {sample: Sample; posts: Record<string, ExamplePost>; onClose: () => void}) {
@@ -69,13 +69,16 @@ function ExampleDialog({ sample, posts, onClose }: {sample: Sample; posts: Recor
   return <dialog ref={ref} className="recap-examples" aria-labelledby="recap-examples-title" onCancel={onClose} onClick={dismissOnBackdrop(onClose)}>
     <header><h2 id="recap-examples-title">{sample.title} <small>({counted(sample.ids.length, 'example')})</small></h2>
       <button type="button" className="icon-button" aria-label="Close examples" onClick={onClose}><X size={20} aria-hidden="true" /></button></header>
+    {sample.context && <p>{sample.context}</p>}
     <ul>{sample.ids.filter(id => posts[id]).map(id => {
       const post = posts[id];
-      const archive = sample.review ? reviewHash(id) : `#post-${id}`;
+      const claim = sample.claims?.[id];
+      const archive = sample.review ? reviewHash(id) + (claim ? `&claim=${claim.claim_index + 1}` : '') : `#post-${id}`;
       return <li key={id}><a href={post.reviewed ? archive : `https://truthsocial.com/@realDonaldTrump/posts/${id}`}
         target={post.reviewed ? undefined : '_blank'} rel={post.reviewed ? undefined : 'noreferrer'}>
-        <span>{post.excerpt || `Post ${id}`}</span>
-        <small><time dateTime={post.posted_at}>{dates.format(new Date(post.posted_at))}</time> · {post.reviewed ? sample.review ? 'Archived review' : 'Archived post' : 'Original on Truth Social'}</small>
+        <span>{claim?.claim || post.excerpt || `Post ${id}`}</span>
+        <small>{claim?.points != null && <strong style={{color: factualityColor('unverifiable', claim.points)}}>{claim.points}/30 risk · </strong>}
+          <time dateTime={post.posted_at}>{dates.format(new Date(post.posted_at))}</time> · {post.reviewed ? sample.review ? 'Archived review' : 'Archived post' : 'Original on Truth Social'}</small>
       </a></li>;
     })}</ul>
   </dialog>;
@@ -112,7 +115,7 @@ function TopTerms({ usage }: { usage: WordUsage }) {
 }
 
 const claimVerdicts = [
-  ['supported', 'Supported'], ['mixed', 'Mixed'], ['disputed', 'Disputed'], ['unverifiable', 'Unsupported'],
+  ['supported', 'Supported'], ['mixed', 'Mixed'], ['disputed', 'Disputed'],
 ] as const;
 const percent = new Intl.NumberFormat(undefined, {style: 'percent', maximumFractionDigits: 1});
 
@@ -122,13 +125,15 @@ function shareLabel(fraction: number) {
   return percent.format(fraction);
 }
 
+type DistributionRow = PatternCount & Pick<Sample, 'claims' | 'context'> & {color?: string};
+
 function CountDistribution({ entries, total, label, unit }: {
-  entries: (PatternCount & {color?: string})[]; total: number; label: string; unit: string;
+  entries: DistributionRow[]; total: number; label: string; unit: string;
 }) {
   return <ul className="recap-counts" aria-label={label}>
-    {entries.map(({label, count, color, example_ids}) => {
+    {entries.map(({label, count, color, example_ids, claims, context}) => {
       const fraction = count / total;
-      return <li key={label}><Metric className="recap-count-row" ids={example_ids} review title={`${label} · ${count.toLocaleString()} of ${counted(total, unit)}`}>
+      return <li key={label}><Metric className="recap-count-row" ids={example_ids} claims={claims} context={context} review title={`${label} · ${count.toLocaleString()} of ${counted(total, unit)}`}>
         <span>{label}</span>
         <span className="recap-count-track" aria-hidden="true"><i style={{width: `${fraction * 100}%`, backgroundColor: color}} /></span>
         <strong>{count.toLocaleString()}</strong><span className="recap-share">{shareLabel(fraction)}</span>
@@ -137,11 +142,36 @@ function CountDistribution({ entries, total, label, unit }: {
   </ul>;
 }
 
-function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
+function claimDistribution(stats: ArchiveStats): DistributionRow[] {
   const sample = stats.samples || {};
-  const verdictCounts = claimVerdicts.map(([verdict, label]) => ({
+  const counts: DistributionRow[] = claimVerdicts.map(([verdict, label]) => ({
     label, count: stats.claim_verdicts[verdict], color: factualityColor(verdict), example_ids: sample[verdict],
   }));
+  const total = stats.claim_verdicts.unverifiable;
+  const editorial = stats.editorial_lie_claims ?? 0;
+  const context: string[] = [];
+  if (stats.posts_with_unsupported_claims != null && stats.scored_unsupported_claims != null) {
+    const scored = stats.scored_unsupported_claims === total ? 'all' : `${stats.scored_unsupported_claims.toLocaleString()} of`;
+    context.push(`We scored ${scored} ${counted(total, 'unsupported claim')} across ${counted(stats.posts_with_unsupported_claims, 'post')}.`);
+  }
+  if (editorial) context.push(`The chart lists ${editorial.toLocaleString()} of these separately as “Lie (editorial)”.`);
+  counts.push({
+    label: 'Unsupported', count: total - editorial, color: severityInk('low'),
+    example_ids: sample.unsupported ?? (editorial ? undefined : sample.unverifiable),
+    claims: stats.claim_examples?.unsupported, context: context.join(' '),
+  });
+  if (editorial) counts.push({
+    label: 'Lie (editorial)', count: editorial, color: severityInk('critical'),
+    example_ids: sample.editorial_lie, claims: stats.claim_examples?.editorial_lie,
+    context: 'TruthSorta applies this editorial judgment to the president’s own factual assertions that remain unsupported after further research.',
+  });
+  return counts;
+}
+
+function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
+  const sample = stats.samples || {};
+  const verdictCounts = claimDistribution(stats);
+  const flagged = stats.posts_with_flagged_claims;
   const claimCount = verdictCounts.reduce((sum, entry) => sum + entry.count, 0);
   const harmCounts = (Object.keys(severityLabel) as Level[]).map(level => ({
     label: severityLabel[level], count: stats.harm_levels[level], color: severityInk(level), example_ids: sample[level],
@@ -169,9 +199,11 @@ function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
         {claimCount > 0 ? <>
           <p className="recap-stat-value"><Metric ids={sample.claims} review title="Posts with assessed claims"><strong>{claimCount.toLocaleString()}</strong></Metric> assessed {claimCount === 1 ? 'claim' : 'claims'}</p>
           <CountDistribution entries={verdictCounts} total={claimCount} label="Assessed claims by verdict" unit="individual claim" />
-          {stats.posts_with_claims > 0 && <p className="recap-post-rate"><Metric ids={sample.disputed} review title="Posts with at least one disputed claim">{stats.posts_with_disputed_claims.toLocaleString()}</Metric>
+          {stats.posts_with_claims > 0 && (flagged != null ? <p className="recap-post-rate">
+            <Metric ids={sample.flagged} review title="Posts with mixed, disputed or unsupported claims"><strong>{flagged.toLocaleString()} of {stats.posts_with_claims.toLocaleString()}</strong> posts with claims ({shareLabel(flagged / stats.posts_with_claims)})</Metric> had at least one mixed, disputed or unsupported claim.
+          </p> : <p className="recap-post-rate"><Metric ids={sample.disputed} review title="Posts with at least one disputed claim">{stats.posts_with_disputed_claims.toLocaleString()}</Metric>
             {' of '}<Metric ids={sample.claims} review title="Posts with assessed claims">{counted(stats.posts_with_claims, 'post')} with assessed claims</Metric> had a dispute ({shareLabel(stats.posts_with_disputed_claims / stats.posts_with_claims)}).
-          </p>}
+          </p>)}
         </> : <p>No claims assessed.</p>}
       </section>
     </div>}

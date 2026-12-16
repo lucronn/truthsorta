@@ -137,7 +137,7 @@ function PageLinks({ page, visits, bookmarks, mobile = false }: {
   });
 }
 
-type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; passage?: PassageKey};
+type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; passage?: PassageKey; focusClaim?: number};
 type ArchiveItem = ArchivedPost & {parent?: Post};
 
 export default function App() {
@@ -248,7 +248,7 @@ export default function App() {
   const networkArchive = archives[archiveKey];
   const archived: ArchiveItem | null | undefined = networkArchive || (archivedBookmark?.review ?
     {item: archivedBookmark.item, review: archivedBookmark.review} : networkArchive);
-  const details: ReviewDetail | undefined = opened || (route.review && archived ? {...archived, passage: route.passage} : undefined);
+  const details: ReviewDetail | undefined = opened || (route.review && archived ? {...archived, passage: route.passage, focusClaim: route.focusClaim} : undefined);
   const detailsEntry = details ? entries.get(reviewKey(details.item, details.parent)) : undefined;
   const refining = !!query.trim() || media;
   const bookmarkCount = Object.keys(saved).length;

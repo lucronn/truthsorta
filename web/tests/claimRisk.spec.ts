@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { claimRiskLabel, claimTallies } from '../src/claimResearch';
+import { claimExplanation, claimRiskLabel, claimTallies } from '../src/claimResearch';
 import { completedReview, factualityRating } from '../src/reviewStatus';
 import { mockAPI, posts, review } from './fixtures';
 
@@ -58,6 +58,17 @@ test('both score buttons show claim counts only in the preview and full review',
   await expect(dialog.getByRole('region', {name: 'Detailed harm score'})).not.toContainText('Factuality: ' + tally);
 });
 
+test('older unsupported scores recover the original claim points and a meaningful research limit', () => {
+  const result = review(posts[0].content_text, 0, 'unverifiable');
+  result.harm_composition!.contributions = [{claim_index: 0, verdict: 'unverifiable', base_points: 15, weight: .5, weighted_points: 7.5}];
+  expect(claimRiskLabel(result, 0)).toBe('Unsupported · 15/30 risk');
+  const claim = {...result.fact_check!.claims[0], explanation: 'Insufficient public data.'};
+  const risk = {claim_index: 0, points: 15, editorial_label: 'unsupported' as const};
+  const research = {...result.fact_check!.claim_research![0], sources_reviewed: 4};
+  expect(claimExplanation(claim, research, risk)).toBe('None of the 4 sources reviewed established this claim.');
+  expect(claimExplanation({...claim, explanation: 'The budget omits the cost.'}, undefined, risk)).toBe('The budget omits the cost.');
+});
+
 test('a single editorial rating appears once in the article and preserves the research outcome', async ({page}) => {
   const item = {...posts[0], id: '87654', content_text: 'The bridge opened on Friday.'};
   const result = review(item.content_text, 0, 'unverifiable');
@@ -73,13 +84,12 @@ test('a single editorial rating appears once in the article and preserves the re
   await page.goto('/#post-' + item.id + '?review=overview');
   const dialog = page.getByRole('dialog', {name: 'Review & sources'});
   const article = dialog.locator('.review-article');
-  await expect(article.getByText('Lie (editorial)', {exact: true})).toHaveCount(1);
-  await expect(article).not.toContainText('20/30 risk');
+  await expect(article.getByText('Lie (editorial) · 20/30 risk', {exact: true})).toHaveCount(1);
   await expect(article).toContainText('48/100 · High harm');
   await expect(article).toContainText('The county records give no opening date.');
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await dialog.getByText('Review details', {exact: true}).click();
   await expect(dialog.locator('.article-claim-notes')).toContainText('Insufficient public data');
-  await expect(dialog.locator('.article-claim-notes')).toContainText('20/30 risk');
+  await expect(dialog.locator('.article-claim-notes')).not.toContainText('20/30 risk');
   expect(await dialog.locator('.dialog-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

@@ -88,10 +88,10 @@ function PassagePreview({selection, close, enter, leave}: {selection: Preview; c
       document.removeEventListener('pointerdown', outside);
     };
   }, [selection, close]);
-  const claim = selection.passage.claims[0];
+  const claim = selection.passage.claims.find(c => c.risk) ?? selection.passage.claims[0];
   const finding = selection.passage.findings[0]?.finding;
-  const reading = finding ? publicExplanation(finding.explanation) : claim?.research?.rebuttal?.framing ??
-    (claim ? claimExplanation(claim.claim, claim.research) : undefined);
+  const reading = finding && !claim?.risk ? publicExplanation(finding.explanation) : claim?.research?.rebuttal?.framing ??
+    (claim ? claimExplanation(claim.claim, claim.research, claim.risk) : undefined);
   const firstSentence = reading && reportSentences(reading)[0];
   return createPortal(<aside ref={ref} className="passage-preview" aria-label="Passage preview" style={position}
     onPointerEnter={enter} onPointerLeave={() => { if (!ref.current?.contains(document.activeElement)) leave(); }}
@@ -119,7 +119,7 @@ export function resolvePassage(key: PassageKey | undefined, item: Post, review?:
   const transcript = source === 'transcript' ? fact.screenshot_transcripts?.[Number(index)] : undefined;
   if (source === 'transcript' && !transcript) return;
   const text = transcript?.text ?? item.content_text;
-  const passage = annotatePassages(text, fact, review.harm_composition?.contributions, transcript)
+  const passage = annotatePassages(text, fact, review.harm_composition, transcript)
     .find(p => p.start === Number(transcript ? offset : index) && p.signals.length);
   if (!passage) return;
   const imageNumber = transcript && item.media_attachments.filter(m => m.type === 'image').length > 1

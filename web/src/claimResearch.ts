@@ -1,16 +1,29 @@
 import { safeUrl } from './text';
-import type { ClaimResearch, FactReview, Review, ReviewVerdict, Source, Verdict } from './types';
+import type { ClaimResearch, ClaimRisk, FactReview, HarmComposition, Review, ReviewVerdict, Source, Verdict } from './types';
 
-function claimRisk(review: Review | undefined | null, index: number) {
+export function unsupportedRisk(composition: Pick<HarmComposition, 'claim_risks' | 'contributions'> | null | undefined, index: number): ClaimRisk | undefined {
+  const risk = composition?.claim_risks?.find(r => r.claim_index === index && r.points > 0);
+  if (risk) return risk;
+  // Older saved scores have the unweighted points but no editorial assessment.
+  const contribution = composition?.contributions?.find(c => c.claim_index === index && c.verdict === 'unverifiable');
+  if (contribution && contribution.base_points > 0) {
+    return {claim_index: index, editorial_label: 'unsupported', points: contribution.base_points};
+  }
+}
+
+export function claimRisk(review: Review | undefined | null, index: number) {
   if (review?.fact_check?.claims[index]?.verdict !== 'unverifiable') return;
-  return review.harm_composition?.claim_risks?.find(r => r.claim_index === index && r.points > 0);
+  return unsupportedRisk(review.harm_composition, index);
+}
+
+export function claimRiskText(risk: ClaimRisk, includePoints = true): string {
+  const label = risk.editorial_label === 'lie' ? 'Lie (editorial)' : 'Unsupported';
+  return includePoints ? label + ' · ' + risk.points + '/30 risk' : label;
 }
 
 export function claimRiskLabel(review: Review | undefined | null, index: number, includePoints = true): string | undefined {
   const risk = claimRisk(review, index);
-  if (!risk) return;
-  const label = risk.editorial_label === 'lie' ? 'Lie (editorial)' : 'Unsupported';
-  return includePoints ? label + ' · ' + risk.points + '/30 risk' : label;
+  return risk && claimRiskText(risk, includePoints);
 }
 
 const labels: Record<ReviewVerdict, string> = {
@@ -192,12 +205,19 @@ export function publicExplanation(text: string): string {
   return [...unique].join(' ');
 }
 
-export function claimExplanation(claim: FactReview['claims'][number], research?: ClaimResearch): string {
+export function claimExplanation(claim: FactReview['claims'][number], research?: ClaimResearch, risk?: ClaimRisk): string {
   const report = publicExplanation(claim.explanation);
   if (claim.verdict !== 'unverifiable') {
     return report || (claim.verdict === 'opinion' ? 'This passage expresses a judgment that records cannot verify.' : '');
   }
   const specific = reportSentences(report).filter(sentence => !stockLimitation.test(sentence)).join(' ');
+  if (risk) {
+    if (specific) return specific;
+    const count = research?.sources_reviewed;
+    if (count) return count === 1 ? 'The source reviewed did not establish this claim.'
+      : `None of the ${count} sources reviewed established this claim.`;
+    return claim.source_urls.length ? 'The cited material leaves this claim unresolved.' : 'The review cites no supporting evidence for this assertion.';
+  }
   if (research?.status === 'inconclusive') return specific || 'The public records reviewed do not settle this claim.';
   return specific ? 'Awaiting source verification. ' + specific : 'Awaiting source verification.';
 }

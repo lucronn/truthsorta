@@ -25,8 +25,8 @@ export function TextContent({ text: original, entry, hideAnnotationNotes = false
 }) {
   const text = cleanText(original);
   const fact = entry?.result?.fact_check;
-  const contributions = entry?.result?.harm_composition?.contributions;
-  const passages = useMemo(() => annotatePassages(text, fact, contributions, screenshot), [text, fact, contributions, screenshot]);
+  const composition = entry?.result?.harm_composition;
+  const passages = useMemo(() => annotatePassages(text, fact, composition, screenshot), [text, fact, composition, screenshot]);
   const highlighted = passages.filter(p => p.signals.length);
   const Original = asQuote ? 'blockquote' : 'div';
   return <div className="post-copy"><Original className="original-text">{passages.map(passage =>

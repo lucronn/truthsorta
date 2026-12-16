@@ -34,12 +34,14 @@ export function readerRoute(hash: string) {
   // Older shared links used review=harm or review=facts for the same item.
   const review = !!(archive && params.get('review'));
   const passage = params.get('passage');
+  const claim = params.get('claim');
+  const focusClaim = review && claim && /^\d{1,6}$/.test(claim) && Number(claim) > 0 ? Number(claim) - 1 : undefined;
   const filter = params.get('filter');
   const view: FeedView = {
     filter: filter === 'reviewed' || filter === 'high_harm' ? filter : 'claims',
     query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media',
   };
-  return {page, postID: archive?.[1], commentID: archive?.[2], review, passage: review && isPassageKey(passage) ? passage : undefined, view};
+  return {page, postID: archive?.[1], commentID: archive?.[2], review, focusClaim, passage: review && isPassageKey(passage) ? passage : undefined, view};
 }
 
 export function listHash(page: 'feed' | 'saved', view: FeedView) {
