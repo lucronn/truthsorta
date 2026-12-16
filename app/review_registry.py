@@ -8,7 +8,7 @@ import time
 from .cache import ResultCache, SCHEMA_VERSION, StoredResult, cache_key
 from .errors import CacheError, ServiceError
 from .images import image_identities, validate_images
-from .models import FeedPage, PostItem
+from .models import AccountBrief, FeedPage, PostItem
 from .review_evidence import clean_review_input
 from .review_models import FactReview, ReviewRequest
 from .settings import get_settings
@@ -79,6 +79,46 @@ def is_trump_account(item: PostItem) -> bool:
 # Shared with the archive query so SQLite can use its partial index for keyset paging.
 ARCHIVED_POST = "CASE WHEN json_valid({column}) THEN json_extract({column},'$.item_type') END='post'"
 
+# Expression indexes also cover databases saved before author profiles existed.
+_ACCOUNT_ID = "CASE WHEN json_valid(payload) THEN json_extract(payload,'$.account.id') END"
+_ACCOUNT_HANDLE = """CASE WHEN json_valid(payload) THEN lower(trim(coalesce(
+    nullif(json_extract(payload,'$.account.acct'),''),json_extract(payload,'$.account.username')))) END"""
+# Legacy observations kept only the prefix "Author: @handle. " in their context.
+_AUTHOR_PREFIX = """CASE WHEN json_valid(input_json) THEN lower(substr(
+    json_extract(input_json,'$.context'),1,instr(json_extract(input_json,'$.context'),'. '))) END"""
+
+
+def account_handle(account: AccountBrief) -> str:
+    return (account.acct or account.username or "").strip().lower().removeprefix("@").removesuffix("@truthsocial.com")
+
+
+def _handle_forms(handle: str) -> tuple[str, ...]:
+    return (handle, "@" + handle, handle + "@truthsocial.com", "@" + handle + "@truthsocial.com")
+
+
+def commenter_item_ids(db, author_key: str) -> set[str]:
+    """Find candidate observations by ID and historical names, before validating their bindings."""
+    kind, value = author_key.split(":", 1)
+    handles, item_ids = set(), set()
+    if kind == "acct":
+        handles.add(value.lower())
+        account_ids = {row[0] for row in db.execute(f"""SELECT DISTINCT {_ACCOUNT_ID}
+            FROM item_display WHERE {_ACCOUNT_HANDLE} IN (?,?,?,?)""", _handle_forms(value.lower())) if row[0]}
+    else:
+        account_ids = {value}
+    for account_id in account_ids:
+        for row in db.execute(f"SELECT item_id,{_ACCOUNT_HANDLE} FROM item_display WHERE {_ACCOUNT_ID}=?", (account_id,)):
+            item_ids.add(row[0])
+            if row[1]:
+                handles.add(row[1].removeprefix("@").removesuffix("@truthsocial.com"))
+    for handle in handles:
+        forms = _handle_forms(handle)
+        prefixes = tuple(f"author: @{name}." for name in forms)
+        item_ids.update(row[0] for row in db.execute(f"""
+            SELECT item_id FROM item_display WHERE {_ACCOUNT_HANDLE} IN (?,?,?,?)
+            UNION SELECT item_id FROM observed_items WHERE {_AUTHOR_PREFIX} IN (?,?,?,?)""", forms + prefixes))
+    return item_ids
+
 
 class ReviewRegistry(ResultCache):
     def __init__(self, path=None, **kwargs):
@@ -99,6 +139,9 @@ class ReviewRegistry(ResultCache):
                 completed_at REAL NOT NULL, PRIMARY KEY(result_key,generation))""")
             db.execute("""CREATE TABLE IF NOT EXISTS item_display (
                 item_id TEXT PRIMARY KEY, input_key TEXT NOT NULL, payload TEXT NOT NULL)""")
+            db.execute(f"CREATE INDEX IF NOT EXISTS display_account_id ON item_display({_ACCOUNT_ID})")
+            db.execute(f"CREATE INDEX IF NOT EXISTS display_account_handle ON item_display({_ACCOUNT_HANDLE})")
+            db.execute(f"CREATE INDEX IF NOT EXISTS observed_author_prefix ON observed_items({_AUTHOR_PREFIX})")
             db.execute("""CREATE TABLE IF NOT EXISTS card_review_drafts (
                 key TEXT PRIMARY KEY, base_generation INTEGER NOT NULL, payload TEXT NOT NULL)""")
 

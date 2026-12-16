@@ -85,6 +85,12 @@ class RhetoricalPosture(BaseModel):
 Postures = Annotated[list[RhetoricalPosture], Field(max_length=3)]
 
 
+class SeverityEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["racist_abuse", "violent_act", "violent_call", "supporting_visual"]
+    supports_call_index: int | None = Field(ge=0, le=7)
+
+
 class HarmFinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     category: ReviewHarmCategory
@@ -98,6 +104,16 @@ class HarmFinding(BaseModel):
     claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(max_length=8)
     intent_evidence: str | None = Field(max_length=500)
     campaign_scope: Literal["mobilization_call", "observed_repetition", "documented_campaign"] | None
+    # Omit absent evidence from signed content. The provider schema still
+    # requires an explicit decision (including JSON null) on every finding.
+    severity_evidence: SeverityEvidence | None = Field(exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def historical_finding(cls, value):
+        if isinstance(value, dict) and "severity_evidence" not in value:
+            return {**value, "severity_evidence": None}
+        return value
 
 
 class DetailedHarm(BaseModel):
@@ -350,6 +366,7 @@ class HarmComposition(BaseModel):
     evidence_status: Literal["complete", "gaps", "unavailable"] = "complete"
     evidence_note: str = ""
     severity_ceiling: int = Field(default=100, ge=0, le=100)
+    severity_basis: Literal["standard", "critical", "visually_reinforced"] | None = None
     ceiling_applied: bool = False
     graded_at: str | None = None
     combined_score: int = Field(ge=0, le=100)
@@ -362,7 +379,13 @@ class HarmComposition(BaseModel):
     def consistent_scores(self):
         if self.severity_ceiling < self.content_score:
             raise ValueError("Ceiling cannot reduce the content score")
-        if self.combined_score != min(self.severity_ceiling, self.content_score + self.factuality_risk + self.authority_risk):
+        if self.severity_basis:
+            ceiling = {"standard": 79, "critical": 99, "visually_reinforced": 100}[self.severity_basis]
+            if self.severity_ceiling != ceiling or self.combined_score > ceiling:
+                raise ValueError("Score exceeds the supported severity band")
+            if (self.combined_score == 100) != (self.severity_basis == "visually_reinforced"):
+                raise ValueError("Maximum harm requires a visually reinforced call to violence")
+        elif self.combined_score != min(self.severity_ceiling, self.content_score + self.factuality_risk + self.authority_risk):
             raise ValueError("Inconsistent combined harm")
         if self.factuality_adjustment + self.authority_adjustment != self.combined_score - self.content_score:
             raise ValueError("Inconsistent factuality adjustment")

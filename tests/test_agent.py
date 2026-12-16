@@ -36,6 +36,21 @@ def provider(monkeypatch):
     return calls
 
 
+def test_text_only_model_maxima_are_calibrated_on_fresh_and_cached_reads(monkeypatch):
+    calls = []
+
+    def respond(**kwargs):
+        calls.append(1)
+        return {"items": [item(level="critical", score=100, categories=["incitement", "hate_slur"])]}, "fixture", 1
+
+    monkeypatch.setattr(agent, "_llm_json", respond)
+    fresh = score_texts(["A"])[0]
+    cached = score_texts(["A"])[0]
+    assert len(calls) == 1 and cached.cached
+    assert 80 <= fresh.score == cached.score < 100
+    assert fresh.level == cached.level == "critical"
+
+
 def test_deduplicate_and_reuse_across_batches(provider):
     first = score_texts(["A", "B", "A"])
     assert len(first) == 3

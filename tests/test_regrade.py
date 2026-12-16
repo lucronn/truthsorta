@@ -99,22 +99,20 @@ def test_duplicate_unsupported_claims_receive_individual_scores_and_one_weight()
     assert grade.factuality_risk == 5 and grade.claim_indices == [0]
 
 
-@pytest.mark.parametrize("score, level, combined, authority, ceiling_applied", [
-    (40, "medium", 90, 30, False),
-    (55, "high", 100, 25, True),
-    (75, "critical", 100, 5, True),
+@pytest.mark.parametrize("score, level, combined, graded_content, applied, authority", [
+    (40, "medium", 64, 40, 16, 8),
+    (55, "high", 70, 55, 5, 10),
+    (75, "critical", 75, 60, 5, 10),
 ])
-def test_presidential_combined_harm_uses_full_scale(score, level, combined, authority, ceiling_applied):
+def test_presidential_reach_tapers_before_the_critical_band(score, level, combined, graded_content, applied, authority):
     result = compose_harm(content(score, level), fact("disputed"), speaker_context(president()))
-    assert result.harm.score == combined and result.harm.level == "critical"
-    assert result.composition.content_score == score
-    assert result.composition.factuality_adjustment == 20
+    assert result.harm.score == combined
+    assert result.composition.content_score == graded_content
+    assert result.composition.factuality_risk == 20
+    assert result.composition.factuality_adjustment == applied
     assert result.composition.authority_adjustment == authority
-    assert result.composition.severity_ceiling == 100
-    assert result.composition.ceiling_applied == ceiling_applied
-    if ceiling_applied:
-        before_limit = score + 20 + result.composition.authority_risk
-        assert f"total {before_limit} before the 100-point limit" in result.composition.explanation
+    assert result.composition.severity_ceiling == 79
+    assert not result.composition.ceiling_applied
 
 
 def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeypatch):
@@ -133,7 +131,7 @@ def test_cached_only_regrade_preserves_evidence_and_never_calls_provider(monkeyp
     request = body.model_copy(update={"regrade_only": True, "use_cache": False})
     first = review.review_item(request)
     again = review.review_item(request)
-    assert first.harm.score == 89 and first.harm.level == "critical"
+    assert first.harm.score == 64 and first.harm.level == "high"
     assert first.content_harm.score == 40 and first.content_harm.level == "medium"
     assert again.harm.cached and again.fact_check.cached
     assert first.fact_check.checked_at == evidence.checked_at

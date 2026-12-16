@@ -4,11 +4,13 @@ import json
 import sqlite3
 
 from app.claim_risk import claim_identity
+from app.free_review import routine_review
 from app.review import saved_review
-from app.review_models import ClaimResearch, ReviewRequest
-from app.review_registry import ReviewRegistry, publication_key
+from app.review_models import ClaimResearch, ReviewRequest, SeverityEvidence
+from app.review_registry import ReviewRegistry, input_key, publication_key
 from conftest import seed_historical_result
 from test_harm_composition import fact
+from test_images import PNG_URL
 
 archive = import_module("scripts.rescore-archive")
 
@@ -114,3 +116,78 @@ def test_rescore_revisits_a_concurrently_replaced_revision(monkeypatch):
     report = archive.rescore(store.path, apply=True)
     assert report["verified"] == report["verified_claims"] == 1
     assert archive.rescore(store.path)["failed"] == 0
+
+
+def test_all_reviewed_compares_posts_and_replies_and_reserves_100_for_supported_visuals():
+    store = ReviewRegistry()
+    original = post("1")
+    record = fact("disputed")
+    record.content_harm.findings[0].excerpt = original.text
+    record.content_harm.score = 55
+    record.content_harm.level = "high"
+    saved(store, original, record)
+
+    reply = ReviewRequest(item_id="2", post_id="1", item_type="comment", text="Attack them now.")
+    text = fact("supported")
+    text.content_harm.score = 100
+    text.content_harm.level = "critical"
+    text.content_harm.categories = ["incitement"]
+    call = text.content_harm.findings[0]
+    call.category, call.confidence, call.excerpt = "incitement", "high", reply.text
+    saved(store, reply, text)
+    visual = text.model_copy(deep=True)
+    visual.content_harm.images_assessed = True
+    visual.images_included = 1
+    visual.content_harm.findings[0].severity_evidence = SeverityEvidence(kind="violent_call", supports_call_index=None)
+    visual.content_harm.findings.append(call.model_copy(update={
+        "category": "direct_violence", "evidence_from": "image",
+        "excerpt": "An illustration of the same target being attacked.",
+        "severity_evidence": SeverityEvidence(kind="violent_act", supports_call_index=0),
+    }))
+    saved(store, reply.model_copy(update={"item_id": "3", "image_urls": [PNG_URL]}), visual)
+    thanks = reply.model_copy(update={"item_id": "4", "text": "Thank you sir"})
+    saved(store, thanks, routine_review(thanks))
+    saved(store, reply.model_copy(update={"item_id": "5", "text": "MAGA"}), fact("opinion"))
+    saved(store, reply.model_copy(update={"item_id": "6", "text": "Unknown evidence."}),
+          fact("unverifiable", [], fact_check_status="insufficient_evidence"))
+    before = evidence(store)
+
+    preview = archive.rescore(store.path, all_reviewed=True)
+    assert preview["selected"] == preview["missing_grade"] == 3
+    assert preview["written"] == 0
+    report = archive.rescore(store.path, apply=True, all_reviewed=True)
+    assert report["failed"] == 0
+    assert report["verified"] == report["written"] == 3
+    assert report["skipped_routine"] == 2
+    assert report["skipped_unpublished"] == 1
+    assert report["posts"]["before"]["100"] == report["posts"]["changed"] == 1
+    assert report["posts"]["after"]["100"] == 0
+    assert report["comments"]["before"]["100"] == report["comments"]["verified"] == 2
+    assert report["comments"]["after"]["100"] == report["comments"]["changed"] == 1
+    assert saved_review("2", store=store).harm.score < 100
+    assert saved_review("3", store=store).harm.score == 100
+    assert archive.rescore(store.path, apply=True, all_reviewed=True) == {**report, "written": 0}
+    assert archive.rescore(store.path, all_reviewed=True) == {**report, "written": 0}
+    assert evidence(store) == before
+
+
+def test_all_reviewed_includes_legacy_alias_and_committed_review_without_changing_bindings():
+    store = ReviewRegistry()
+    alias = ReviewRequest(item_id="2", post_id="1", item_type="comment", text="A legacy reply.")
+    current = alias.model_copy(update={"item_id": "3", "text": "A second reply."})
+    store.observe([alias, current, post("4")])
+    for key in ("legacy", publication_key(current)):
+        assert seed_historical_result(store, store.claim_many([key])[key], fact("supported"), "sourced-review")
+    with store._connection(write=True) as db:
+        db.execute("INSERT INTO review_aliases VALUES (?, 'legacy')", (input_key(alias),))
+
+    assert archive.rescore(store.path)["selected"] == 0
+    report = archive.rescore(store.path, apply=True, all_reviewed=True)
+    assert report["failed"] == report["bound"] == 0
+    assert report["unbound_items"] == 3
+    assert report["legacy"] == report["comments"]["verified"] == report["written"] == 2
+    for item in (alias, current):
+        assert saved_review(item.item_id, store=store).harm_composition.graded_at
+    with store._connection() as db:
+        assert db.execute("SELECT count(*) FROM item_reviews").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM review_aliases").fetchone()[0] == 1

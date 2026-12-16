@@ -7,7 +7,7 @@ import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment, Judgement, type Teaching } from './ChristianAlignment';
 import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
-import type { PassageKey, ReviewTarget } from './readerLinks';
+import { accountHandle, commenterHash, type PassageKey, type ReviewTarget } from './readerLinks';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
@@ -105,7 +105,8 @@ function HoverPreview({ id, rect, harm, limited, entry, rating, teaching, limitM
   const [position, setPosition] = useState({ left: 12, top: 12 });
   useLayoutEffect(() => {
     const { width, height } = ref.current!.getBoundingClientRect();
-    const preferred = rect.top >= height + 12 ? rect.top - height : rect.bottom;
+    // Keep the author links and review controls above the score strip accessible.
+    const preferred = rect.bottom + height + 12 <= window.innerHeight ? rect.bottom : rect.top - height;
     setPosition({
       left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
       top: Math.max(12, Math.min(preferred, window.innerHeight - height - 12)),
@@ -308,7 +309,9 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     if (speaker?.role === 'us_president' && speaker.role_source) extraSources.push({url: speaker.role_source, title: 'Presidential role'});
     extraSources.push(...secondSources);
   }
-  const account = item.account.acct || item.account.username;
+  const account = accountHandle(item.account);
+  const author = account ? '@' + account : item.account.display_name || 'Unknown account';
+  const profile = comment && commenterHash(item.account);
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
   useModal(ref);
   useLayoutEffect(() => {
@@ -371,7 +374,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     <div className="dialog-grip" />
     <header className="dialog-header"><div>
       <h2 id="review-title">Review &amp; sources</h2>
-      <p id="review-byline">{comment ? 'Reply by ' : ''}{account ? '@' + account : item.account.display_name || 'Unknown account'}
+      <p id="review-byline">{comment ? 'Reply by ' : ''}{profile ? <a href={profile}>{author}</a> : author}
         {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
     </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
     <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources} originalItem={item}>

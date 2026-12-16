@@ -71,7 +71,7 @@ def test_real_case_shape_is_repaired_without_overwriting_saved_evidence():
     assert not run["needs_recheck"]
     assert store.observed("123") == clean_review_input(raw)
     reviewed = saved_review("123", store=store)
-    assert reviewed.harm.score == 70 and reviewed.fact_check.checked_at == fact.checked_at
+    assert 80 <= reviewed.harm.score < 100 and reviewed.fact_check.checked_at == fact.checked_at
     assert reviewed.fact_check.content_harm.findings[0].excerpt == TEXT
     assert reviewed.christlike.verdict == "in_tension"
     assert reviewed.christlike.signals[0].scripture.reference.startswith("Luke 6:")

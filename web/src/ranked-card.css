@@ -84,6 +84,10 @@
   flex: none;
   color: var(--link);
 }
+.ranked-author .commenter-avatar { display: flex; flex: none; min-height: 44px; border-radius: 50%; }
+.commenter-avatar:hover .avatar { border-color: var(--link); }
+#review-byline a { color: var(--link); }
+#review-byline a:hover { text-decoration: underline; }
 .rank-comment-header .ranked-author .rank-author-name { gap: 5px; }
 .rank-comment-header .rank-number { align-self: flex-start; line-height: var(--leading-label); }
 .capture-card .ranked-author :is(h2, h4) {

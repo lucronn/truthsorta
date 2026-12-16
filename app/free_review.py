@@ -575,7 +575,7 @@ def free_review(body: ReviewRequest, *, candidates=None, reuse=None) -> FactRevi
 
 
 def _free_review(body, cfg, candidates, images, started):
-    from .review import _SYSTEM, _VISION_SYSTEM
+    from .review import _COMPACT_VISION_SYSTEM, _SYSTEM, _VISION_SYSTEM
     body = clean_review_input(body)
     item = {"text": body.text, "context": body.context, "item_type": body.item_type,
             "media_present": body.media_present, "related_comments": [c.model_dump() for c in body.related_comments]}
@@ -602,6 +602,8 @@ def _free_review(body, cfg, candidates, images, started):
     evidence = _bounded_evidence(evidence, queries)
     evidence_payload, catalog = evidence_passages(evidence)
     system = _VISION_SYSTEM if images else _SYSTEM
+    if images and cfg.provider == "groq_free":
+        system = _COMPACT_VISION_SYSTEM
     prompt = with_reviewer_checks(system + _EVIDENCE_RULES)
     schema = GroundedReview.model_json_schema()
     schema["properties"]["claims"].update(minItems=len(plan.claims), maxItems=len(plan.claims))

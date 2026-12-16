@@ -1,18 +1,34 @@
-"""Rank completed, unchanged saved reviews. No inference or upstream I/O."""
+"""Rank saved reviews and collect each commenter's published replies."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
-from typing import Literal
+import json
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from .cache import SCHEMA_VERSION
 from .comment_selection import routine_reply
-from .models import PostItem
+from .editorial import SavedComment
+from .errors import ServiceError
+from .models import AccountBrief, PostItem
 from .review import compose_saved_review
 from .review_models import FactReview, ItemReview, ReviewRequest
-from .review_registry import ReviewRegistry, input_key, is_trump_account, legacy_public_item, publication_key
+from .review_registry import (
+    ReviewRegistry, account_handle, commenter_item_ids, input_key, is_trump_account, legacy_public_item, publication_key,
+)
+from .text import clean_text
+
+
+AuthorKey = Annotated[str, Field(pattern=r"^(?:id:[0-9]{1,64}|acct:[A-Za-z0-9_.-]{1,64})$")]
+
+
+class CommenterProfile(BaseModel):
+    account: AccountBrief
+    total: int
+    items: list[SavedComment]
+    next_cursor: str | None = None
 
 
 class CommenterPattern(BaseModel):
@@ -90,19 +106,25 @@ def _commenter_pattern(entries: list[RankingEntry]) -> CommenterPattern | None:
     return CommenterPattern(kind="targeted_abuse", count=targeted) if targeted else None
 
 
-def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
-    store = store or ReviewRegistry()
-    result = Rankings(generated_at=datetime.now(timezone.utc).isoformat())
+def _review_snapshot(store: ReviewRegistry, coverage: RankingCoverage, author_key: str | None):
     # One consistent read snapshot; no N+1 score lookups or cache mutations.
     with store._connection() as db:
         db.execute("BEGIN")
-        rows = db.execute("""SELECT o.item_id,o.input_json,b.input_key AS bound_input,
+        scope, params = "", ()
+        if author_key:
+            # Include only this account's candidate replies and their parent posts.
+            ids = json.dumps(list(commenter_item_ids(db, author_key)))
+            scope = """WHERE o.item_id IN (
+                SELECT value FROM json_each(?)
+                UNION SELECT CASE WHEN json_valid(input_json) THEN json_extract(input_json,'$.post_id') END
+                FROM observed_items WHERE item_id IN (SELECT value FROM json_each(?)))"""
+            params = (ids, ids)
+        rows = db.execute(f"""SELECT o.item_id,o.input_json,b.input_key AS bound_input,
             b.result_key,d.input_key AS display_input,d.payload AS display_json
             FROM observed_items o LEFT JOIN item_reviews b USING(item_id)
-            LEFT JOIN item_display d USING(item_id)""").fetchall()
-        aliases = dict(db.execute("SELECT input_key,result_key FROM review_aliases"))
+            LEFT JOIN item_display d USING(item_id) {scope}""", params)
         observed = {}
-        keys = set()
+        unbound = {}
         for row in rows:
             try:
                 body = ReviewRequest.model_validate_json(row["input_json"])
@@ -112,50 +134,74 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
                 item = legacy_public_item(body)
                 if row["display_json"] and row["display_input"] == digest:
                     item = PostItem.model_validate_json(row["display_json"])
-                scoped = publication_key(body, digest)
-                candidates = (row["result_key"],) if row["result_key"] else (aliases.get(scoped, scoped), aliases.get(digest, digest))
-                if row["bound_input"] and row["bound_input"] != digest:
-                    candidates = ()
-                keys.update(candidates)
+                    if item.id != body.item_id or item.content_text != clean_text(body.text):
+                        raise ValueError("Mismatched display")
+                    item = item.model_copy(update={"raw": None, "content_html": ""})
+                if item.visibility not in (None, "public"):
+                    continue
+                candidates = ()
+                if not (author_key and body.item_type == "post"):
+                    if row["result_key"] and row["bound_input"] == digest:
+                        candidates = (row["result_key"],)
+                    elif row["bound_input"] is None:
+                        unbound[body.item_id] = (publication_key(body, digest), digest)
                 observed[row["item_id"]] = (body, item, candidates)
             except (ValidationError, ValueError, TypeError):
-                result.coverage.excluded_reviews += 1
+                coverage.excluded_reviews += 1
+        if unbound:
+            alias_keys = [key for pair in unbound.values() for key in pair]
+            aliases = dict(db.execute("""SELECT input_key,result_key FROM review_aliases
+                WHERE input_key IN (SELECT value FROM json_each(?))""", (json.dumps(alias_keys),)))
+            for item_id, pair in unbound.items():
+                body, item, _ = observed[item_id]
+                observed[item_id] = (body, item, tuple(aliases.get(key, key) for key in pair))
         results = {}
         # Bound query sizes and fetch only current observed revisions.
-        keys = list(keys)
+        keys = list({key for _, _, candidates in observed.values() for key in candidates})
         for start in range(0, len(keys), 500):
             batch = keys[start:start + 500]
             placeholders = ",".join("?" for _ in batch)
             results.update((row["key"], row) for row in db.execute(
                 f"SELECT key,payload,schema_version FROM results WHERE kind='sourced-review' AND key IN ({placeholders})", batch))
+    return observed, results
 
+
+def _saved_entries(store: ReviewRegistry, coverage: RankingCoverage, author_key: str | None = None):
+    observed, results = _review_snapshot(store, coverage, author_key)
     trump_posts = {id: item for id, (body, item, _) in observed.items() if body.item_type == "post" and is_trump_account(item)}
     dates = sorted(p.created_at for p in trump_posts.values() if p.created_at)
-    result.coverage.oldest_post = dates[0] if dates else None
-    result.coverage.newest_post = dates[-1] if dates else None
+    coverage.oldest_post = dates[0] if dates else None
+    coverage.newest_post = dates[-1] if dates else None
     posts, comments = [], []
+    handle_ids = defaultdict(set)
     for body, item, candidates in observed.values():
         is_post = body.item_type == "post"
+        if is_post and author_key:
+            continue
+        # A reused handle is ambiguous even when one account has no harmful replies.
+        handle = account_handle(item.account)
+        if not is_post and item.account.id and handle:
+            handle_ids[handle].add(item.account.id)
         parent = None if is_post else trump_posts.get(body.post_id)
         if (is_post and item.id not in trump_posts) or (not is_post and parent is None):
             continue
         field = "posts_observed" if is_post else "comments_observed"
-        setattr(result.coverage, field, getattr(result.coverage, field) + 1)
+        setattr(coverage, field, getattr(coverage, field) + 1)
         cached = next((results[key] for key in candidates if key in results), None)
         if not cached or cached["schema_version"] != SCHEMA_VERSION:
-            result.coverage.excluded_reviews += 1
+            coverage.excluded_reviews += 1
             continue
         try:
             fact = FactReview.model_validate_json(cached["payload"], strict=True)
             review = compose_saved_review(body, fact, persist_grade=False, archive_path=store.path)
         except (ValidationError, ValueError, TypeError):
-            result.coverage.excluded_reviews += 1
+            coverage.excluded_reviews += 1
             continue
         if not review.publishable:
-            result.coverage.excluded_reviews += 1
+            coverage.excluded_reviews += 1
             continue
         field = "posts_reviewed" if is_post else "comments_reviewed"
-        setattr(result.coverage, field, getattr(result.coverage, field) + 1)
+        setattr(coverage, field, getattr(coverage, field) + 1)
         if review.disposition != "show":
             continue
         counts = Counter(c.verdict for c in review.fact_check.claims)
@@ -165,8 +211,40 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
                              unverified_claims=counts["unverifiable"], avatar_available=bool(item.account.avatar))
         if is_post:
             posts.append(entry)
-        elif (item.account.id or item.account.acct) and not is_trump_account(item) and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls)):
+        elif ((item.account.id or handle) and not is_trump_account(item)
+              and not routine_reply(body.text, has_media=body.media_present or bool(body.image_urls))):
             comments.append(entry)
+    return posts, comments, handle_ids
+
+
+def _author_key(account: AccountBrief, handle_ids: dict[str, set[str]]) -> str:
+    if account.id:
+        return "id:" + account.id
+    handle = account_handle(account)
+    known = handle_ids.get(handle, set())
+    return "id:" + next(iter(known)) if len(known) == 1 else "acct:" + handle
+
+
+def saved_commenter_profile(author_key: str, limit: int = 20, cursor: str | None = None,
+                            store: ReviewRegistry | None = None) -> CommenterProfile:
+    _, comments, handle_ids = _saved_entries(store or ReviewRegistry(), RankingCoverage(), author_key)
+    if author_key.startswith("acct:"):
+        author_key = _author_key(AccountBrief(acct=author_key[5:]), handle_ids)
+    entries = [e for e in comments if _author_key(e.item.account, handle_ids) == author_key]
+    if not entries:
+        raise ServiceError("not_found")
+    # Status IDs are chronological. Keyset pagination stays stable as new replies arrive.
+    entries.sort(key=lambda e: (len(e.item.id), e.item.id), reverse=True)
+    account = next((e.item.account for e in entries if e.item.account.id), entries[0].item.account)
+    remaining = [e for e in entries if cursor is None or (len(e.item.id), e.item.id) < (len(cursor), cursor)]
+    items = [SavedComment(item=e.item, parent=e.parent, review=e.review) for e in remaining[:limit]]
+    return CommenterProfile(account=account, total=len(entries), items=items,
+                            next_cursor=items[-1].item.id if len(remaining) > limit else None)
+
+
+def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
+    result = Rankings(generated_at=datetime.now(timezone.utc).isoformat())
+    posts, comments, handle_ids = _saved_entries(store or ReviewRegistry(), result.coverage)
 
     def harm_order(entry):
         return (-entry.review.harm.score, -entry.factuality_points, -int(entry.item.id))
@@ -177,19 +255,9 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
     result.harmful_posts = ranked(sorted(posts, key=harm_order))
     result.untruthful_posts = ranked(sorted((p for p in posts if p.factuality_points > 0),
                                            key=lambda p: (-p.factuality_points, -p.review.harm.score, -int(p.item.id))))
-    # Resolve legacy handle-only records to known IDs when unambiguous.
-    handle_ids = {}
-    for entry in comments:
-        account = entry.item.account
-        if account.id and account.acct:
-            handle_ids.setdefault(account.acct.lower(), set()).add(account.id)
-    def author_key(entry):
-        account = entry.item.account
-        known = handle_ids.get((account.acct or "").lower(), set())
-        return "id:" + account.id if account.id else "id:" + next(iter(known)) if len(known) == 1 else "acct:" + account.acct.lower()
     grouped = {}
     for entry in sorted(comments, key=harm_order):
-        grouped.setdefault(author_key(entry), []).append(entry)
+        grouped.setdefault(_author_key(entry.item.account, handle_ids), []).append(entry)
     result.coverage.harmful_commenters = len(grouped)
     result.commenters = ranked([
         entries[0].model_copy(update={

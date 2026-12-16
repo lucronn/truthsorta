@@ -99,17 +99,17 @@ def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
     save(store, item(100), score=55)
     save(store, item(101), score=40)
     rows = saved_rankings(store).harmful_posts
-    assert [(row.item.id, row.review.harm.score) for row in rows] == [("100", 100), ("101", 90)]
+    assert [(row.item.id, row.review.harm.score) for row in rows] == [("100", 70), ("101", 64)]
     assert [row.review.content_harm.score for row in rows] == [55, 40]
     assert all(row.review.fact_check.cached for row in rows)
 
 
-def test_saturated_harm_scores_use_risk_then_highest_numeric_id():
+def test_model_maxima_without_visual_evidence_use_risk_then_highest_numeric_id():
     store = ReviewRegistry()
     for post_id, verdict in [(18, "disputed"), (19, "disputed"), (100, "supported")]:
         save(store, item(post_id), score=100, verdict=verdict)
     rows = saved_rankings(store).harmful_posts
-    assert [row.review.harm.score for row in rows] == [100, 100, 100]
+    assert [row.review.harm.score for row in rows] == [77, 77, 76]
     assert [row.item.id for row in rows] == ["19", "18", "100"]
     assert rows[0].factuality_points == rows[1].factuality_points > rows[2].factuality_points
 
@@ -143,7 +143,7 @@ def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_orde
 
     rows = saved_rankings(store).commenters
     assert [row.item.id for row in rows] == ["100", "90", "400", "300", "200"]
-    assert [row.review.harm.score for row in rows] == [70, 60, 60, 60, 60]
+    assert [row.review.harm.score for row in rows] == [59, 56, 56, 56, 56]
     assert [row.harmful_comments for row in rows] == [3, 1, 5, 3, 4]
     assert [(row.commenter_pattern.kind, row.commenter_pattern.count) for row in rows if row.commenter_pattern] == [
         ("targeted_abuse", 3), ("recurring_harm", 3), ("claim_driven", 2), ("lower_harm_replies", 3),
@@ -255,7 +255,7 @@ def test_editorial_quote_correction_preserves_raw_review_and_changes_rankings(mo
 
     revised = body.model_copy(update={"text": "Revised text for a separate review."})
     result = compose_saved_review(revised, raw, persist_grade=False)
-    assert result.content_harm.score == 75 and result.harm.score == 85 and not result.has_scored_evidence
+    assert result.content_harm.score == 60 and result.harm.score == 63 and not result.has_scored_evidence
     assert result.disposition == "hide"
 
 
@@ -278,7 +278,7 @@ def test_quoted_allegation_and_authored_threat_use_distinct_saved_scores():
     with store._connection() as db:
         before = list(db.execute("SELECT * FROM results ORDER BY key"))
     archive = saved_archive_post(quoted.id, store).review
-    assert archive.publishable and archive.harm.score >= 75
+    assert archive.publishable and archive.harm.score < 80
     assert archive.has_scored_evidence is False and not archive.christlike.signals
     assert saved_archive_post(threat.id, store).review.has_scored_evidence is True
     assert [row.item.id for row in saved_editorial_feed("high_harm", 5, store=store).items] == [threat.id]

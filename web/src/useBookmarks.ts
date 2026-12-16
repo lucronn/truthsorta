@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { APIError, fetchArchivedPost, reviewKey, reviews } from './api';
-import { completedReview } from './reviewStatus';
+import { completedReview, impactVersion } from './reviewStatus';
 import type { Post, Review, ReviewEntry } from './types';
 
 interface Bookmark { item: Post; review?: Review; savedAt?: number }
@@ -18,7 +18,8 @@ function readBookmarks(): Bookmarks {
       if (!item?.id || !item.account || typeof item.content_text !== 'string' || !Array.isArray(item.media_attachments)) continue;
       const review = 'review' in row ? row.review as Review : undefined;
       const savedAt = 'savedAt' in row && typeof row.savedAt === 'number' ? row.savedAt : undefined;
-      saved[item.id] = {item, savedAt, review: completedReview(review) ? review : undefined};
+      const oldMaximum = review?.harm?.score === 100 && impactVersion(review) < 6;
+      saved[item.id] = {item, savedAt, review: !oldMaximum && completedReview(review) ? review : undefined};
     }
     return saved;
   } catch { return {}; }

@@ -136,6 +136,22 @@ test('bookmarks open independently of Home media and recover saved text and revi
   await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a saved maximum is replaced by the current grade for the same evidence', async ({page}) => {
+  const current = review(posts[0].content_text);
+  current.harm_composition!.policy_version = 'impact-v6';
+  current.harm_composition!.graded_at = null;
+  const previous = structuredClone(current);
+  previous.harm!.score = 100;
+  Object.assign(previous.harm_composition!, {policy_version: 'impact-v5', graded_at: '2026-12-01T00:00:00Z', combined_score: 100});
+  const stats = await mockAPI(page);
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item: posts[0], review: current}}));
+  await page.addInitScript(row => localStorage.setItem('truth-reader-bookmarks', JSON.stringify({'501': row})),
+    {item: posts[0], review: previous});
+  await page.goto('/#saved');
+  await expect(page.locator('#post-501').getByTestId('harm-meter')).toContainText('12/100');
+  expect(stats.freshCalls).toBe(0);
+});
+
 test('a copied comment link opens only the exact archived reply on a fresh visit', async ({page}) => {
   const stats = await mockAPI(page);
   const item = fixtureComment(4);
@@ -157,7 +173,7 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   const card = page.getByTestId('comment');
   await expect(card).toContainText(item.content_text);
   await expect(card.locator('.avatar')).toHaveText('R');
-  await expect(card.getByRole('heading', {name: '@reader5', exact: true}).getByRole('link')).toHaveAttribute('href', 'https://truthsocial.com/@reader5');
+  await expect(card.getByRole('heading', {name: '@reader5', exact: true}).getByRole('link')).toHaveAttribute('href', '#commenter/acct:reader5');
   await expect(card.getByText('@reader5', {exact: true})).toHaveCount(1);
   await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
   const more = card.getByRole('button', {name: 'More actions'});

@@ -1,7 +1,7 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter, CommenterProfile } from './types';
 import { routineReply } from './commentFilter';
 import { cleanText, safeUrl } from './text';
-import { completedReview } from './reviewStatus';
+import { completedReview, impactVersion } from './reviewStatus';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
 const base = (import.meta.env.VITE_API_BASE_URL || defaultAPIBase).replace(/\/$/, '');
@@ -54,6 +54,12 @@ export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editori
 export const fetchArchivedComment = (postID: string, commentID: string) =>
   request<ArchivedPost & {parent: Post}>(`/editorial/posts/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`);
 
+export function fetchCommenterProfile(authorKey: string, cursor?: string) {
+  const params = new URLSearchParams({limit: '20'});
+  if (cursor) params.set('cursor', cursor);
+  return request<CommenterProfile>(`/editorial/commenters/${encodeURIComponent(authorKey)}?${params}`);
+}
+
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
   const context = cleanText(`${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`);
   return {
@@ -101,9 +107,12 @@ class ReviewQueue {
       if (previousCheck > incomingCheck) return;
       // Regrades reuse the original evidence, so their source-check dates are identical.
       if (previousCheck === incomingCheck) {
+        // An archive read can recompute the new policy before a grade is persisted.
+        const previousPolicy = impactVersion(existing.result);
+        const incomingPolicy = impactVersion(result);
         const previousGrade = Date.parse(existing.result.harm_composition?.graded_at ?? '') || previousCheck;
         const incomingGrade = Date.parse(result.harm_composition?.graded_at ?? '') || incomingCheck;
-        if (previousGrade > incomingGrade) return;
+        if (previousPolicy > incomingPolicy || (previousPolicy === incomingPolicy && previousGrade > incomingGrade)) return;
       }
     }
     this.update(key, { status: 'done', result });
