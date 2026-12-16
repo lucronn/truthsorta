@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchArchivedFeed, reviews } from './api';
+import { materialClaimIndices } from './claimResearch';
 import { completedReview, displayHarm, reviewReading } from './reviewStatus';
 import type { FeedView } from './readerLinks';
-import type { ArchivedFeed, Post, ReviewEntry } from './types';
+import type { ArchivedFeed, FactReview, Post, ReviewEntry } from './types';
+
+export function hasMaterialClaim(fact: FactReview) {
+  return materialClaimIndices(fact).some(index => {
+    const claim = fact.claims[index];
+    return claim.claim.trim() && claim.verdict !== 'opinion' && claim.verdict !== 'satire';
+  });
+}
 
 function searchWords(value: string) {
   return value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') || '';
@@ -18,9 +26,9 @@ export function matchesRecentPost(post: Post, entry: ReviewEntry | undefined, {f
   }
   if (filter === 'reviewed') return true;
   if (filter === 'claims') {
+    if (!hasMaterialClaim(review.fact_check)) return false;
     const hasClaim = review.has_post_claim ?? (
-      !!post.content_text.replace(/https?:\/\/\S+/gi, '').trim() && review.fact_check.fact_check_status !== 'no_verifiable_claim' &&
-      review.fact_check.claims.some(claim => claim.claim.trim() && claim.verdict !== 'opinion' && claim.verdict !== 'satire')
+      !!post.content_text.replace(/https?:\/\/\S+/gi, '').trim() && review.fact_check.fact_check_status !== 'no_verifiable_claim'
     );
     return hasClaim && (!!query.trim() || !!displayHarm(review, reviewReading(post, review)));
   }

@@ -291,6 +291,8 @@ def saved_editorial_feed(feed_filter: FeedFilter, limit: int, max_id: str | None
                                     query=query, media=media):
         if not review or not review.publishable:
             continue
+        if feed_filter == "claims" and not review.has_post_claim:
+            continue
         if (scored or feed_filter == "high_harm") and not review.has_scored_evidence:
             continue
         if scored and review.harm.score == 0 and len(item.media_attachments) > review.fact_check.images_included:
@@ -323,7 +325,7 @@ def _words(text: str) -> Counter:
 
 
 def _themes(item: PostItem, fact: FactReview) -> Counter:
-    claims = [claim.claim for claim in fact.claims if claim.verdict not in {"opinion", "satire"}]
+    claims = [claim.claim for _, claim in fact.material_claims() if claim.verdict not in {"opinion", "satire"}]
     text = LINK.sub(" ", " ".join([item.content_text, *claims]))
     return Counter(label for label, pattern in THEMES.items() if pattern.search(text))
 
@@ -348,20 +350,21 @@ def _count_post_claims(archive: ArchiveStats, post_id: str, review: ItemReview, 
             continue
         archive.claim_verdicts[claim.verdict] += 1
         outcomes.add(claim.verdict)
-        if claim.verdict != "unverifiable":
+        if claim.verdict == "unverifiable":
+            risk = risks.get(index)
+            is_lie = risk is not None and risk.editorial_label == "lie"
+            archive.editorial_lie_claims += is_lie
+            archive.scored_unsupported_claims += risk is not None and risk.points > 0
+            group = "editorial_lie" if is_lie else "unsupported"
+            points = risk.points if risk else None
+        elif claim.verdict == "supported":
+            group, points = "supported", None
+        else:
             continue
-
-        # Editorial labels subdivide the same evidence verdict, including repeated assertions.
-        risk = risks.get(index)
-        is_lie = risk is not None and risk.editorial_label == "lie"
-        archive.editorial_lie_claims += is_lie
-        archive.scored_unsupported_claims += risk is not None and risk.points > 0
-        group = "editorial_lie" if is_lie else "unsupported"
         sample = archive.samples.setdefault(group, [])
         _add_example(sample, post_id)
         if post_id in sample:
             examples = archive.claim_examples.setdefault(group, {})
-            points = risk.points if risk else None
             if post_id not in examples or (points or 0) > (examples[post_id].points or 0):
                 examples[post_id] = ClaimExample(claim=claim.claim, claim_index=index, points=points)
 
@@ -374,7 +377,7 @@ def _count_post_claims(archive: ArchiveStats, post_id: str, review: ItemReview, 
     if outcomes - {"supported"}:
         archive.posts_with_flagged_claims += 1
         _add_example(archive.samples.setdefault("flagged", []), post_id)
-    for outcome in outcomes:
+    for outcome in outcomes - {"supported"}:
         _add_example(archive.samples.setdefault(outcome, []), post_id)
 
 
@@ -437,7 +440,7 @@ def _word_usage(posts: Iterable[PostItem]) -> WordUsage:
 
 def _assertions(fact: FactReview) -> dict[tuple[str, ...], tuple[str | None, str]]:
     assertions = {}
-    for claim in fact.claims:
+    for _, claim in fact.material_claims():
         if claim.verdict in {"opinion", "satire"}:
             continue
         tokens = tuple(CLAIM_TOKENS.findall(unicodedata.normalize("NFKC", claim.claim).casefold().replace("’", "'")))

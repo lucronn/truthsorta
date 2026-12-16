@@ -2,7 +2,9 @@
 
 import re
 import unicodedata
+from pathlib import Path
 
+from .claim_context import background_indices
 from .review_models import FactReview, ReviewRequest, ScreenshotTranscript
 
 SCREENSHOT_TRANSCRIPTION = """
@@ -69,6 +71,24 @@ def _public_assessment(text: str) -> str:
     return " ".join(clean)
 
 
+def select_material_claims(body: ReviewRequest, fact: FactReview, database: Path) -> FactReview:
+    """Project a reader verdict without renumbering signed claims or citations."""
+    from .free_review import aggregate_verdict
+
+    assertions = [clean_assertion(claim.claim) for claim in fact.claims]
+    context = background_indices(body, fact, assertions, database)
+    if not context:
+        return fact
+    material = [c.model_dump() for i, c in enumerate(fact.claims)
+                if i not in context and c.verdict not in {"opinion", "satire"}]
+    updates = {"context_claim_indices": context}
+    if material:
+        updates["verdict"] = aggregate_verdict(material, fact.verdict)
+    else:
+        updates.update(verdict="no_verifiable_claim", fact_check_status="no_verifiable_claim")
+    return fact.model_copy(update=updates)
+
+
 def display_fact_review(fact: FactReview) -> FactReview:
     research = {note.claim_index: note for note in fact.claim_research}
     claims = []
@@ -93,13 +113,13 @@ def display_fact_review(fact: FactReview) -> FactReview:
     if fact.review_fallback:
         concluded.update(fact.review_fallback.resolved_claim_indices)
     priority = {"disputed": 0, "mixed": 1, "supported": 2}
-    if concluded and fact.sources_checked and fact.verification_method == "web_sources":
+    if (concluded or fact.context_claim_indices) and fact.sources_checked and fact.verification_method == "web_sources":
         checked = [(priority[claim.verdict], i not in concluded, i, claim) for i, claim in enumerate(claims)
-                   if claim.verdict in priority and claim.source_urls]
+                   if i not in fact.context_claim_indices and claim.verdict in priority and claim.source_urls]
         if checked:
             updates["summary"] = min(checked, key=lambda row: row[:3])[3].explanation
             counts = {}
-            for i, claim in enumerate(claims):
+            for i, claim in fact.material_claims():
                 label = claim.verdict
                 if label == "unverifiable":
                     note = research.get(i)
@@ -227,7 +247,7 @@ def post_claim_indices(body: ReviewRequest, fact: FactReview) -> set[int]:
     """Locate individual assertions attributed to the post in its saved review."""
     if body.item_type != "post" or fact.fact_check_status == "no_verifiable_claim":
         return set()
-    assertions = {i: (assertion, claim.explanation) for i, claim in enumerate(fact.claims)
+    assertions = {i: (assertion, claim.explanation) for i, claim in fact.material_claims()
                   if claim.verdict in {"supported", "disputed", "mixed", "unverifiable"}
                   and (assertion := clean_assertion(claim.claim))}
     if not assertions:

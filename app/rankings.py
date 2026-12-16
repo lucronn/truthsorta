@@ -204,7 +204,7 @@ def _saved_entries(store: ReviewRegistry, coverage: RankingCoverage, author_key:
         setattr(coverage, field, getattr(coverage, field) + 1)
         if review.disposition != "show":
             continue
-        counts = Counter(c.verdict for c in review.fact_check.claims)
+        counts = Counter(c.verdict for _, c in review.fact_check.material_claims())
         entry = RankingEntry(item=item, parent=parent, review=review,
                              factuality_points=review.harm_composition.factuality_risk,
                              disputed_claims=counts["disputed"], mixed_claims=counts["mixed"],

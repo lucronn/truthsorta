@@ -107,7 +107,7 @@ def has_scored_evidence(body, fact, composition) -> bool:
             return False
         return not fact.content_harm.findings and all(
             claim.verdict in {"opinion", "satire"} or claim.verdict == "supported" and not sources.isdisjoint(claim.source_urls)
-            for claim in fact.claims
+            for _, claim in fact.material_claims()
         )
     findings = list(attributable_findings(body, fact))
     if fact.content_harm.score > 0:

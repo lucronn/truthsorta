@@ -107,8 +107,9 @@ test('archive separates editorial labels, counts affected posts once and opens t
   result.harm_composition!.claim_risks = [{claim_index: 2, points: 10, editorial_label: 'unsupported'}];
   const stats: ArchiveStats = {...archiveStats, posts_with_flagged_claims: 12, posts_with_unsupported_claims: 2,
     editorial_lie_claims: 1, scored_unsupported_claims: 2,
-    samples: {unsupported: [item.id], editorial_lie: [old.id]},
-    claim_examples: {unsupported: {[item.id]: {claim, claim_index: 2, points: 10}},
+    samples: {supported: [item.id], unsupported: [item.id], editorial_lie: [old.id]},
+    claim_examples: {supported: {[item.id]: {claim: 'Work began in March.', claim_index: 1, points: null}},
+      unsupported: {[item.id]: {claim, claim_index: 2, points: 10}},
       editorial_lie: {[old.id]: {claim: 'The tax vote was unanimous.', claim_index: 1, points: 20}}}};
   const examples = {[item.id]: {reviewed: true, excerpt: 'Unrelated caption', posted_at: item.created_at},
     [old.id]: {reviewed: true, excerpt: '', posted_at: old.created_at}};
@@ -121,6 +122,11 @@ test('archive separates editorial labels, counts affected posts once and opens t
   const rows = claims.getByRole('listitem');
   await expect(rows.locator('strong')).toHaveText(['12', '5', '9', '1', '1']);
   const dialog = page.getByRole('dialog');
+  await claims.getByRole('button', {name: /^Supported\s/}).click();
+  await expect(dialog.getByRole('link')).toContainText('Work began in March.');
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', '#post-811?review=overview&claim=2');
+  await expect(dialog).not.toContainText('Unrelated caption');
+  await page.keyboard.press('Escape');
   await claims.getByRole('button', {name: /^Lie\s/}).click();
   await expect(dialog).not.toContainText(/\beditorial\b/i);
   await expect(dialog.getByRole('link')).toContainText('20/30 risk');

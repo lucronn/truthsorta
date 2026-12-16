@@ -109,7 +109,7 @@ def _factuality_contributions(fact: FactReview, speaker: SpeakerContext) -> tupl
                      if finding.status == "identified" and finding.confidence != "low" and finding.category in LINKED_HARM
                      for index in finding.claim_indices}
     unique = {}
-    for index, claim in enumerate(fact.claims):
+    for index, claim in fact.material_claims():
         tier = None
         if claim.verdict == "unverifiable":
             tier = "researched" if index in researched else "unresearched"
@@ -159,9 +159,9 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     risk, basis, contributions = 0, "no_adjustment" if fact else "unavailable", []
     uncertain, partial, claim_risks = [], False, []
     if fact:
-        uncertain = [i for i, claim in enumerate(fact.claims) if claim.verdict == "unverifiable"]
+        uncertain = [i for i, claim in fact.material_claims() if claim.verdict == "unverifiable"]
         partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations) and not _source_access_resolved(fact)
-        if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
+        if any(c.verdict in {"supported", "disputed", "mixed"} for _, c in fact.material_claims()) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
         contributions, claim_risks = _factuality_contributions(fact, speaker)
         risk = _round(sum(c.weighted_points for c in contributions))

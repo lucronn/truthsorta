@@ -13,7 +13,7 @@ import { severityInk } from './severity';
 import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewTarget } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
-import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
+import { hasMaterialClaim, matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
 import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
 
 type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, target?: ReviewTarget) => void;
@@ -263,7 +263,10 @@ export default function App() {
   const loadedPosts = new Map<string, Post>();
   if (page === 'feed') {
     for (const row of cachedPage?.items || []) {
-      if (completedReview(entries.get(reviewKey(row.item))?.result)) loadedPosts.set(row.item.id, row.item);
+      const review = entries.get(reviewKey(row.item))?.result;
+      if (!completedReview(review)) continue;
+      if (filter === 'claims' && review.fact_check.context_claim_indices?.length && !hasMaterialClaim(review.fact_check)) continue;
+      loadedPosts.set(row.item.id, row.item);
     }
     for (const item of posts) {
       if (!loadedPosts.has(item.id) && matchesRecentPost(item, entries.get(reviewKey(item)), view)) loadedPosts.set(item.id, item);

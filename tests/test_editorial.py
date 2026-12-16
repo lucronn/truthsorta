@@ -185,9 +185,110 @@ def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editori
     for group in ("unverifiable", "unsupported", "editorial_lie"):
         assert stats["samples"][group] == ["730"]
     assert stats["claim_examples"] == {
+        "supported": {"732": {"claim": "Claim 732 is wrong.", "claim_index": 0, "points": None}},
         "unsupported": {"730": {"claim": statements[3][0], "claim_index": 3, "points": 10}},
         "editorial_lie": {"730": {"claim": statements[2][0], "claim_index": 2, "points": 20}},
     }
+
+
+def test_claim_stats_skip_background_details_and_open_the_substantive_assertion():
+    from app.review_models import FactReview
+    from test_reader import SOURCE, detailed_harm, fact_content
+
+    store = ReviewRegistry()
+    save(store, item(740, text='Trump said, “The sky is blue.”'), verdict="supported", score=0)
+    save(store, item(741, text="Trump said he's bringing a murder victim's family to the United States for the funeral."),
+         verdict="supported", score=0)
+    save(store, item(742, text="Trump says the sky is blue."), verdict="unverifiable", score=0)
+    statements = [
+        "Trump says he helped bring Jacky Liang’s family to the United States.",
+        "Trump says Jacky Liang’s family had just arrived in the United States.",
+        "Trump says Jacky Liang’s family plans to attend his funeral on Friday.",
+        "The State Department approved a visa exception for the family.",
+        "The court sentenced the defendant to 18 months.",
+    ]
+    post = item(743, text=" ".join(statements))
+    body = observed_input(post)
+    store.observe([body], [post])
+    claims = [{"claim": text, "verdict": "disputed" if i == 4 else "supported",
+               "source_urls": [SOURCE], "explanation": "Fixture assessment."}
+              for i, text in enumerate(statements)]
+    fact = FactReview(**fact_content(claims=claims, verdict="mixed", content_harm=detailed_harm(score=0)),
+                      model="fixture", checked_at="2026-11-26T10:00:00Z", verification_method="web_sources",
+                      sources_checked=True, images_included=0, latency_ms=1)
+    key = "fixture:743"
+    seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
+    store.remember(body, key)
+
+    stats = saved_editorial(store).archive_stats
+    assert stats.reviewed_posts == 4
+    assert stats.posts_with_claims == stats.posts_with_flagged_claims == 1
+    assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 0}
+    assert stats.samples["claims"] == stats.samples["supported"] == ["743"]
+    assert stats.claim_examples["supported"]["743"].claim == statements[3]
+    assert stats.claim_examples["supported"]["743"].claim_index == 3
+    assert len(saved_archive_post("743", store).review.fact_check.claims) == len(statements)
+
+
+def test_background_screen_preserves_public_actions_and_context():
+    from app.claim_context import is_background_detail
+
+    assert is_background_detail("Trump said he is bringing the family of a murder victim to the U.S. for the funeral.")
+    assert is_background_detail("The president offered his condolences to the victim’s family.")
+    assert not is_background_detail("The court ordered that his family attend the funeral.")
+    assert not is_background_detail("Trump says he brought the family to the United States at taxpayers’ expense.")
+    assert not is_background_detail("Trump said the sky is blue because his administration cut pollution by half.")
+
+
+def test_campaign_details_do_not_fill_claims_pages_or_add_unsupported_risk():
+    store = ReviewRegistry()
+    save(store, item(803, text="The candidate is a small business owner."), verdict="supported", score=0)
+    save(store, item(802, text="The candidate served in the Navy."), verdict="unverifiable", score=0)
+    save(store, item(801, text="The candidate voted to cut taxes."), verdict="supported", score=0)
+    save(store, item(800, text="The candidate was charged with election fraud."), verdict="disputed", score=0)
+    api = TestClient(create_app())
+    for post_id in (802, 803):
+        review = api.get(f"/editorial/posts/{post_id}").json()["review"]
+        assert review["fact_check"]["context_claim_indices"] == [0]
+        assert review["fact_check"]["verdict"] == review["fact_check_status"] == "no_verifiable_claim"
+        assert not review["has_post_claim"] and review["harm_composition"]["factuality_risk"] == 0
+    page = api.get("/editorial/feed?filter=claims&limit=1").json()
+    assert [r["item"]["id"] for r in page["items"]] == ["801"]
+    assert page["next_cursor"] == "801"
+    assert saved_editorial(store).archive_stats.posts_with_claims == 2
+
+
+def test_reviewed_context_tracks_exact_post_and_order_but_never_depends_on_verdict():
+    import json
+    from app.claim_context import context_key
+    from app.review import compose_saved_review
+    from test_harm_composition import fact
+
+    store = ReviewRegistry()
+    text = "The mayor attended a reception. The project cost $8 million."
+    body = observed_input(item(749, text=text))
+    original = fact("mixed", ["supported", "disputed"])
+    for c, sentence in zip(original.claims, ["The mayor attended a reception.", "The project cost $8 million."]):
+        c.claim = sentence
+    original.content_harm.findings = []
+    key = context_key(body, [c.claim for c in original.claims])
+    assert "context_claim_indices" not in original.model_dump()
+    before = compose_saved_review(body, original, grade_store=store)
+    assert before.fact_check.verdict == "mixed"
+    store.path.with_suffix(".claim-context.json").write_text(json.dumps({key: [0]}))
+    after = compose_saved_review(body, original, grade_store=store)
+    assert after.fact_check.verdict == "disputed"
+    assert after.fact_check.claims[0].source_urls == original.claims[0].source_urls
+    assert after.harm_composition.claim_indices == [1]
+    assert not after.harm_composition.cached
+    assert not original.context_claim_indices
+    original.claims[0].verdict = "unverifiable"
+    updated = compose_saved_review(body, original, grade_store=store)
+    assert updated.fact_check.context_claim_indices == [0] and not updated.harm_composition.claim_risks
+    edited = body.model_copy(update={"text": "The mayor charged taxpayers for the reception."})
+    assert not compose_saved_review(edited, original, grade_store=store).fact_check.context_claim_indices
+    original.claims.reverse()
+    assert not compose_saved_review(body, original, grade_store=store).fact_check.context_claim_indices
 
 
 def test_joint_image_claim_does_not_count_plain_photo_description_in_factuality_stats():

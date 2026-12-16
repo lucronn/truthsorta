@@ -5,7 +5,7 @@ import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-rea
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment, Judgement, type Teaching } from './ChristianAlignment';
-import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
+import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, materialClaimIndices, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
 import { accountHandle, commenterHash, type PassageKey, type ReviewTarget } from './readerLinks';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
@@ -48,7 +48,8 @@ export function Meter({ harm, large = false }: { harm?: Harm | null; large?: boo
 
 function FactBadge({entry, label, verdict}: FactualityRating & {entry?: ReviewEntry}) {
   const review = entry?.result;
-  const risk = review?.fact_check?.claims.length === 1 && claimRisk(review, 0);
+  const indices = materialClaimIndices(review?.fact_check);
+  const risk = indices.length === 1 && claimRisk(review, indices[0]);
   const color = risk ? factualityColor(verdict, risk.points) : factualityColor(verdict, factualityRisk(review), 60);
   return <span className={`fact-badge verdict-${verdict}`} style={{color}}>{label}</span>;
 }
@@ -284,18 +285,21 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   const scoreRationale = scored && harm ? publicExplanation(review?.content_harm?.rationale || harm.rationale)
     : note?.kind !== 'limitation' && note?.text !== reading.scoreLimit ? note?.text : undefined;
   const attributed = new Set(groundedFindings(item, review));
-  const claimCount = fact?.claims.length ?? 0;
+  const indices = selected?.passage.claims.map(c => c.index) ?? materialClaimIndices(fact);
+  const noteIndices = selected ? indices : fact?.claims.map((_, index) => index) ?? [];
+  const focusBackground = focusClaim != null && fact?.context_claim_indices?.includes(focusClaim);
+  const claimCount = indices.length;
+  const first = indices[0];
   const rating = fact && factualityRating(item, fact, review);
   const risk = factualityRisk(review);
-  const singleRisk = claimCount === 1 ? claimRiskLabel(review, 0) : undefined;
+  const singleRisk = claimCount === 1 ? claimRiskLabel(review, first) : undefined;
   const articleRating = fact && claimCount === 1 ? {
-    label: singleRisk ?? articleVerdict(fact, 0),
-    verdict: hasConclusionEvidence(fact, 0) ? fact.claims[0].verdict : 'unverifiable' as const,
+    label: singleRisk ?? articleVerdict(fact, first),
+    verdict: hasConclusionEvidence(fact, first) ? fact.claims[first].verdict : 'unverifiable' as const,
   } : rating;
   const verdictSummary = fact && claimCount > 1
     ? claimTallies(fact, review).map(group => group.indices.length + ' ' + group.label).join(' · ') : articleRating?.label;
   const harmTier = harm && severityLabel[harm.level] + (review?.harm_composition?.status === 'complete' && !unresolved(entry) ? ' harm' : ' content harm');
-  const indices = selected?.passage.claims.map(c => c.index) ?? fact?.claims.map((_, i) => i) ?? [];
   const findings = selected?.passage.findings ?? fact?.content_harm.findings.map((finding, index) => ({finding, index})) ?? [];
   const sourceSelection = selected ? {claims: indices, findings: findings.map(f => f.index)} : undefined;
   const extraSources: Source[] = [];
@@ -317,25 +321,27 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   useLayoutEffect(() => {
     const body = ref.current?.querySelector('.dialog-body');
     const teaching = focusJudgement && !passage ? body?.querySelector<HTMLDetailsElement>('details.christian-alignment') : null;
-    const appendix = teaching?.closest<HTMLDetailsElement>('details.review-appendix');
-    if (body && teaching && appendix) {
+    const background = focusBackground && !passage ? body?.querySelector<HTMLElement>(`[data-context-claim="${focusClaim}"]`) : null;
+    const target = teaching || background;
+    const appendix = target?.closest<HTMLDetailsElement>('details.review-appendix');
+    if (body && target && appendix) {
       appendix.open = true;
-      teaching.open = true;
+      if (teaching) teaching.open = true;
       setAppendixOpen(true);
-      teaching.querySelector('summary')?.focus({preventScroll: true});
-      body.scrollTop += teaching.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+      (teaching?.querySelector('summary') || background)?.focus({preventScroll: true});
+      body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
       return;
     }
     setAppendixOpen(false);
     if (body) body.scrollTop = 0;
     closeButton.current?.focus({preventScroll: true});
-  }, [passage, focusClaim, focusJudgement]);
+  }, [passage, focusClaim, focusBackground, focusJudgement]);
 
   const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
     verified={attributed.has(finding)} passage={selected?.passage} />);
   const leadClaims: number[] = [];
   if (!selected && fact) {
-    if (focusClaim != null && fact.claims[focusClaim]) leadClaims.push(focusClaim);
+    if (focusClaim != null && indices.includes(focusClaim)) leadClaims.push(focusClaim);
     if (indices.length > initialClaims) {
       const checks = factBrief(fact, review).checked.filter(claim => claim.verdict !== 'supported');
       const unsupported = indices.flatMap(index => {
@@ -344,7 +350,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
       });
       const leads = [...checks, ...unsupported].sort((a, b) => b.priority - a.priority || a.index - b.index);
       for (const check of fact.claim_research ?? []) {
-        if (check.rebuttal?.status === 'disputed_context' && fact.claims[check.claim_index]) leadClaims.push(check.claim_index);
+        if (check.rebuttal?.status === 'disputed_context' && indices.includes(check.claim_index)) leadClaims.push(check.claim_index);
       }
       leadClaims.push(...leads.map(claim => claim.index));
     }
@@ -409,7 +415,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
           <summary>Review details</summary>
           {fact?.checked_at && <p className="checked-date">Checked <time dateTime={fact.checked_at}>{fullDate(fact.checked_at)}</time></p>}
           {!selected && claimCount > 1 && <ClaimTally entry={entry} />}
-          {fact && indices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
+          {fact && noteIndices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
             passage={selected?.passage} wording={excerpts[index]} sharedQuote={sharedQuotes.has(index)} />)}
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
           {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
