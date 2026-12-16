@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, BookOpen, Ellipsis, FileText, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
 import { CardScore } from './Assessment';
-import { bibleHeading, cardTeaching } from './ChristianAlignment';
+import { bibleHeading, cardTeaching, type Teaching } from './ChristianAlignment';
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
@@ -62,8 +62,6 @@ function CardOriginal({ item, entry, kind, onPassage }: {
   </PassageOpener.Provider>;
 }
 
-type Teaching = NonNullable<ReturnType<typeof cardTeaching>>;
-
 function CardTeaching({ verse }: { verse: Teaching['verse'] }) {
   return <section className="rank-teaching" aria-label="Christian teaching" data-testid="ranked-teaching">
     <header>
@@ -100,7 +98,7 @@ export function ReviewCard({entry, permalink, heading = 'h2', note, children, on
         </button>}
         <CardShareImage {...card} review={review} />
       </div>
-      {review && <CardScore item={card.item} review={review} judgement={teaching?.judgement.label} onOpen={onOpen} />}
+      {review && <CardScore item={card.item} review={review} teaching={teaching} onOpen={onOpen} />}
     </header>
     <CardOriginal item={card.item} kind={card.kind} entry={entry} onPassage={onOpen} />
     {note}

@@ -234,7 +234,8 @@ export default function App() {
   function showReview(item: Post, parent?: Post, rankingContext?: RankingContext, target: ReviewTarget = 'overview', within = false) {
     // A legacy Hall row without its parent can still be read in the originating list.
     const hash = rankingContext?.category === 'commenters' && !parent
-      ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id) + (isPassageKey(target) ? '&passage=' + target : '')
+      ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id)
+        + (isPassageKey(target) ? '&passage=' + target : target === 'judgement' ? '&review=judgement' : '')
       : reviewHash(parent?.id || item.id, parent ? item.id : undefined, target);
     openedReviews.current.set((baseHash || '#home') + hash, {item, parent, rankingContext,
       passage: isPassageKey(target) ? target : undefined});
@@ -375,6 +376,7 @@ export default function App() {
     </div>
     <nav className="bottom-nav" aria-label="Mobile navigation"><PageLinks page={page} visits={visitedPages.current} bookmarks={bookmarkCount} mobile /></nav>
     {details && completedReview(detailsEntry?.result) && <ReviewDialog key={`${reviewKey(details.item, details.parent)}:${details.rankingContext?.category || 'reader'}`} {...details} entry={detailsEntry}
+      focusJudgement={route.focusJudgement}
       callback={details.parent || details.rankingContext?.category === 'commenters' ? undefined : editorial?.callbacks[details.item.id]}
       onTarget={target => showReview(details.item, details.parent, details.rankingContext, target, true)} onClose={closeReview} />}
     {about && <About onClose={() => setAbout(false)} />}

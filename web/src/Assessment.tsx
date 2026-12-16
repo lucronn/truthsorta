@@ -4,7 +4,7 @@ import { quoteAlreadyShown, ReviewContext } from './ActualTruth';
 import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
-import { ChristianAlignment, Judgement } from './ChristianAlignment';
+import { ChristianAlignment, Judgement, type Teaching } from './ChristianAlignment';
 import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
 import type { PassageKey, ReviewTarget } from './readerLinks';
@@ -96,7 +96,8 @@ function HarmBreakdown({ harm, entry, scored }: { harm: Harm; entry?: ReviewEntr
   </div>;
 }
 
-function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, onEnter, onLeave }: {
+function HoverPreview({ id, rect, harm, limited, entry, rating, teaching, limitMessage, onEnter, onLeave }: {
+  teaching?: Teaching;
   rating?: ReturnType<typeof factualityRating>; id: string; rect: DOMRect; harm?: Harm | null; limited: boolean; entry?: ReviewEntry; limitMessage?: string; onEnter: () => void; onLeave: () => void;
 }) {
   const risk = factualityRisk(entry?.result);
@@ -109,29 +110,39 @@ function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, on
       left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
       top: Math.max(12, Math.min(preferred, window.innerHeight - height - 12)),
     });
-  }, [rect, limitMessage, entry]);
+  }, [rect, limitMessage, entry, teaching]);
   return createPortal(<div ref={ref} id={id} className="hover-preview" role="tooltip" style={position}
     onPointerEnter={onEnter} onPointerLeave={onLeave}>
-    <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
-      {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
-    </div>
-    {risk != null && <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>Factuality risk</strong>
-      <b style={{color: riskInk(risk)}}>{risk}/60</b>
-    </div>}
-    {rating && <FactualityLabel entry={entry} rating={rating} />}
-    {limitMessage && <p className="preview-limit">{limitMessage}</p>}
+    {teaching ? <>
+      <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>{teaching.verse.label}</strong>
+        <Judgement label={teaching.judgement.label} />
+      </div>
+      <p className="preview-limit">{teaching.observation.application || teaching.observation.behavior}</p>
+    </> : <>
+      <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
+        {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
+      </div>
+      {risk != null && <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>Factuality risk</strong>
+        <b style={{color: riskInk(risk)}}>{risk}/60</b>
+      </div>}
+      {rating && <FactualityLabel entry={entry} rating={rating} />}
+      {limitMessage && <p className="preview-limit">{limitMessage}</p>}
+    </>}
   </div>, document.body);
 }
 
-export function CardScore({ item, review, judgement, onOpen }: {
-  item: Post; review: Review; judgement?: string;
+type PreviewKind = 'score' | 'judgement' | 'limits';
+
+export function CardScore({ item, review, teaching, onOpen }: {
+  item: Post; review: Review; teaching?: Teaching;
   onOpen: (target: ReviewTarget) => void;
 }) {
   const entry = useMemo<ReviewEntry>(() => ({status: 'done', result: review}), [review]);
-  const [hover, setHover] = useState<{rect: DOMRect; limits: boolean} | null>(null);
-  const scoreId = useId();
+  const [hover, setHover] = useState<{rect: DOMRect; kind: PreviewKind} | null>(null);
+  const previewId = useId();
   const limitsId = useId();
-  const tooltipId = hover?.limits ? limitsId : scoreId;
+  const showingLimits = hover?.kind === 'limits';
+  const tooltipId = showingLimits ? limitsId : previewId;
   const group = useRef<HTMLDivElement>(null);
   const pinned = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -172,11 +183,11 @@ export function CardScore({ item, review, judgement, onOpen }: {
       window.removeEventListener('resize', hide);
     };
   }, [hover, hide, tooltipId]);
-  function preview(limits: boolean) {
+  function preview(kind: PreviewKind, anchor: HTMLElement) {
     clearTimeout(timer.current);
     if (pinned.current) return;
     timer.current = setTimeout(() => {
-      if (group.current && !document.querySelector('dialog[open]')) setHover({rect: group.current.getBoundingClientRect(), limits});
+      if (anchor.isConnected && !document.querySelector('dialog[open]')) setHover({rect: anchor.getBoundingClientRect(), kind});
     }, 250);
   }
   function leave() {
@@ -185,13 +196,25 @@ export function CardScore({ item, review, judgement, onOpen }: {
       if (!pinned.current && !group.current?.matches(':hover, :focus-within') && !document.getElementById(tooltipId)?.matches(':hover')) hide();
     }, 180);
   }
-  const scoreButton = {
-    'aria-haspopup': 'dialog' as const,
-    'aria-describedby': hover && !hover.limits ? scoreId : undefined,
-    onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === 'mouse') preview(false); },
-    onFocus: (event: React.FocusEvent) => { if (event.target.matches(':focus-visible')) preview(false); },
-    onClick: modalTrigger(() => { hide(); onOpen('overview'); }),
-  };
+  function previewEvents(kind: PreviewKind) {
+    return {
+      onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType === 'mouse') preview(kind, event.currentTarget);
+      },
+      onFocus: (event: React.FocusEvent<HTMLButtonElement>) => {
+        if (event.currentTarget.matches(':focus-visible')) preview(kind, event.currentTarget);
+      },
+    };
+  }
+  function ratingButton(kind: 'score' | 'judgement') {
+    return {
+      ...previewEvents(kind),
+      'aria-haspopup': 'dialog' as const,
+      'aria-describedby': hover?.kind === kind ? previewId : undefined,
+      onClick: modalTrigger(() => { hide(); onOpen(kind === 'judgement' ? 'judgement' : 'overview'); }),
+    };
+  }
+  const scoreButton = ratingButton('score');
   return <>
     <div ref={group} className="card-ratings" role="group" aria-label="Harm and factuality ratings" onPointerLeave={leave} onBlur={leave}>
       <button type="button" className={`card-score rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
@@ -210,26 +233,26 @@ export function CardScore({ item, review, judgement, onOpen }: {
           <span className="score-caption">Factuality risk</span>
         </> : <FactBadge entry={entry} {...rating} label={rating.isTally ? 'Mixed findings' : rating.label} />}
       </button>}
-      {(judgement || limited) && <div className="card-rating-notes">
-        {judgement && <span className="card-judgement" title="Biblical judgement">
+      {(teaching || limited) && <div className="card-rating-notes">
+        {teaching && <button type="button" className="card-judgement"
+          aria-label={`Biblical judgement: ${teaching.judgement.label}. Open scripture and comparison`} {...ratingButton('judgement')}>
           <BookOpen size={18} aria-hidden="true" />
-          <Judgement label={judgement} />
-        </span>}
+          <Judgement label={teaching.judgement.label} />
+        </button>}
         {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
-          aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
-          onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}
-          onFocus={event => { if (event.target.matches(':focus-visible')) preview(true); }}
-          onClick={() => {
+          aria-expanded={showingLimits} aria-controls={limitsId} aria-describedby={limitsId}
+          {...previewEvents('limits')}
+          onClick={event => {
             if (pinned.current) { hide(); return; }
             clearTimeout(timer.current);
             pinned.current = true;
-            if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
+            setHover({rect: event.currentTarget.getBoundingClientRect(), kind: 'limits'});
           }}><Info size={17} aria-hidden="true" /></button>}
       </div>}
     </div>
-    {limited && !hover?.limits && <span id={limitsId} hidden>{limitMessage}</span>}
+    {limited && !showingLimits && <span id={limitsId} hidden>{limitMessage}</span>}
     {hover && <HoverPreview id={tooltipId} rect={hover.rect} harm={harm} limited={limited} entry={entry} rating={rating}
-      limitMessage={hover.limits ? limitMessage : undefined}
+      teaching={hover.kind === 'judgement' ? teaching : undefined} limitMessage={showingLimits ? limitMessage : undefined}
       onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}
   </>;
 }
@@ -239,9 +262,10 @@ function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: Retur
   return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} label={label} /></span>;
 }
 
-export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, focusClaim, onTarget, onClose}: {
+export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, focusClaim, focusJudgement, onTarget, onClose}: {
   item: Post; parent?: Post; entry?: ReviewEntry; rankingContext?: RankingContext; callback?: ArchiveCallback;
-  passage?: PassageKey; focusClaim?: number; onTarget: (target: ReviewTarget) => void; onClose: () => void;
+  passage?: PassageKey; focusClaim?: number; focusJudgement?: boolean;
+  onTarget: (target: ReviewTarget) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -288,11 +312,21 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
   useModal(ref);
   useLayoutEffect(() => {
-    setAppendixOpen(false);
     const body = ref.current?.querySelector('.dialog-body');
+    const teaching = focusJudgement && !passage ? body?.querySelector<HTMLDetailsElement>('details.christian-alignment') : null;
+    const appendix = teaching?.closest<HTMLDetailsElement>('details.review-appendix');
+    if (body && teaching && appendix) {
+      appendix.open = true;
+      teaching.open = true;
+      setAppendixOpen(true);
+      teaching.querySelector('summary')?.focus({preventScroll: true});
+      body.scrollTop += teaching.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+      return;
+    }
+    setAppendixOpen(false);
     if (body) body.scrollTop = 0;
     closeButton.current?.focus({preventScroll: true});
-  }, [passage, focusClaim]);
+  }, [passage, focusClaim, focusJudgement]);
 
   const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
     verified={attributed.has(finding)} passage={selected?.passage} />);
@@ -341,7 +375,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
         {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
     </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
     <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources} originalItem={item}>
-      <div key={passage ?? 'overview'} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
+      <div key={passage ?? (focusJudgement ? 'judgement' : 'overview')} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
         {selected && <button className="text-button whole-review" type="button" onClick={() => onTarget('overview')}><ArrowLeft size={15} aria-hidden="true" />Whole review</button>}
         {passage && !selected && <p className="small-note" role="status">This passage has changed since the link was saved. Showing the current review.</p>}
         <article className="review-article" aria-label={selected ? 'Passage review' : 'The Actual Truth'} data-testid={selected ? undefined : 'actual-truth'}>

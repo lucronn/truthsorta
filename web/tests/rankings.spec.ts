@@ -562,8 +562,16 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   const compact = await card.boundingBox();
   expect(compact!.height / compact!.width).toBeLessThan(2);
   await card.screenshot({path: info.outputPath('compact-ranked-node.png'), style: '.feed-header, .bottom-nav { visibility: hidden !important; }'});
-  await card.getByRole('button', {name: 'Review & sources'}).click();
+  const judgement = card.getByRole('button', {name: /Biblical judgement: HELL/});
+  await judgement.getByText('HELL', {exact: true}).click();
   const dialog = page.getByRole('dialog');
+  await expect(page).toHaveURL(/#post-501\/comment-800\?review=judgement$/);
+  await expect(dialog.locator('.christian-alignment[open] .christian-scripture strong').first()).toBeInViewport();
+  await expect(dialog.getByText('The comment calls for expulsion of undocumented immigrants.', {exact: true})).toBeVisible();
+  await page.goBack();
+  await expect(judgement).toBeFocused();
+  await card.getByRole('button', {name: 'Review & sources'}).click();
+  await expect(dialog.locator('.review-appendix')).toHaveJSProperty('open', false);
   await dialog.getByText('Review details', {exact: true}).click();
   const targets = dialog.getByRole('region', {name: 'Targets', exact: true});
   await expect(targets).toContainText('undocumented immigrants');

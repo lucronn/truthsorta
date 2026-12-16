@@ -173,17 +173,18 @@
   overflow-wrap: anywhere;
 }
 .card-score:first-child { border-radius: 10px 0 0 10px; }
-.card-score:last-child { border-radius: 0 10px 10px 0; }
+.card-score:last-child, .card-judgement:last-child { border-radius: 0 10px 10px 0; }
 .card-score + .card-score, .card-rating-notes { position: relative; }
 .card-score + .card-score::before, .card-rating-notes::before {
   content: "";
+  pointer-events: none;
   position: absolute;
   inset: 20% auto 20% 0;
   width: 1px;
   background: var(--line);
 }
-.card-score:hover { background: var(--hover); }
-.card-score:active { background: var(--selected); }
+.card-score:hover, .card-judgement:hover { background: var(--hover); }
+.card-score:active, .card-judgement:active { background: var(--selected); }
 .card-score :is(.rank-score-value, .rank-factuality-risk) {
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -193,6 +194,7 @@
 .card-score small { margin-inline-start: 2px; font-size: var(--text-meta); font-weight: 500; }
 .card-score .score-caption { color: var(--muted); font-weight: 500; }
 .card-ratings .card-score .fact-badge { display: inline; white-space: normal; color: var(--muted); font: inherit; }
+.card-judgement { flex: 1 1 auto; align-self: stretch; }
 .card-judgement .bible-judgement strong { font-size: var(--text-meta); }
 .card-rating-notes { gap: 0; }
 .card-rating-notes .score-limit-help { flex: none; }

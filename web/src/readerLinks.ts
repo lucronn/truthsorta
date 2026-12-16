@@ -2,7 +2,7 @@ import { showImageTranscripts } from './readerFeatures';
 import type { ArchiveFilter } from './types';
 
 export type PassageKey = `text-${number}` | `transcript-${number}-${number}` | `image-${number}`;
-export type ReviewTarget = 'overview' | PassageKey;
+export type ReviewTarget = 'overview' | 'judgement' | PassageKey;
 
 export function isPassageKey(value: string | null): value is PassageKey {
   // Older links to hidden transcripts open the item's full review.
@@ -15,7 +15,7 @@ export type FeedView = { filter: ArchiveFilter; query: string; media: boolean };
 
 export function reviewHash(postID: string, commentID?: string, target: ReviewTarget = 'overview') {
   const comment = commentID ? `/comment-${encodeURIComponent(commentID)}` : '';
-  const query = isPassageKey(target) ? `review=overview&passage=${target}` : 'review=overview';
+  const query = isPassageKey(target) ? `review=overview&passage=${target}` : `review=${target}`;
   return `#post-${encodeURIComponent(postID)}${comment}?${query}`;
 }
 
@@ -41,7 +41,9 @@ export function readerRoute(hash: string) {
     filter: filter === 'reviewed' || filter === 'high_harm' ? filter : 'claims',
     query: (params.get('q') ?? '').slice(0, 300), media: params.get('type') === 'media',
   };
-  return {page, postID: archive?.[1], commentID: archive?.[2], review, focusClaim, passage: review && isPassageKey(passage) ? passage : undefined, view};
+  const focusJudgement = params.get('review') === 'judgement';
+  return {page, postID: archive?.[1], commentID: archive?.[2], review, focusClaim, focusJudgement,
+    passage: review && isPassageKey(passage) ? passage : undefined, view};
 }
 
 export function listHash(page: 'feed' | 'saved', view: FeedView) {
