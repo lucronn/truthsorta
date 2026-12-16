@@ -14,7 +14,7 @@ from .comment_selection import routine_reply
 from .harm_composition import composed_harm, speaker_context
 from .images import image_identities
 from .models import HARM_ORDINAL, HarmScore
-from .review_assertions import display_fact_review, post_has_claim
+from .review_assertions import display_fact_review, post_has_claim, select_material_claims
 from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings, clean_review_input, has_scored_evidence, needs_highlight_recheck
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY, RHETORICAL_ANALYSIS
@@ -290,6 +290,7 @@ def review_item(body: ReviewRequest) -> ItemReview:
         routine = body.item_type == "comment" and routine_reply(body.text, has_media=bool(body.image_urls) or body.media_present)
         try:
             result.fact_check = anchor_findings(body, correct_review_attribution(body, fact_review(body)))
+            result.fact_check = select_material_claims(body, result.fact_check, get_settings().cache_path)
             result.highlight_recheck_required = needs_highlight_recheck(body, result.fact_check)
             result.fact_check_status = result.fact_check.fact_check_status
             if routine:
@@ -379,11 +380,13 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
     if fact.provider == "local" and body.item_type == "comment":
         return ItemReview(harm_scope="text", disposition="skipped", fact_check_status="no_verifiable_claim",
                           disposition_reason="Cached routine phrase exclusion; no model work performed.")
+    database = grade_store.path if grade_store is not None else archive_path or get_settings().cache_path
+    fact = select_material_claims(body, fact, database)
     content = fact.content_harm
     harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                      categories=content.categories, rationale=content.rationale,
                      engine="heuristic" if fact.provider == "local" else "agent", model=fact.model, cached=True)
-    speaker = speaker_context(body, fact, cache_path=grade_store.path if grade_store is not None else archive_path)
+    speaker = speaker_context(body, fact, cache_path=database)
     if persist_grade or grade_store is not None:
         composed = composed_harm(harm, fact, speaker, body=body, store=grade_store, read_only=not persist_grade)
     else:

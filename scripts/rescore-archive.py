@@ -154,7 +154,7 @@ def check_item(item_id, reader, writer, all_reviewed, revision):
         counts["missing_assessment"] += 1
         return counts
     claims = review.fact_check.claims
-    expected = [i for i, claim in enumerate(claims) if claim.verdict == "unverifiable"]
+    expected = [i for i, claim in review.fact_check.material_claims() if claim.verdict == "unverifiable"]
     counts[f"{body.item_type}_claims"] += len(expected)
     if not claims and review.fact_check.verdict == "unverifiable":
         counts["no_extracted_claim"] += 1

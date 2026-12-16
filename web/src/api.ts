@@ -112,7 +112,11 @@ class ReviewQueue {
         const incomingPolicy = impactVersion(result);
         const previousGrade = Date.parse(existing.result.harm_composition?.graded_at ?? '') || previousCheck;
         const incomingGrade = Date.parse(result.harm_composition?.graded_at ?? '') || incomingCheck;
-        if (previousPolicy > incomingPolicy || (previousPolicy === incomingPolicy && previousGrade > incomingGrade)) return;
+        // A bookmark may predate the context pass over the same saved review.
+        const hadContext = !!existing.result.fact_check.context_claim_indices?.length;
+        const hasContext = !!result.fact_check.context_claim_indices?.length;
+        if (previousPolicy > incomingPolicy) return;
+        if (previousPolicy === incomingPolicy && (hadContext !== hasContext ? hadContext : previousGrade > incomingGrade)) return;
       }
     }
     this.update(key, { status: 'done', result });

@@ -1,6 +1,6 @@
 import { bibleHeading, cardTeaching } from './ChristianAlignment';
 import { screenshotAttribution } from './claimQuote';
-import { publicExplanation, reportedScope, reportSentences } from './claimResearch';
+import { materialClaimIndices, publicExplanation, reportedScope, reportSentences } from './claimResearch';
 import { showImageTranscripts } from './readerFeatures';
 import { reviewHash } from './readerLinks';
 import { numberedImages } from './reviewImages';
@@ -397,7 +397,9 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   let correction = '';
   let limitation = '';
   let primarySource: Source | undefined;
-  if (fact) {
+  const indices = materialClaimIndices(fact);
+  const contextOnly = fact?.claims.length && !indices.length;
+  if (fact && (!contextOnly || reading?.note)) {
     const checked = factBrief(fact, saved).shown;
     const finding = checked[0];
     const briefTop = y;
@@ -426,8 +428,8 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
     const cited = new Map<string, Source>();
     put(finding || research ? 'The Actual Truth' : note?.label || 'In brief', labelFont, linkColor, inset, y + 11);
     y += 46;
-    if (fact.claims.length > selected.length && selected.length > 0) {
-      const coverage = `Selected finding · claim ${finding!.index + 1} of ${fact.claims.length}`;
+    if (finding && indices.length > selected.length) {
+      const coverage = `Selected finding · claim ${indices.indexOf(finding.index) + 1} of ${indices.length}`;
       y = block(coverage + (!research?.rebuttal && finding!.sources.length > 1 ? ` · 1 of ${finding!.sources.length} sources` : ''),
         metaFont, muted, inset, y, briefWidth, Infinity, 29) + 4;
     }

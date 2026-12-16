@@ -390,6 +390,20 @@ comprehensive investigation of a network. `scripts/eval-contextual-harm.py` prov
 an opt-in semantic evaluation; mocked validation tests do not establish model
 precision or recall.
 
+The reader counts a detail when correcting it would change the main assertion,
+its consequences or a documented harm finding. For example, an endorsement
+may name two candidates and allege a vote on taxes. The vote counts. The
+candidate list stays in Review details. This test applies across verdicts.
+
+For saved evidence, `fact_check.context_claim_indices` identifies background
+details by their original zero-based positions. Keep those positions when
+following citations. The optional file beside the cache, e.g.
+`agent-cache.claim-context.json`, maps `app.claim_context.context_key(body,
+assertions)` to lists of background indices. Build the ordered assertions
+with `clean_assertion` and review relevance before revealing the verdicts.
+An edited post or reordered claims require a fresh decision. Claims tied to
+identified harm or a sourced contextual correction stay in the assessment.
+
 The **impact-v6** regrade uses saved evidence without model, search, or image
 analysis calls. Cited disputes start at 20 points and mixed claims at 10. Public
 stakes add five, matched passages from distinct source hosts add up to four, and an identified
@@ -398,7 +412,7 @@ with incidental errors capped at five. Exact duplicates count once. The
 strongest contribution comes first, with each successive one at half the
 preceding weight. The final total rounds once and stays within 60.
 
-Each unsupported assertion has its own `claim_risks` entry, even when an
+Each substantive unsupported assertion has its own `claim_risks` entry, even when an
 identical assertion already contributed to the total. It starts at 5 points,
 or 10 after an inconclusive check of one or more sources. An attributed
 presidential assertion still unsupported after completed research starts at 20

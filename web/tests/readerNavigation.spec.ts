@@ -1,6 +1,31 @@
 import { expect, test } from '@playwright/test';
 import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
 
+test('context-only support stays in All reviewed and its saved evidence remains accessible', async ({page}) => {
+  const saved = review(posts[0].content_text);
+  saved.has_post_claim = true;
+  saved.fact_check!.context_claim_indices = [0];
+  saved.fact_check!.verdict = 'no_verifiable_claim';
+  saved.fact_check!.fact_check_status = 'no_verifiable_claim';
+  const archived = {...posts[0], id: '701'};
+  const row = {item: archived, review: saved};
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': saved}});
+  await page.route('**/api/editorial/feed?*', route => route.fulfill({json: {items: [row], next_cursor: null}}));
+  await page.route('**/api/editorial/posts/701', route => route.fulfill({json: row}));
+  await page.goto('/');
+  await expect(page.locator('#post-500')).toBeVisible();
+  await expect(page.locator('#post-501, #post-701')).toHaveCount(0);
+  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await expect(page.locator('#post-501 .card-fact-trigger')).toHaveText('No substantive claim');
+  await expect(page.locator('#post-701 .card-fact-trigger')).toHaveText('No substantive claim');
+  await page.goto('/#post-701?review=overview&claim=1');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.article-verdict')).toHaveText('No substantive claim');
+  await expect(dialog.locator('.review-appendix')).toHaveAttribute('open');
+  await expect(dialog.locator('[data-context-claim="0"]')).toContainText(saved.fact_check!.claims[0].explanation);
+  await expect(dialog.getByRole('region', {name: 'Sources'}).getByRole('link')).toBeVisible();
+});
+
 test('default Claims keeps assessed zeros and an explicit search also finds unscored claims', async ({page}) => {
   const unscored = review(posts[0].content_text);
   unscored.has_scored_evidence = false;
@@ -134,6 +159,21 @@ test('bookmarks open independently of Home media and recover saved text and revi
   expect(stats.freshCalls).toBe(0);
   await page.getByRole('link', {name: 'Home', exact: true}).click();
   await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a bookmarked review picks up the context decision even before a new grading timestamp is saved', async ({page}) => {
+  const item = {...posts[0], id: '720', content_text: 'The family arrived today.'};
+  const saved = review(item.content_text);
+  saved.harm_composition!.graded_at = '2026-12-01T00:00:00Z';
+  const current = structuredClone(saved);
+  current.harm_composition!.graded_at = null;
+  current.fact_check!.context_claim_indices = [0];
+  await mockAPI(page);
+  await page.route('**/api/editorial/posts/720', route => route.fulfill({json: {item, review: current}}));
+  await page.addInitScript(row => localStorage.setItem('truth-reader-bookmarks', JSON.stringify({'720': row})), {item, review: saved});
+  await page.goto('/#saved');
+  await expect(page.locator('#post-720 .card-fact-trigger')).toHaveText('No substantive claim');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('truth-reader-bookmarks')!)['720'].review.fact_check.context_claim_indices)).toEqual([0]);
 });
 
 test('a saved maximum is replaced by the current grade for the same evidence', async ({page}) => {

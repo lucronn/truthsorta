@@ -1,7 +1,7 @@
 import { cleanText } from './text';
 import { findingPassage, rejectsImage, sentenceSegmenter as segmenter } from './passageScope';
 import { claimQuote } from './claimQuote';
-import { cardVerdict, claimRisk, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict, type FactualityRating } from './claimResearch';
+import { cardVerdict, claimRisk, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, materialClaimIndices, publicExplanation, researchedVerdict, type FactualityRating } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export { findingPassage, rejectsImage };
@@ -17,7 +17,7 @@ export function completedReview(review?: Review): review is Review & {harm: Harm
   const inconclusive = new Set(fact.claim_research?.filter(check => check.status === 'inconclusive').map(check => check.claim_index));
   // A legacy contribution alone can belong to an interrupted review.
   const graded = new Set(review.harm_composition?.claim_risks?.filter(risk => risk.points > 0).map(risk => risk.claim_index));
-  return fact.claims.every((claim, index) => claim.verdict !== 'unverifiable' || inconclusive.has(index) || graded.has(index));
+  return materialClaimIndices(fact).every(index => fact.claims[index].verdict !== 'unverifiable' || inconclusive.has(index) || graded.has(index));
 }
 
 export interface ReviewNote {
@@ -46,7 +46,9 @@ export function displayHarm(review: Review | null | undefined, reading: ReviewRe
 
 export function factBrief(fact: FactReview, review?: Review | null) {
   const points = new Map(review?.harm_composition?.contributions?.map(claim => [claim.claim_index, claim.base_points]));
-  const checked = fact.claims.flatMap((claim, index) => {
+  const indices = materialClaimIndices(fact);
+  const checked = indices.flatMap(index => {
+    const claim = fact.claims[index];
     if (claim.verdict !== 'supported' && claim.verdict !== 'disputed' && claim.verdict !== 'mixed') return [];
     const sources = citedSources(fact, claim.source_urls);
     const report = publicExplanation(cleanText(claim.explanation));
@@ -56,7 +58,8 @@ export function factBrief(fact: FactReview, review?: Review | null) {
       priority: score ?? (claim.verdict === 'disputed' ? 20 : claim.verdict === 'mixed' ? 10 : 0)}];
   }).sort((a, b) => b.priority - a.priority || a.index - b.index);
   const checkedIndices = new Set(checked.map(claim => claim.index));
-  const gaps = fact.claims.flatMap((claim, index) => {
+  const gaps = indices.flatMap(index => {
+    const claim = fact.claims[index];
     if (checkedIndices.has(index) || claim.verdict === 'opinion' || claim.verdict === 'satire') return [];
     return [{index, searched: fact.claim_research?.some(check => check.claim_index === index && check.status === 'inconclusive') === true}];
   });
@@ -162,18 +165,20 @@ export function factualityRisk(review?: Review | null): number | undefined {
   if (!fact || composition?.status !== 'complete' || composition.evidence_status === 'unavailable') return;
   const points = composition.factuality_risk;
   if (!Number.isFinite(points) || points < 0 || points > 60) return;
-  if (!fact.claims.some(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire')) return;
+  const claims = materialClaimIndices(fact).map(index => fact.claims[index]);
+  if (!claims.some(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire')) return;
   // Legacy reviews without a sourced conclusion sometimes stored a placeholder zero.
-  if (points === 0 && !fact.claims.some(claim => claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length)) return;
+  if (points === 0 && !claims.some(claim => claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length)) return;
   return points;
 }
 
 export function factualityRating(item: Post, fact: FactReview, review?: Review | null): FactualityRating {
-  if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
+  const indices = materialClaimIndices(fact);
+  if (!indices.length && !reviewedMaterial(item, fact).available) {
     return {label: 'Unassessed', verdict: 'unverifiable' as const};
   }
-  if (fact.claims.some((_, index) => claimRisk(review, index))) {
-    const single = fact.claims.length === 1 && claimRiskLabel(review, 0);
+  if (indices.some(index => claimRisk(review, index))) {
+    const single = indices.length === 1 && claimRiskLabel(review, indices[0]);
     if (single) return {label: single, verdict: 'unverifiable' as const};
     const groups = claimTallies(fact, review);
     if (groups.length) return {
@@ -212,9 +217,12 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
     const matched = claimQuote(assertion, text);
     return matched.scope !== 'passage' || !findingPassage(text, matched.text)?.contextual;
   });
-  const zeroSupported = !fact.content_harm.findings.length && fact.claims.every(claim =>
-    claim.verdict === 'opinion' || claim.verdict === 'satire' ||
-    claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length > 0);
+  const indices = materialClaimIndices(fact);
+  const zeroSupported = !fact.content_harm.findings.length && indices.every(index => {
+    const claim = fact.claims[index];
+    return claim.verdict === 'opinion' || claim.verdict === 'satire' ||
+      claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length > 0;
+  });
   const hasScoredEvidence = review.has_scored_evidence ?? (review.harm.score === 0 ? zeroSupported : groundedContent || groundedCorrection);
   const assessedAttachments = imagesAssessed ? fact.images_included : 0;
   const missingMedia = item.media_attachments.length > assessedAttachments;
@@ -246,8 +254,8 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
   const checked = evidence.shown[0];
   if (checked) return {...coverage, note: {kind: 'context', label: imageInterpretation ? 'Image claim · reviewer interpretation' : 'Source check',
     text: checked.report, sources: checked.sources, claimIndices: [checked.index]}};
-  const index = fact.claims.findIndex(claim => claim.verdict === 'unverifiable');
-  if (index >= 0) {
+  const index = indices.find(i => fact.claims[i].verdict === 'unverifiable');
+  if (index != null) {
     const claim = fact.claims[index];
     const research = fact.claim_research?.find(check => check.claim_index === index);
     return {...coverage, note: {kind: 'limitation', label: claimRiskLabel(review, index) ?? researchedVerdict(claim.verdict, research),
@@ -256,6 +264,7 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
   }
   if (fact.content_harm.findings.length) return {...coverage, scoreState: 'limited', note: {kind: 'limitation', label: 'Review coverage',
     text: 'The saved finding could not be tied to a passage or an assessed image in this item.', sources: []}};
+  if (!indices.length && fact.claims.length) return coverage;
   return {...coverage, note: {kind: 'context', label: imagesAssessed && !words ? 'Saved image description' : factVerdict(fact) === 'Unverifiable opinion' ? 'Unverifiable opinion' : 'What was reviewed',
     text: savedDescription(fact, imagesAssessed), sources: []}};
 }

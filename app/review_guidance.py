@@ -72,7 +72,22 @@ affirmative evidence contradicts the assertion. Keep an evidenced falsehood
 separate from an evidenced intent to deceive.
 """
 
-PRESIDENTIAL_ACCOUNTABILITY = """
+CLAIM_SELECTION = """
+Before searching or seeing a verdict, ask whether correcting a detail would
+change the reader's understanding of a substantive assertion, consequence,
+allegation or harm. Check that assertion once. Preserve context in the prose.
+An endorsement's race lineup, district, title, résumé, military service,
+family and routine endorsements normally identify the candidate. Check the
+alleged votes, policy positions, outcomes and conduct. Keep voting deadlines,
+election results, official decisions, public spending, and details on which
+an accusation depends. Keep everyday observations, courtesies, personal travel
+and funeral arrangements as context unless consequential, such as a visa
+exception or use of public funds. A headline, announcement or quotation alone
+cannot establish its underlying claim. Never fill spare slots with trivia.
+Apply the same test for every verdict. Preserve any fixed claim indexes.
+"""
+
+PRESIDENTIAL_ACCOUNTABILITY = CLAIM_SELECTION + """
 PRESIDENTIAL POSTS: When the supplied presidential_post flag is true, assess
 what the account asserts, endorses, or amplifies. Never use satire, opinion,
 humor, sarcasm, or hyperbole as a verdict or as grounds to skip a checkable

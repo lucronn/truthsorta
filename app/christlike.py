@@ -372,7 +372,7 @@ def _truthfulness_sources(fact: FactReview, findings: list[HarmFinding]) -> dict
             # the discrepancy with the post's framing.
             sources[note.claim_index] = [p.source_url for p in note.rebuttal.counter_context
                                           if p.source_url in sources[note.claim_index]]
-    return {i: urls for i, urls in sources.items() if urls}
+    return {i: urls for i, urls in sources.items() if urls and i not in fact.context_claim_indices}
 
 
 def _information_reading(finding: HarmFinding, claim: SourcedClaim) -> Reading | None:

@@ -16,6 +16,7 @@ from .free_review import _now, _stage, aggregate_verdict, routine_review
 from .openai_review_fallback import request_openai
 from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings
+from .review_guidance import CLAIM_SELECTION
 from .review_models import (ClaimResearch, DetailedHarm, EvidenceAudit, EvidenceQuote, FactReview, FinalCardReview,
                             Postures, ReviewRequest, ScreenshotTranscripts, Source, SourcedClaim)
 from .reviewer_learning import with_reviewer_checks
@@ -105,7 +106,7 @@ Preserve contextual corrections when sound. New harm findings/postures use final
 use the specified score bands and cite only supplied sources. Correct transcriptions only from images.
 Scores, scripture text and teaching comparisons are derived by the server from these inputs.
 Summaries must explain the item accurately even if earlier models agreed on a mistake.
-Approve only after checking the whole card. For approve and research all edit fields must be null."""
+Approve only after checking the whole card. For approve and research all edit fields must be null.""" + CLAIM_SELECTION
 
 
 def subject_hash(body):

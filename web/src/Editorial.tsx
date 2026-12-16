@@ -146,6 +146,9 @@ function claimDistribution(stats: ArchiveStats): DistributionRow[] {
   const sample = stats.samples || {};
   const counts: DistributionRow[] = claimVerdicts.map(([verdict, label]) => ({
     label, count: stats.claim_verdicts[verdict], color: factualityColor(verdict), example_ids: sample[verdict],
+    claims: stats.claim_examples?.[verdict],
+    context: verdict === 'supported' && stats.claim_examples?.supported
+      ? 'We count details that change the substance of a claim. Routine biographies, candidate lists and personal arrangements stay in Review details.' : undefined,
   }));
   const total = stats.claim_verdicts.unverifiable;
   const editorial = stats.editorial_lie_claims ?? 0;

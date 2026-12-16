@@ -264,6 +264,9 @@ class VisualReviewContent(ReviewContent):
 
 class FactReview(ReviewContent):
     verdict: Literal[Verdict, "no_verifiable_claim"]
+    # Only set on a graded copy. Legacy source signatures omit the empty field.
+    context_claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda indices: not indices)
     model: str
     checked_at: str
     cached: bool = False
@@ -306,9 +309,12 @@ class FactReview(ReviewContent):
                 raise ValueError("Contextual evidence must link to a saved source passage")
         return self
 
+    def material_claims(self):
+        return ((i, claim) for i, claim in enumerate(self.claims) if i not in self.context_claim_indices)
+
     def pending_research(self) -> dict[int, str]:
         inconclusive = {note.claim_index for note in self.claim_research if note.status == "inconclusive"}
-        return {i: claim.claim for i, claim in enumerate(self.claims)
+        return {i: claim.claim for i, claim in self.material_claims()
                 if claim.verdict == "unverifiable" and i not in inconclusive}
 
 
