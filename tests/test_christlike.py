@@ -2,7 +2,7 @@ import pytest
 
 from conftest import seed_historical_result
 from app.christlike import christian_alignment
-from app.review import compose_saved_review
+from app.review import compose_saved_review, review_item
 from app.review_assertions import clean_assertion
 from app.review_evidence import anchor_findings, attributable_findings, attributable_text, needs_highlight_recheck
 from app.review_models import FactReview, ReviewRequest
@@ -386,6 +386,71 @@ def test_choose_the_authors_own_repetition_before_typographic_matching():
 def posture(act, excerpt, conduct, target=None, *, source="text", claim_index=None):
     return dict(act=act, excerpt=excerpt, conduct=conduct, target=target,
                 evidence_from=source, claim_index=claim_index)
+
+
+@pytest.mark.parametrize("include_precaution", [True, False])
+def test_saved_blame_survives_partial_or_empty_posture_list(include_precaution, monkeypatch):
+    safety = "This operation would be a controlled one rather than a large, spontaneous explosion."
+    blame = "I will hold the incoming Governor responsible for any and all death or destruction."
+    harm = findings("scapegoating", blame, "Rob Sand", "The post assigns Sand blanket blame for hypothetical harm.")
+    act = posture("take_safety_precaution", safety, "The proposal aims to protect people exposed to the danger.")
+    fact = saved_fact(harm=harm, rhetorical_postures=[act] if include_precaution else [])
+    body = ReviewRequest(text=f"{safety} {blame}")
+    monkeypatch.setattr("app.review.fact_review", lambda _: fact)
+    fresh = review_item(body)
+    saved = compose_saved_review(body, fact, persist_grade=False)
+    assert fresh.christlike == saved.christlike
+    assert saved.christlike.verdict == ("mixed" if include_precaution else "in_tension")
+    primary, = [s for s in saved.christlike.signals if s.primary]
+    assert primary.scripture.reference == "John 7:24" and primary.excerpt == blame
+    assert "Rob Sand" in primary.application
+    if include_precaution:
+        assert [s.excerpt for s in saved.christlike.signals if s.direction == "supports"] == [safety]
+
+
+def test_business_approval_and_compliance_do_not_outweigh_a_documented_scope_correction():
+    praise = "The board made the correct and proper decision to return the CEO to office."
+    compliance = "The company should continue its internal investigation of compliance with export controls."
+    assertion = "The attorney general confirmed that the government had no evidence of unlawful conduct by the CEO."
+    body = ReviewRequest(text=" ".join([praise, compliance, assertion]))
+    claim = {"claim": assertion, "verdict": "mixed", "source_urls": [SOURCE],
+             "explanation": "The finding concerns two customer investigations. That supports a narrower account of the conclusion, not a comprehensive government review."}
+    fact = saved_fact(verdict="mixed", claims=[claim], rhetorical_postures=[
+        posture("give_credit", praise, "The post praises the board's decision."),
+        posture("take_safety_precaution", compliance, "The post recommends that the company review compliance.")],
+        evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "Two customer investigations found no evidence of wrongdoing."}],
+        evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-27", "content_sha256": "fixture", "kind": "page"}])
+    comparison = christian_alignment(body, fact)
+    assert comparison.verdict == "in_tension"
+    signal, = comparison.signals
+    assert signal.primary and signal.scripture.reference == "1 Thessalonians 5:21"
+    assert signal.fact_source_url == SOURCE and "two customer investigations" in signal.application
+    unresolved = fact.claims[0].model_copy(update={"explanation": "The record leaves some questions open."})
+    for change in ({"evidence_audit": []}, {"evidence_quotes": []}, {"claims": [unresolved]}, {"context_claim_indices": [0]}):
+        assert not christian_alignment(body, fact.model_copy(update=change)).signals
+    assert not christian_alignment(ReviewRequest(text=f'{praise} {compliance} I disagree with this statement: “{assertion}”'), fact).signals
+
+
+def test_reviewed_insult_and_its_harm_finding_count_once():
+    words = "The director is a clown."
+    harm = findings("harassment", words, "The director", "The post insults the director.")
+    act = posture("name_calling", words, "The post calls the director a clown.", "The director")
+    result = christian_alignment(ReviewRequest(text=words), saved_fact(harm=harm, rhetorical_postures=[act]))
+    signal, = result.signals
+    assert signal.primary and signal.scripture.reference == "Matthew 5:22"
+
+
+def test_positive_act_is_retained_without_endorsing_serious_unresolved_claims():
+    thanks = "Thank you to the volunteers for delivering meals after the flood."
+    claim = "Our program reached every household in the county."
+    fact = saved_fact(verdict="unverifiable", claims=[{"claim": claim, "verdict": "unverifiable",
+        "explanation": "The record has no county-wide count.", "source_urls": []}],
+        rhetorical_postures=[posture("give_credit", thanks, "Thanks the volunteers for delivering meals.")])
+    body = ReviewRequest(text=f"{thanks} {claim}")
+    assert christian_alignment(body, fact, harm_level="low").verdict == "aligns"
+    comparison = christian_alignment(body, fact, harm_level="high")
+    assert comparison.verdict == "unclear" and comparison.evidence_note
+    assert [(s.direction, s.excerpt) for s in comparison.signals] == [("supports", thanks)]
 
 
 @pytest.mark.parametrize(("act", "excerpt", "conduct", "reference"), [

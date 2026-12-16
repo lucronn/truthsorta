@@ -73,6 +73,10 @@ export function reviewInput(item: Post, parent?: Post): ReviewInput {
 }
 export const reviewKey = (item: Post, parent?: Post) => JSON.stringify(reviewInput(item, parent));
 
+function alignmentVersion(review: Review) {
+  return Number(/^christian-alignment-v(\d+)$/.exec(review.christlike?.rubric_version ?? '')?.[1] ?? 0);
+}
+
 class ReviewQueue {
   private entries = new Map<string, ReviewEntry>();
   private pending: { key: string; input: ReviewInput }[] = [];
@@ -116,7 +120,18 @@ class ReviewQueue {
         const hadContext = !!existing.result.fact_check.context_claim_indices?.length;
         const hasContext = !!result.fact_check.context_claim_indices?.length;
         if (previousPolicy > incomingPolicy) return;
-        if (previousPolicy === incomingPolicy && (hadContext !== hasContext ? hadContext : previousGrade > incomingGrade)) return;
+        if (previousPolicy === incomingPolicy) {
+          // Scripture can be recomputed from the same evidence independently of the harm grade.
+          const keepGrade = hadContext !== hasContext ? hadContext : previousGrade > incomingGrade;
+          const previousAlignment = alignmentVersion(existing.result);
+          const incomingAlignment = alignmentVersion(result);
+          if (keepGrade) {
+            if (previousAlignment >= incomingAlignment) return;
+            result = {...existing.result, christlike: result.christlike};
+          } else if (previousAlignment > incomingAlignment) {
+            result = {...result, christlike: existing.result.christlike};
+          }
+        }
       }
     }
     this.update(key, { status: 'done', result });

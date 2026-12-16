@@ -182,6 +182,8 @@ campaigns, distortion, intimidation and conspiratorial framing. Distinguish
 the author's position from reporting, rebuttal and satire. Use source-backed
 context and explain concrete harm. For rhetorical_postures lead with the
 dominant attributable act and link each to the exact cue. Use [] when unclear.
+Include material clashes alongside genuine care. Praise alone is not gratitude.
+For safety, name the action and who it protects. Check the scope of cited findings.
 """ + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
 
 
@@ -298,7 +300,6 @@ def review_item(body: ReviewRequest) -> ItemReview:
                 result.disposition = "skipped"
                 result.disposition_reason = "Routine acknowledgment or slogan without substantive content; no model work performed."
                 return result
-            result.christlike = christian_alignment(body, result.fact_check)
             content = result.fact_check.content_harm
             result.content_harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                                            categories=content.categories, rationale=content.rationale,
@@ -318,6 +319,7 @@ def review_item(body: ReviewRequest) -> ItemReview:
         if result.fact_check and result.harm:
             result.content_harm, result.fact_check = _graded_content(
                 result.content_harm, result.fact_check, result.harm_composition.content_score)
+            result.christlike = christian_alignment(body, result.fact_check, harm_level=result.harm.level)
             result.has_scored_evidence = has_scored_evidence(body, result.fact_check, result.harm_composition)
             show = result.harm.score > 0 and result.has_scored_evidence
             result.disposition = "show" if show else "hide"
@@ -397,7 +399,8 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
     harm, fact = _graded_content(harm, fact, composed.composition.content_score)
     grounded = has_scored_evidence(body, fact, composed.composition)
     show = composed.harm.score > 0 and grounded
-    return ItemReview(christlike=christian_alignment(body, fact), harm=composed.harm, content_harm=harm,
+    comparison = christian_alignment(body, fact, harm_level=composed.harm.level)
+    return ItemReview(christlike=comparison, harm=composed.harm, content_harm=harm,
                       has_scored_evidence=grounded,
                       highlight_recheck_required=needs_highlight_recheck(body, fact),
                       has_post_claim=post_has_claim(body, fact) if body.item_type == "post" else None,

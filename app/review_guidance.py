@@ -56,6 +56,13 @@ act when it changes the reading, including constructive conduct. Use [] for
 routine news, ordinary criticism or no clear match. Topic, keywords and score
 do not determine posture. Quote attributable words in context, or certain image
 text or an identified image finding. Preserve quotation, speaker and stance.
+Reconcile your list with identified harm and cited corrections. A precaution
+can coexist with assigning blanket blame for hypothetical consequences.
+For give_credit quote specific thanks for a contribution. Praise, endorsement
+or approval alone is insufficient. For take_safety_precaution identify the
+protective action, people at risk and danger. Compliance alone is insufficient.
+Use distort_record when an assertion extends a documented narrow finding to a
+broader population, institution or period. State both scopes with the citation.
 Name the affected target and explain the conduct in one brief sentence. A false
 report or distortion requires the corresponding claim_index and a documented
 mismatch. Missing proof is insufficient. Use null for inapplicable fields.

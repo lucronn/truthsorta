@@ -69,7 +69,10 @@ export function useBookmarks(visible: boolean, entries: Map<string, ReviewEntry>
         return;
       }
       reviews.seed(current.item, undefined, current.review);
-      setSaved(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], ...current}} : previous);
+      const accepted = reviews.snapshot().get(reviewKey(current.item))?.result ?? current.review;
+      setSaved(previous => previous[item.id] ? {
+        ...previous, [item.id]: {...previous[item.id], item: current.item, review: accepted},
+      } : previous);
       setChecks(previous => ({...previous, [item.id]: 'current'}));
     } catch (error) {
       const state = error instanceof APIError && error.status === 404 ? 'missing' : 'unavailable';
