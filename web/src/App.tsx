@@ -393,7 +393,7 @@ function About({ onClose }: { onClose: () => void }) {
     </li>)}</ul>
     <details className="about-section"><summary>Score calculation</summary>
       <p>The score combines harm in the text or images with factuality risk. Cited disputes start at 20 points and mixed claims at 10. Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.</p>
-      <p>TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
+      <p>TruthSorta labels a president’s own factual assertion “Lie” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
       <p>Public stakes, matching passages and related harm can raise the score. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
       <p>Presidential authority adds 50% for potential reach. Actual exposure is unknown. The total is capped at 100. Partial scores count only documented harm.</p>
     </details>

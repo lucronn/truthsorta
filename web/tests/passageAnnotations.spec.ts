@@ -153,7 +153,7 @@ test('unsupported highlights keep the evidence gap and use each saved risk even 
     {claim_index: 0, editorial_label: 'unsupported', points: 8},
     {claim_index: 2, editorial_label: 'unsupported', points: 0},
   ]}).filter(passage => passage.signals.length);
-  expect(marked.map(passageLabel)).toEqual(['Unsupported · 8/30 risk', 'Lie (editorial) · 25/30 risk', 'Unresolved']);
+  expect(marked.map(passageLabel)).toEqual(['Unsupported · 8/30 risk', 'Lie · 25/30 risk', 'Unresolved']);
   for (const passage of marked) {
     expect(passage.signals).toEqual([expect.objectContaining({kind: 'uncertain', uncertain: true})]);
   }

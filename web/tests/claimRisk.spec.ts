@@ -30,7 +30,7 @@ test('both score buttons show claim counts only in the preview and full review',
   result.harm_composition!.claim_risks = [3, 4, 5, 6].map(claim_index => ({
     claim_index, points: claim_index === 6 ? 5 : 20, editorial_label: claim_index === 6 ? 'unsupported' : 'lie',
   }));
-  const tally = '2 disputed · 1 mixed · 3 lies (editorial) · 1 unsupported · 1 supported';
+  const tally = '2 disputed · 1 mixed · 3 lies · 1 unsupported · 1 supported';
   await mockAPI(page, {savedReads: true, savedReviews: {'501': result}});
   await page.goto('/');
   const card = page.locator('#post-501');
@@ -84,7 +84,7 @@ test('a single editorial rating appears once in the article and preserves the re
   await page.goto('/#post-' + item.id + '?review=overview');
   const dialog = page.getByRole('dialog', {name: 'Review & sources'});
   const article = dialog.locator('.review-article');
-  await expect(article.getByText('Lie (editorial) · 20/30 risk', {exact: true})).toHaveCount(1);
+  await expect(article.getByText('Lie · 20/30 risk', {exact: true})).toHaveCount(1);
   await expect(article).toContainText('48/100 · High harm');
   await expect(article).toContainText('The county records give no opening date.');
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');

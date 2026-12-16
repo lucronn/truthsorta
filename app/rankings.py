@@ -53,7 +53,7 @@ class Rankings(BaseModel):
     generated_at: str
     scope: str = "These rankings cover saved reviews. Replies come from the first 100 available in each opened Trump thread."
     methodology: dict[str, str] = Field(default_factory=lambda: {
-        "untruthful": "Factuality risk runs from 0 to 60. Each distinct claim carries half the weight of the last. Unsupported claims start at 5 points, or 10 after research. TruthSorta rates a presidential assertion still unsupported after completed research “Lie (editorial)” at 20 points. Intent remains unknown. Stakes, citations and linked harm affect the total. Ties use combined harm, then the newest item ID.",
+        "untruthful": "Factuality risk runs from 0 to 60. Each distinct claim carries half the weight of the last. Unsupported claims start at 5 points, or 10 after research. TruthSorta rates a presidential assertion still unsupported after completed research “Lie” at 20 points. Intent requires separate evidence. Stakes, citations and linked harm affect the total. Ties use combined harm, then the newest item ID.",
         "harmful": "Combined harm (0–100) includes content, factuality risk and presidential reach. Ties use higher factuality risk, then the newest post ID.",
         "commenters": "Each account enters once with its highest-scoring qualifying reply. Ties use higher factuality risk, then the newest reply ID. The Latin terms describe findings in that account’s reviewed replies.",
     })
