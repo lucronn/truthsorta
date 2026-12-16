@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
-import { fixtureComment, mockAPI, posts, review } from './fixtures';
+import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
 import { expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import type { ChristianObservation, RankingEntry, Rankings } from '../src/types';
@@ -23,6 +23,7 @@ async function openArchivedReview(page: Page, {item, review}: RankingEntry) {
 }
 
 test('a post and its reply keep independent community ratings across the Hall, thread, bookmarks and archive', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true, partial: true});
   const rankings = fixture();
   const post = posts[0];
@@ -702,7 +703,7 @@ test('harm-ranked comment shows the complete original and highlights the harmful
   await expect(evidence.getByTestId('passage-highlight').filter({hasText: strongest})).toBeVisible();
   await expect(evidence.getByRole('link')).toHaveAttribute('href', 'https://example.org/story?campaign=fixture');
   const teaching = card.getByTestId('ranked-teaching');
-  await expect(teaching).toContainText('Judgement: Hell');
+  await expect(teaching).toContainText('Judgement: HELL');
   await expect(teaching.locator('q')).toHaveText('love your enemies, do good to those who hate you');
   await expect(teaching.getByRole('link', {name: 'Luke 6:27'}))
     .toHaveAttribute('href', 'https://ebible.org/eng-web/LUK06.htm#V27');

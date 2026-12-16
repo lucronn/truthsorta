@@ -4,6 +4,7 @@ import { screenshotAttribution } from './claimQuote';
 import { safeUrl } from './api';
 import { annotatePassages, highlightKinds, imageEvidencePassages, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
+import { showImageTranscripts } from './readerFeatures';
 import type { PassageKey } from './readerLinks';
 import { numberedImages } from './reviewImages';
 import { cleanText } from './text';
@@ -107,7 +108,7 @@ function PassageText({ passage, text, fact, location, attribution }: {
 export function Media({ post, entry, hideAnnotationNotes = false }: {
   post: Post; entry?: ReviewEntry; hideAnnotationNotes?: boolean;
 }) {
-  const transcripts = entry?.result?.fact_check?.screenshot_transcripts || [];
+  const transcripts = showImageTranscripts ? entry?.result?.fact_check?.screenshot_transcripts ?? [] : [];
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
   const positions = transcripts.length ? numberedImages(post) : [];
   const attachments = post.media_attachments || [];

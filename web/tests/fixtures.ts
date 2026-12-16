@@ -1,5 +1,15 @@
 import type { Page } from '@playwright/test';
+import * as readerFeatures from '../src/readerFeatures';
 import type { CommunityLevel, Harm, Post, Review, Verdict } from '../src/types';
+
+// Exercise temporarily hidden controls in their own tests, without a runtime switch in the app.
+export async function enableReaderFeatures(page: Page, overrides: Partial<Record<keyof typeof readerFeatures, boolean>>) {
+  const features = {...readerFeatures, ...overrides};
+  await page.route('**/src/readerFeatures.ts*', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: Object.entries(features).map(([name, enabled]) => `export const ${name} = ${enabled};`).join('\n'),
+  }));
+}
 
 const author = { id: '107780257626128497', acct: 'realDonaldTrump', display_name: 'Donald J. Trump', verified: true };
 export const posts = [

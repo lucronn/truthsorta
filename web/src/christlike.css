@@ -27,15 +27,20 @@
 .christian-label svg { color: var(--primary); flex: none; }
 .christian-status { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .5rem; padding: .25rem 0; color: var(--muted); }
 .christian-status > p { flex-basis: 100%; font-size: var(--text-small); }
-.christian-state { display: flex; align-items: baseline; flex-wrap: wrap; gap: .125rem .375rem; font-size: var(--text-meta); }
-.christian-latin { font-weight: 700; font-variant: small-caps; }
+.christian-state { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; font-size: var(--text-meta); color: var(--muted); }
+.christian-latin { font-weight: 600; font-variant: small-caps; }
+.bible-judgement { color: var(--muted); font-size: var(--text-meta); font-weight: 500; text-wrap: balance; }
+.bible-judgement strong { color: var(--ink); font-size: var(--text-small); font-weight: 700; letter-spacing: .025em; }
+.bible-judgement [data-verdict="HELL"] { color: var(--red); }
+.bible-judgement [data-verdict="REBUKE"] { color: var(--amber); }
+.bible-judgement [data-verdict="MIXED"] { color: var(--link); }
+.bible-judgement [data-verdict="AMEN"] { color: var(--green); }
 .christian-verse-preview { grid-column: 1 / -1; color: var(--ink); line-height: 1.5; font-size: var(--text-small); overflow-wrap: anywhere; }
 .christian-verse-preview strong { display: block; margin-block-end: .25rem; }
 .christian-verse-preview small { color: var(--muted); font-size: var(--text-meta); text-wrap: pretty; }
 .christian-alignment[open] .christian-verse-preview { display: none; }
-.christian-aligns, .christian-supports { color: var(--green); }
-.christian-in_tension, .christian-clashes { color: var(--amber); }
-.christian-mixed { color: var(--primary); }
+.christian-supports { color: var(--green); }
+.christian-clashes { color: var(--amber); }
 .christian-chevron { flex: none; }
 .christian-alignment[open] .christian-chevron { transform: rotate(180deg); }
 .christian-observations { display: grid; gap: .75rem; margin: 0; padding: 0 .75rem .75rem; list-style: none; font-size: var(--text-small); line-height: 1.55; overflow-wrap: anywhere; }
@@ -65,7 +70,7 @@
 }
 .christian-verse-text sup { margin-inline-end: .125rem; color: var(--link); line-height: 0; }
 .assessment-stack { min-width: 0; }
-@container (max-width: 24rem) {
+@container (max-width: 27rem) {
   .christian-alignment > summary { grid-template-columns: minmax(0, 1fr) 14px; row-gap: .25rem; }
   .christian-chevron { grid-column: 2; grid-row: 1; }
   .christian-state { grid-column: 1 / -1; }

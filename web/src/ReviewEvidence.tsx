@@ -2,6 +2,7 @@ import { savedClaimQuote, screenshotAttribution, screenshotClaimQuote } from './
 import { articleVerdict, briefFinding, citedSources, claimExplanation, claimRiskLabel, hasConclusionEvidence, reportedScope } from './claimResearch';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { categoryName, type Passage } from './passageAnnotations';
+import { showImageTranscripts } from './readerFeatures';
 import { isOriginalStatement, publicationLabel } from './ReviewSources';
 import { SearchDetails } from './SearchDetails';
 import { numberedImages } from './reviewImages';
@@ -15,7 +16,8 @@ function normalized(text: string) {
 
 export function originalWording(fact: FactReview, index: number, item: Post) {
   const caption = savedClaimQuote(fact, index, cleanText(item.content_text), item.media_attachments.some(m => m.type === 'image'));
-  const image = caption.scope === 'passage' ? undefined : screenshotClaimQuote(fact.claims[index].claim, fact.screenshot_transcripts || []);
+  const image = showImageTranscripts && caption.scope !== 'passage'
+    ? screenshotClaimQuote(fact.claims[index].claim, fact.screenshot_transcripts || []) : undefined;
   return {quote: image?.quote ?? caption, image};
 }
 
