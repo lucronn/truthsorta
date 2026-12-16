@@ -6,10 +6,9 @@ import { bibleHeading, cardTeaching, type Teaching } from './ChristianAlignment'
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
-import type { PassageKey, ReviewTarget } from './readerLinks';
+import { accountHandle, commenterHash, reviewUrl, type PassageKey, type ReviewTarget } from './readerLinks';
 import { shareReceipt } from './receipt';
 import { showCommunityRatings, showImageTranscripts } from './readerFeatures';
-import { reviewUrl } from './readerLinks';
 import { completedReview } from './reviewStatus';
 import { cleanText } from './text';
 import { modalTrigger } from './useModal';
@@ -25,20 +24,24 @@ function itemSourceUrl(item: Post) {
   return safeUrl(item.url) || `https://truthsocial.com/@${encodeURIComponent(acct)}/posts/${encodeURIComponent(item.id)}`;
 }
 
-function CardAuthor({ item, heading: Heading, rank, permalink }: {
-  item: Post; heading: 'h2' | 'h4'; rank?: number; permalink?: string;
+function CardAuthor({ item, kind, heading: Heading, rank, permalink }: {
+  item: Post; kind: 'post' | 'comment'; heading: 'h2' | 'h4'; rank?: number; permalink?: string;
 }) {
-  const acct = item.account.acct || item.account.username;
+  const acct = accountHandle(item.account);
+  const profile = kind === 'comment' && commenterHash(item.account);
   const displayName = item.account.display_name?.trim();
   const handleIsName = !!acct && (!displayName || displayName.replace(/^@/, '').toLowerCase() === acct.toLowerCase());
   const date = item.created_at && stamp(item.created_at);
   const timestamp = date && <time dateTime={item.created_at}>{date}</time>;
-  const handle = acct && <a href={`https://truthsocial.com/@${encodeURIComponent(acct)}`} target="_blank" rel="noreferrer">@{acct}</a>;
+  const avatar = <Avatar account={item.account} />;
+  const handle = acct && (profile ? <a href={profile} tabIndex={handleIsName ? undefined : -1}>@{acct}</a>
+    : <a href={`https://truthsocial.com/@${encodeURIComponent(acct)}`} target="_blank" rel="noreferrer">@{acct}</a>);
+  const name = displayName || 'Unknown account';
   return <div className="ranked-author">
-    <Avatar account={item.account} />
+    {profile ? <a className="commenter-avatar" href={profile} tabIndex={-1} aria-label="Commenter profile">{avatar}</a> : avatar}
     <div>
       <div className="rank-author-name">{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
-        <Heading>{handleIsName ? handle : displayName || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
+        <Heading>{handleIsName ? handle : profile ? <a href={profile}>{name}</a> : name}</Heading>{item.account.verified && <Verified />}</div>
       <div className="rank-author-meta">{!handleIsName && handle}
         {timestamp && (permalink ? <a href={permalink} aria-label={`Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
       </div>
@@ -72,6 +75,16 @@ function CardTeaching({ verse }: { verse: Teaching['verse'] }) {
   </section>;
 }
 
+export function Comment({ item, parent, entry, threaded, onOpen, children }: {
+  item: Post; parent: Post; entry?: ReviewEntry; threaded?: boolean; onOpen: (target: ReviewTarget) => void; children?: ReactNode;
+}) {
+  return <article className="comment capture-card ranked-comment-card" id={`comment-${item.id}`} tabIndex={-1} data-testid="comment">
+    <ReviewCard item={item} kind="comment" parent={parent} entry={entry} heading={threaded ? 'h4' : 'h2'} onOpen={onOpen}>
+      {children}
+    </ReviewCard>
+  </article>;
+}
+
 type CardContext = {
   item: Post; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
 };
@@ -90,7 +103,7 @@ export function ReviewCard({entry, permalink, heading = 'h2', note, children, on
   const teaching = review && cardTeaching(review);
   return <>
     <header className="rank-comment-header">
-      <CardAuthor item={card.item} rank={card.rank} heading={heading} permalink={permalink} />
+      <CardAuthor item={card.item} kind={card.kind} rank={card.rank} heading={heading} permalink={permalink} />
       <div className="card-tools">
         {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog"
           aria-label="Review & sources" title="Review & sources" onClick={modalTrigger(() => onOpen('overview'))}>

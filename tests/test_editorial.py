@@ -137,7 +137,7 @@ def test_archive_metrics_include_zero_and_scored_unsupported_claims_and_exclude_
     stats = data.archive_stats
     assert (stats.observed_posts, stats.reviewed_posts, stats.scored_posts) == (5, 4, 4)
     assert (stats.harm_levels, stats.median_harm) == (
-        {"none": 1, "low": 0, "medium": 1, "high": 0, "critical": 2}, 56.5)
+        {"none": 1, "low": 0, "medium": 1, "high": 1, "critical": 1}, 46)
     assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 2}
     assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (4, 1)
     assert (stats.posts_with_flagged_claims, stats.posts_with_unsupported_claims) == (3, 2)

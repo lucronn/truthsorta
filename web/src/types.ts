@@ -83,6 +83,12 @@ export interface ArchiveStats {
 }
 export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null; archive_stats?: ArchiveStats | null; examples?: Record<string, ExamplePost> }
 export interface ArchivedPost { item: Post; review: Review }
+export interface CommenterProfile {
+  account: Account;
+  total: number;
+  items: (ArchivedPost & {parent: Post})[];
+  next_cursor: string | null;
+}
 
 export type ArchiveFilter = 'claims' | 'reviewed' | 'high_harm';
 export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }

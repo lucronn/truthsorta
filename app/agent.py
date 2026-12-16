@@ -233,7 +233,7 @@ def analyze_thread(*, post_text: str, comments: list[str] | None = None,
 def _heuristic_cached(store: ResultCache, text: str, reason: str | None = None) -> HarmScore:
     from .harm import score_text_heuristic
 
-    key = cache_key("heuristic", {"rubric": "heuristic-v1"}, text.strip())
+    key = cache_key("heuristic", {"rubric": "heuristic-v2"}, text.strip())
     while True:
         rows = store.read_many([key], HarmScore, "heuristic")
         if key in rows:
@@ -341,6 +341,11 @@ def score_texts_agent(texts: list[str], *, use_cache: bool = True) -> list[HarmS
                     wait_for_result()
             finally:
                 _release(store, owned)
+        # Calibrate the stored model response on read, including old 100s.
+        from .harm import rated_score, text_only_points
+        for text, result in results.items():
+            if result.engine == "agent":
+                results[text] = rated_score(result, text_only_points(result.score, result.categories))
         return [results[text.strip()].model_copy(deep=True) for text in texts]
 
 

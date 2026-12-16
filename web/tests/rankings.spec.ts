@@ -284,6 +284,39 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(page.getByRole('tab', {name: 'Harmful posts'})).toHaveAttribute('aria-selected', 'true');
 });
 
+test('Hall names and avatars open the local profile by account ID and return to that rank', async ({page, isMobile}) => {
+  const stats = await mockAPI(page);
+  const rankings = fixture();
+  const row = rankings.commenters[0];
+  const account = {...row.item.account, acct: 'new_handle', display_name: 'New name'};
+  await page.route('**/api/rankings', route => route.fulfill({json: rankings}));
+  await page.route('**/api/editorial/commenters/*', route => {
+    expect(decodeURIComponent(new URL(route.request().url()).pathname)).toBe('/api/editorial/commenters/id:42');
+    return route.fulfill({json: {account, items: [row], total: 1, next_cursor: null}});
+  });
+  await page.goto('/#hall-of-claims?tab=commenters');
+  const card = page.getByTestId('ranked-card');
+  const avatar = card.getByRole('link', {name: 'Commenter profile'});
+  if (!isMobile) {
+    await card.getByTestId('harm-meter').hover();
+    await expect(page.getByRole('tooltip')).toBeVisible();
+  }
+  for (const name of ['Fixture Reader', '@fixture_reader', 'Commenter profile']) {
+    await expect(card.getByRole('link', {name, exact: true})).toHaveAttribute('href', '#commenter/id:42');
+  }
+  await avatar.click();
+  await expect(page).toHaveURL(/#commenter\/id:42$/);
+  await expect(page.getByRole('heading', {name: 'New name'})).toBeVisible();
+  await expect(page.getByText('1 flagged reply')).toBeVisible();
+  await expect(page.getByRole('link', {name: '@new_handle on Truth Social'})).toHaveAttribute('href', 'https://truthsocial.com/@new_handle');
+  await expect(page.getByTestId('comment')).toContainText(row.item.content_text);
+  await page.getByRole('button', {name: 'Back', exact: true}).click();
+  await expect(page.getByRole('tab', {name: 'Commenters', exact: true})).toHaveAttribute('aria-selected', 'true');
+  await expect(avatar).toBeFocused();
+  expect(stats.batchCalls).toBe(0);
+  expect(stats.reviews).toHaveLength(0);
+});
+
 test('top20 navigation and empty/error states stay explicit', async ({page}) => {
   const stats = await mockAPI(page);
   let fail = true;

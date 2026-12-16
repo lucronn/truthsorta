@@ -556,7 +556,7 @@ test('feed, bookmarks, regular comments and ranked commenters use the same passa
   await expect(card.locator('.thread-heading h3 span')).toHaveText('100');
   const comment=card.getByTestId('comment').first();
   const text=await comment.locator('.original-text').textContent();
-  const author=await comment.locator('.ranked-author a').textContent();
+  const author=await comment.locator('.rank-author-meta a').textContent();
   const before={batch:stats.batchCalls,reviews:stats.reviews.length};
   await comment.getByTestId('passage-highlight').first().click();
   const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});

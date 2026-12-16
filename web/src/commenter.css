@@ -1,0 +1,44 @@
+.commenter-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px var(--reader-gutter);
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.commenter-header .avatar { width: 52px; height: 52px; font-size: var(--text-body); }
+.commenter-header h2 { font-size: 1.125rem; line-height: var(--leading-label); }
+.commenter-header .verified { margin-inline-start: 6px; vertical-align: middle; }
+.commenter-header p {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+.commenter-header a { color: var(--link); padding-block: 3px; margin-block: -3px; }
+.commenter-header a svg { margin-inline-start: 3px; vertical-align: middle; }
+.commenter-header a:hover, .commenter-parent:hover { text-decoration: underline; }
+.commenter-page .comment.capture-card { border-top: 1px solid var(--line); }
+.commenter-parent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.commenter-parent:hover { color: var(--link); }
+@container card (max-width: 32rem) {
+  .commenter-parent span { display: none; }
+}
+@media (max-width: 22rem) {
+  .commenter-header { gap: 10px; padding-block: 16px; }
+  .commenter-header .avatar { width: 44px; height: 44px; }
+  .commenter-header h2 { font-size: 1rem; }
+  .commenter-header p { font-size: var(--text-meta); }
+}

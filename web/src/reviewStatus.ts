@@ -6,6 +6,10 @@ import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './type
 
 export { findingPassage, rejectsImage };
 
+export function impactVersion(review?: Review) {
+  return Number(/^impact-v(\d+)$/.exec(review?.harm_composition?.policy_version ?? '')?.[1] ?? 0);
+}
+
 export function completedReview(review?: Review): review is Review & {harm: Harm; fact_check: FactReview} {
   if (!review?.harm || !Number.isFinite(review.harm.score) || !review.fact_check || review.error_code) return false;
   const fact = review.fact_check;

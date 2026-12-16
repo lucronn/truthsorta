@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowDown, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, Home, Info, LoaderCircle, MessageCircle, RefreshCw, Search, ShieldCheck, Trophy, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUpRight, Bookmark, CalendarDays, ChevronDown, Home, Info, LoaderCircle, MessageCircle, RefreshCw, Search, ShieldCheck, Trophy, X } from 'lucide-react';
 import { ReviewDialog } from './Assessment';
 import { fetchArchivedComment, fetchArchivedPost, fetchEditorial, fetchFeed, fetchThread, reviewKey, reviews } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { RankingsView } from './Rankings';
+import { CommenterPage } from './CommenterPage';
 import { WeeklyRecap } from './Editorial';
-import { ReviewCard } from './ReviewCard';
+import { Comment, ReviewCard } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
@@ -16,21 +17,29 @@ import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
 import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
 
 type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, target?: ReviewTarget) => void;
+type OpenThreads = Map<string, {thread: Thread; visible: number}>;
 
 function count(n?: number) { return n == null ? '—' : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n); }
-function PostCard({ post, entries, saved, onSave, onDetails, archived = false, bookmarkNote, onRetry }: {
+function PostCard({ post, entries, saved, onSave, onDetails, openThreads, archived = false, bookmarkNote, onRetry }: {
   post: Post; entries: Map<string, ReviewEntry>; saved: boolean; onSave: () => void;
-  onDetails: OpenReview; archived?: boolean; bookmarkNote?: string; onRetry?: () => void;
+  onDetails: OpenReview; openThreads: OpenThreads; archived?: boolean; bookmarkNote?: string; onRetry?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [thread, setThread] = useState<Thread | null>(null);
+  const key = reviewKey(post);
+  const restored = openThreads.get(key);
+  const [open, setOpen] = useState(!!restored);
+  const [thread, setThread] = useState<Thread | null>(restored?.thread ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
-  const [visible, setVisible] = useState(10);
+  const [visible, setVisible] = useState(restored?.visible ?? 10);
   const threadPending = useRef(false);
   const threadToggle = useRef<HTMLButtonElement>(null);
   const threadID = useId();
-  const entry = entries.get(reviewKey(post));
+  const entry = entries.get(key);
+  // Back from a profile must restore the exact reply, including later pages.
+  useEffect(() => {
+    if (open && thread) openThreads.set(key, {thread, visible});
+    else openThreads.delete(key);
+  }, [key, open, thread, visible, openThreads]);
   async function loadThread() {
     setOpen(true);
     if (thread || threadPending.current) return;
@@ -100,13 +109,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
     </section>}
   </article>;
 }
-function Comment({ item, parent, entry, threaded, onOpen }: {
-  item: Post; parent: Post; entry?: ReviewEntry; threaded?: boolean; onOpen: (target: ReviewTarget) => void;
-}) {
-  return <article className="comment capture-card ranked-comment-card" id={`comment-${item.id}`} tabIndex={-1} data-testid="comment">
-    <ReviewCard item={item} kind="comment" parent={parent} entry={entry} heading={threaded ? 'h4' : 'h2'} onOpen={onOpen} />
-  </article>;
-}
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
 const feedFilters = [['claims', 'With claims'], ['reviewed', 'All reviewed'], ['high_harm', 'High harm']] as const;
 const postTypes = [['all', 'Posts'], ['media', 'Media']] as const;
@@ -115,7 +117,7 @@ const scale = [
   ['high', 'High', '45–69'], ['critical', 'Critical', '70–100'],
 ] as const;
 const wordmark = <span className="brand-wordmark">Truth<span>Sorta</span><sup aria-hidden="true">*</sup></span>;
-const pageNames = {feed: 'Trump’s posts', archive: 'Archived post', saved: 'Bookmarks', rankings: 'Hall of Claims', recap: 'Weekly recap'};
+const pageNames = {feed: 'Trump’s posts', archive: 'Archived post', saved: 'Bookmarks', rankings: 'Hall of Claims', recap: 'Weekly recap', commenter: 'Commenter profile'};
 
 const navigation = [
   {page: 'feed', href: '#home', label: 'Home', Icon: Home},
@@ -145,11 +147,12 @@ export default function App() {
   const {visit, navigate} = useReaderHistory(mainRef);
   const route = readerRoute(visit.hash);
   const openedReviews = useRef(new Map<string, ReviewDetail>());
+  const openThreads = useRef<OpenThreads>(new Map());
   const opened = visit.background ? openedReviews.current.get(visit.background + visit.hash) : undefined;
   const baseHash = opened ? visit.background! : visit.hash;
-  const {page, view, postID, commentID} = readerRoute(baseHash);
+  const {page, view, postID, commentID, authorKey} = readerRoute(baseHash);
   const visitedPages = useRef<Partial<Record<ReaderPage, string>>>(history.state?.readerVisits || {});
-  if (page !== 'archive') visitedPages.current[page] = baseHash;
+  if (page !== 'archive' && page !== 'commenter') visitedPages.current[page] = baseHash;
   useEffect(() => { history.replaceState({...history.state, readerVisits: visitedPages.current}, ''); }, [baseHash]);
   const {filter, query, media} = view;
   const tab = media ? 'media' : 'all';
@@ -290,7 +293,7 @@ export default function App() {
       note = date ? 'Saved review · checked ' + new Date(date).toLocaleDateString(undefined, {dateStyle: 'medium'}) :
         check === 'missing' ? 'No completed review available.' : 'Saved text · Review unavailable.';
     }
-    return <PostCard key={post.id} post={post} entries={entries} saved={!!saved[post.id]} onSave={() => bookmarks.toggle(post)}
+    return <PostCard key={post.id} post={post} entries={entries} openThreads={openThreads.current} saved={!!saved[post.id]} onSave={() => bookmarks.toggle(post)}
       onDetails={showReview}
       bookmarkNote={note} onRetry={bookmark && note ? () => void bookmarks.check(bookmark) : undefined} />;
   }
@@ -308,7 +311,9 @@ export default function App() {
       <main ref={mainRef} id="main-content" className="feed-column" tabIndex={-1}>
         <header className="feed-header">
           <div className="feed-page">
-            {page !== 'feed' && <img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="TruthSorta" />}
+            {page === 'commenter' && history.state?.readerCanGoBack
+              ? <button className="icon-button" aria-label="Back" onClick={() => history.back()}><ArrowLeft aria-hidden="true" size={20} /></button>
+              : page !== 'feed' && <img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="TruthSorta" />}
             <div className="feed-page-title">
               <h1>{page === 'feed' ? <><span className="home-page-name">{pageNames.feed}</span>{wordmark}</> : commentID ? 'Archived reply' : pageNames[page]}</h1>
               {status && <p className="feed-status" role="status" aria-label={page === 'saved' ? 'Bookmark count' : undefined}>{status}</p>}
@@ -319,6 +324,8 @@ export default function App() {
           }<button className="icon-button mobile-about" aria-haspopup="dialog" onClick={modalTrigger(() => setAbout(true))} aria-label="About the scores" title="About the scores"><Info aria-hidden="true" size={20} /></button></div>
         </header>
         {page === 'rankings' && <RankingsView entries={entries} callbacks={editorial?.callbacks} onDetails={showReview} hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
+        {authorKey && <CommenterPage key={authorKey} authorKey={authorKey} entries={entries}
+          onOpen={(item, parent, section) => showReview(item, parent, undefined, section)} />}
         {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)} />}
         {postID && <section aria-label={commentID ? 'Saved reply from the archive' : 'Saved post from the archive'}>
           {archived === undefined ? <div className="thread-loading" role="status"><LoaderCircle aria-hidden="true" size={18} className="spin" />Opening the archive…</div> :
@@ -326,11 +333,11 @@ export default function App() {
               <a className="archive-parent-link" href={'#post-' + archived.parent.id}>Parent post</a>
               <Comment item={archived.item} parent={archived.parent} entry={entries.get(reviewKey(archived.item, archived.parent))}
                 onOpen={section => showReview(archived.item, archived.parent, undefined, section)} />
-            </> : <PostCard key={postID} post={archived.item} entries={entries} archived
+            </> : <PostCard key={postID} post={archived.item} entries={entries} openThreads={openThreads.current} archived
               bookmarkNote={networkArchive === null ? 'Saved review · checked ' + new Date(archived.review.fact_check!.checked_at).toLocaleDateString(undefined, {dateStyle: 'medium'}) : undefined}
               onRetry={loadArchive}
               saved={!!saved[postID]} onSave={() => bookmarks.toggle(archived.item)} onDetails={showReview} /> :
-              archivedBookmark ? <PostCard key={postID} post={archivedBookmark.item} entries={entries} archived saved
+              archivedBookmark ? <PostCard key={postID} post={archivedBookmark.item} entries={entries} openThreads={openThreads.current} archived saved
                 bookmarkNote="Saved text · Review unavailable." onRetry={loadArchive} onSave={() => bookmarks.toggle(archivedBookmark.item)} onDetails={showReview} /> :
               <div className="empty-feed"><h2>{commentID ? 'Archived reply unavailable' : 'Archived post unavailable'}</h2>
                 <button className="text-button" onClick={loadArchive}>Retry</button> <a className="secondary-button" href={visitedPages.current.feed || '#home'}>Browse posts</a></div>}
@@ -397,7 +404,8 @@ function About({ onClose }: { onClose: () => void }) {
       <p>The score combines harm in the text or images with factuality risk. Cited disputes start at 20 points and mixed claims at 10. Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.</p>
       <p>TruthSorta labels a president’s own factual assertion “Lie” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
       <p>Public stakes, matching passages and related harm can raise the score. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
-      <p>Presidential authority adds 50% for potential reach. Actual exposure is unknown. The total is capped at 100. Partial scores count only documented harm.</p>
+      <p>Presidential reach adds 50% to the initial calculation. Additional points count less as the score rises.</p>
+      <p>Scores of 80–99 reflect targeted hate or violence. Specific targets, mobilization and threatening imagery raise the score. A 100 requires a call for physical violence and a separate visual that reinforces it.</p>
     </details>
     <details className="about-section"><summary>Sources and replies</summary>
       <p>Reviews identify who made a claim, including quotations in memes, and what sources can verify. Findings about intent or coordination require evidence. Select a highlighted passage for its findings.</p>

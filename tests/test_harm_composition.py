@@ -16,7 +16,7 @@ from test_reader import source_provider, detailed_harm
 
 from app.harm_composition import compose_harm
 from app.models import HARM_ORDINAL, HarmScore
-from app.review_models import FactReview
+from app.review_models import FactReview, SeverityEvidence
 
 SOURCE = "https://example.org/evidence"
 
@@ -106,18 +106,18 @@ def test_uses_specific_claim_evidence_instead_of_overall_label():
 
 
 @pytest.mark.parametrize("score,level,verdict,total,new_level,adjustment", [
-    (95, "critical", "disputed", 100, "critical", 5),
-    (100, "critical", "disputed", 100, "critical", 0),
+    (95, "critical", "disputed", 70, "critical", 5),
+    (100, "critical", "disputed", 71, "critical", 5),
     (50, "high", "supported", 50, "high", 0),
-    (60, "high", "mixed", 70, "critical", 10),
-    (65, "high", "mixed", 75, "critical", 10),
+    (60, "high", "mixed", 59, "high", 3),
+    (65, "high", "mixed", 60, "high", 2),
     (20, "low", "disputed", 40, "medium", 20),
     (0, "none", "mixed", 10, "low", 10),
     (0, "none", "disputed", 20, "low", 20),
-    (12, "high", "disputed", 32, "high", 20),
-    (80, "medium", "supported", 80, "medium", 0),
+    (12, "high", "disputed", 32, "medium", 20),
+    (80, "medium", "supported", 61, "high", 0),
 ])
-def test_cap_thresholds_and_no_severity_downgrade(score, level, verdict, total, new_level, adjustment):
+def test_tapered_scores_recalculate_severity_from_the_displayed_grade(score, level, verdict, total, new_level, adjustment):
     base = content(score, level)
     result = compose_harm(base, fact(verdict))
     assert result.harm.score == total
@@ -125,6 +125,118 @@ def test_cap_thresholds_and_no_severity_downgrade(score, level, verdict, total, 
     assert result.harm.ordinal == HARM_ORDINAL[new_level]
     assert result.composition.factuality_adjustment == adjustment
     assert base.score == score and base.level == level
+
+
+def reinforced_call():
+    body = ReviewRequest(text="Attack them now.", item_type="comment", image_urls=["https://example.org/image.png"])
+    saved = fact("disputed", ["disputed"] * 8, images_included=1)
+    harm = saved.content_harm
+    harm.images_assessed = True
+    harm.score, harm.level = 100, "critical"
+    harm.categories = ["incitement", "dehumanization"]
+    call = harm.findings[0]
+    call.category, call.excerpt, call.confidence = "incitement", body.text, "high"
+    call.severity_evidence = SeverityEvidence(kind="violent_call", supports_call_index=None)
+    cue = call.model_copy(update={
+        "category": "dehumanization", "evidence_from": "image",
+        "excerpt": "A caricature depicts the same targets being attacked.",
+        "severity_evidence": SeverityEvidence(kind="racist_abuse", supports_call_index=0),
+    })
+    harm.findings.append(cue)
+    return body, saved
+
+
+@pytest.mark.parametrize("kind", ["racist_abuse", "violent_act", "supporting_visual"])
+@pytest.mark.parametrize("item_type", ["post", "comment"])
+def test_maximum_requires_independent_linked_evidence(kind, item_type):
+    body, saved = reinforced_call()
+    body.item_type = item_type
+    saved.content_harm.findings[1].severity_evidence.kind = kind
+    card = review.compose_saved_review(body, saved, persist_grade=False)
+    assert card.harm.score == card.content_harm.score == card.fact_check.content_harm.score == 100
+    assert card.harm_composition.severity_basis == "visually_reinforced"
+    assert card.harm_composition.factuality_risk > 0 and not card.harm_composition.factuality_adjustment
+
+
+@pytest.mark.parametrize("defect", [
+    "missing_image", "unassessed", "rejected", "reported", "unanchored", "low_confidence",
+    "duplicate", "unlinked", "possible", "wrong_index", "threat_only", "no_call", "no_cue",
+])
+def test_upper_band_rejects_missing_or_unattributed_visual_support(defect):
+    body, saved = reinforced_call()
+    call, cue = saved.content_harm.findings
+    if defect == "missing_image":
+        body.image_urls = []
+    elif defect == "unassessed":
+        saved.content_harm.images_assessed = False
+    elif defect == "rejected":
+        body.text = "I reject this image. " + body.text
+    elif defect == "reported":
+        body.text = 'He said “Attack them now.” I reject those words.'
+    elif defect == "unanchored":
+        call.excerpt = "Invented words."
+    elif defect == "low_confidence":
+        cue.confidence = "medium"
+    elif defect == "duplicate":
+        cue.excerpt = call.excerpt
+    elif defect == "unlinked":
+        cue.severity_evidence.supports_call_index = None
+    elif defect == "possible":
+        cue.status = "possible"
+    elif defect == "wrong_index":
+        cue.severity_evidence.supports_call_index = 3
+    elif defect == "threat_only":
+        call.category = "credible_threat_language"
+    elif defect == "no_call":
+        call.severity_evidence = None
+    elif defect == "no_cue":
+        saved.content_harm.findings.pop()
+    card = review.compose_saved_review(body, saved, persist_grade=False)
+    assert 80 <= card.harm.score <= 99
+    assert card.content_harm.score == card.fact_check.content_harm.score < 100
+    assert saved.content_harm.score == 100
+
+
+def test_reusing_a_fact_with_different_attribution_cannot_reuse_the_maximum():
+    body, saved = reinforced_call()
+    assert review.compose_saved_review(body, saved).harm.score == 100
+    reported = body.model_copy(update={"text": 'She wrote “Attack them now.”'})
+    assert review.compose_saved_review(reported, saved).harm.score < 100
+    assert review.compose_saved_review(body, saved).harm.cached
+
+
+@pytest.mark.parametrize("assessment, qualifies", [
+    ("The text overlay paired with an image of a gallows calls for public executions.", True),
+    ("The imperative calls for execution. The illustration reinforces that message by showing the target being attacked.", True),
+    ("The image's wording repeats the call for execution. The text reinforces the same message.", False),
+    ("A demand for immediate action accompanies a photograph of a crowd.", False),
+    ("The text calls for execution. The caption condemns the scene.", False),
+    ("The comment calls for execution. A separate unrelated image depicts a crowd.", False),
+])
+def test_legacy_image_review_must_have_documented_both_elements(assessment, qualifies):
+    body, saved = reinforced_call()
+    body.text = ""
+    finding = saved.content_harm.findings[0]
+    finding.severity_evidence = None
+    finding.evidence_from = "image"
+    finding.explanation = assessment
+    saved.content_harm.findings = [finding]
+    saved.content_harm.categories = ["incitement"]
+    card = review.compose_saved_review(body, saved, persist_grade=False)
+    assert (card.harm.score == 100) == qualifies
+
+
+def test_immediacy_lethality_and_scope_raise_an_attributed_violent_call():
+    body, saved = reinforced_call()
+    saved.content_harm.findings.pop()
+    saved.content_harm.categories = ["incitement"]
+    finding = saved.content_harm.findings[0]
+    scores = []
+    for words in ("Attack them.", "Attack them now.", "Kill them now.", "Kill all of them now."):
+        finding.excerpt = body.text = words
+        finding.explanation = "The author demands killing." if words.startswith("Kill") else "The author demands an attack."
+        scores.append(review.compose_saved_review(body, saved, persist_grade=False).harm.score)
+    assert 80 <= scores[0] < scores[1] < scores[2] < scores[3] < 100
 
 
 def test_unavailable_fact_check_is_explicit_and_cannot_add_risk():
@@ -165,9 +277,9 @@ def test_transient_flags_do_not_change_derived_identity():
 def test_derived_concurrency_only_computes_once(monkeypatch):
     calls = []
     original = harm_composition.compose_harm
-    def counted(*args):
+    def counted(*args, **kwargs):
         calls.append(1)
-        return original(*args)
+        return original(*args, **kwargs)
     monkeypatch.setattr(harm_composition, "compose_harm", counted)
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(lambda _: composed_harm(content(), fact()), range(3)))
