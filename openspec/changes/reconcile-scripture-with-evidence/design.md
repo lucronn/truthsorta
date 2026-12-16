@@ -10,7 +10,7 @@ Use the whole saved record. Keep the comparison independent from the numerical s
 
 ## Decisions
 
-Use attributable conduct and checked citations to identify conflicts. Put an omitted material conflict ahead of incidental praise. Preserve both observations in a mixed review. Reserve positive comparisons for concrete acts. Let serious unresolved risk limit the scope of approval without inventing a contradiction. Version the resulting judgement independently of the grade timestamp.
+Use attributable conduct and checked citations to identify conflicts. At high or critical combined harm, lead with the documented conflict and keep constructive passages in the detailed comparison. Below the high tier, preserve a mixed judgement when both directions have support. Reserve positive comparisons for concrete acts. Let serious unresolved risk limit the scope of approval without inventing a contradiction. Version the resulting judgement independently of the grade timestamp.
 
 ## Risks / Trade-offs
 
