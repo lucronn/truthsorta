@@ -5,11 +5,11 @@ import { fetchArchivedComment, fetchArchivedPost, fetchEditorial, fetchFeed, fet
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { RankingsView } from './Rankings';
 import { WeeklyRecap } from './Editorial';
-import { CardAuthor, CardOriginal, CardReview, CardScore } from './ReviewCard';
+import { ReviewCard } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
-import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewSection, type ReviewTarget } from './readerLinks';
+import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewTarget } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
 import { matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
@@ -31,7 +31,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const threadToggle = useRef<HTMLButtonElement>(null);
   const threadID = useId();
   const entry = entries.get(reviewKey(post));
-  const review = entry?.result;
   async function loadThread() {
     setOpen(true);
     if (thread || threadPending.current) return;
@@ -59,27 +58,28 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const pending = replies.filter(({review}) => !completedReview(review?.result) && (!review || review.status === 'queued' || review.status === 'checking')).length;
   const unavailable = replies.length - reviewed - pending;
   const complete = !!thread && replies.length > 0 && reviewed === replies.length;
+  const progress = replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies.';
+  const note = bookmarkNote && <p className="bookmark-note" role="status">
+    {bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}
+  </p>;
   return <article className="post-card" data-testid="post-card" id={`post-${post.id}`} tabIndex={-1}>
     <div className="post-body capture-card ranked-comment-card">
-      <header className="rank-comment-header">
-        <CardAuthor item={post} headingLevel={2} permalink={archived ? undefined : `#post-${post.id}`} />
-        {completedReview(review) && <CardScore item={post} review={review} onOpen={section => onDetails(post, undefined, undefined, section)} />}
-      </header>
-      <CardOriginal kind="post" item={post} entry={entry} onPassage={target => onDetails(post, undefined, undefined, target)} />
-      {bookmarkNote && <p className="bookmark-note" role="status">{bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}</p>}
-      <CardReview item={post} kind="post" entry={completedReview(review) ? entry : undefined} onOpen={section => onDetails(post, undefined, undefined, section)}>
+      <ReviewCard item={post} kind="post" entry={entry} permalink={archived ? undefined : `#post-${post.id}`}
+        note={note} onOpen={target => onDetails(post, undefined, undefined, target)}>
         <div className="post-actions">
           <button ref={threadToggle} className={open ? 'active-action' : ''} onClick={() => open ? setOpen(false) : loadThread()} aria-expanded={open} aria-controls={open ? threadID : undefined} aria-label={open ? 'Hide comments' : 'Show first 100 comments'}
             aria-description={post.replies_count == null ? undefined : `${post.replies_count.toLocaleString()} ${post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social`}>
-            <MessageCircle aria-hidden="true" size={15} />{count(post.replies_count)}
+            <MessageCircle aria-hidden="true" size={15} /><span className="comment-count">{count(post.replies_count)}</span>
           </button>
           <button onClick={onSave} className={saved ? 'bookmark-action saved' : 'bookmark-action'} aria-pressed={saved} aria-label={saved ? 'Remove bookmark' : 'Bookmark post'}><Bookmark aria-hidden="true" size={16} fill={saved ? 'currentColor' : 'none'} /></button>
         </div>
-      </CardReview>
+      </ReviewCard>
     </div>
     {open && <section id={threadID} className="thread" aria-label="Comments" data-testid="thread">
-      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Comments with identified harm <span>{harmful.length}</span></> : 'Comment reviews'}</h3>
-        {thread && <p role="status">{replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies in this sample.'}{unavailable > 0 && ` · ${unavailable} unavailable`}</p>}
+      <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Flagged replies <span>{harmful.length}</span></> : 'Replies'}</h3>
+        {thread && <p role="status" className={complete ? 'visually-hidden' : undefined}>
+          {complete ? 'Reply reviews complete.' : progress}{unavailable > 0 && ` · ${unavailable} unavailable`}
+        </p>}
       </div><button className="icon-button" onClick={() => {
         setOpen(false);
         threadToggle.current?.focus();
@@ -89,24 +89,22 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
       {thread && <>
         <details className="thread-coverage">
           <summary>First 100 replies · Highest harm first</summary>
+          {complete && <p>{progress}</p>}
           {post.replies_count != null && <p>{post.replies_count.toLocaleString()} {post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social</p>}
           <p>{thread.comments_fetched} retrieved · {thread.comments_skipped} routine replies skipped · {hidden} without identified harm</p>
         </details>
         {!thread.comments_coverage.complete && thread.comments_coverage.stop_reason !== 'comment_limit' && <div className="partial-notice"><Info aria-hidden="true" size={15} />Only part of this thread is available.</div>}
-        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} onOpen={section => onDetails(comment, post, undefined, section)} />)}
+        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} threaded onOpen={section => onDetails(comment, post, undefined, section)} />)}
         {visible < harmful.length && <button className="more-comments" onClick={() => setVisible(v => Math.min(v + 20, 100))}>Show {Math.min(20, harmful.length - visible)} more comments<ChevronDown aria-hidden="true" size={16} /></button>}
       </>}
     </section>}
   </article>;
 }
-function Comment({ item, parent, entry, onOpen }: { item: Post; parent: Post; entry?: ReviewEntry; onOpen: (target: ReviewTarget) => void }) {
+function Comment({ item, parent, entry, threaded, onOpen }: {
+  item: Post; parent: Post; entry?: ReviewEntry; threaded?: boolean; onOpen: (target: ReviewTarget) => void;
+}) {
   return <article className="comment capture-card ranked-comment-card" id={`comment-${item.id}`} tabIndex={-1} data-testid="comment">
-    <header className="rank-comment-header">
-      <CardAuthor item={item} headingLevel={4} />
-      {entry?.result && <CardScore item={item} review={entry.result} onOpen={onOpen} />}
-    </header>
-    <CardOriginal kind="comment" item={item} entry={entry} onPassage={onOpen} />
-    <CardReview item={item} kind="comment" parent={parent} entry={entry} onOpen={onOpen} />
+    <ReviewCard item={item} kind="comment" parent={parent} entry={entry} heading={threaded ? 'h4' : 'h2'} onOpen={onOpen} />
   </article>;
 }
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
@@ -139,7 +137,7 @@ function PageLinks({ page, visits, bookmarks, mobile = false }: {
   });
 }
 
-type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; section?: ReviewSection; passage?: PassageKey};
+type ReviewDetail = {item: Post; parent?: Post; rankingContext?: RankingContext; passage?: PassageKey; focusClaim?: number};
 type ArchiveItem = ArchivedPost & {parent?: Post};
 
 export default function App() {
@@ -207,7 +205,7 @@ export default function App() {
     catch { setEditorialError(true); }
     finally { editorialPending.current = false; }
   }
-  const needsEditorial = page === 'rankings' || page === 'recap' || !!(route.section && !route.passage && !route.commentID);
+  const needsEditorial = page === 'rankings' || page === 'recap' || (route.review && !route.passage && !route.commentID);
   useEffect(() => { if (needsEditorial) void loadEditorial(); }, [needsEditorial]);
   const archiveKey = postID ? [postID, commentID].filter(Boolean).join('/') : '';
   async function loadArchive() {
@@ -239,7 +237,7 @@ export default function App() {
       ? baseHash + (baseHash.includes('?') ? '&' : '?') + 'reply=' + encodeURIComponent(item.id) + (isPassageKey(target) ? '&passage=' + target : '')
       : reviewHash(parent?.id || item.id, parent ? item.id : undefined, target);
     openedReviews.current.set((baseHash || '#home') + hash, {item, parent, rankingContext,
-      section: isPassageKey(target) ? 'overview' : target, passage: isPassageKey(target) ? target : undefined});
+      passage: isPassageKey(target) ? target : undefined});
     navigate(hash, within ? 'section' : 'review');
   }
   function closeReview() {
@@ -250,7 +248,7 @@ export default function App() {
   const networkArchive = archives[archiveKey];
   const archived: ArchiveItem | null | undefined = networkArchive || (archivedBookmark?.review ?
     {item: archivedBookmark.item, review: archivedBookmark.review} : networkArchive);
-  const details: ReviewDetail | undefined = opened || (route.section && archived ? {...archived, section: route.section, passage: route.passage} : undefined);
+  const details: ReviewDetail | undefined = opened || (route.review && archived ? {...archived, passage: route.passage, focusClaim: route.focusClaim} : undefined);
   const detailsEntry = details ? entries.get(reviewKey(details.item, details.parent)) : undefined;
   const refining = !!query.trim() || media;
   const bookmarkCount = Object.keys(saved).length;
@@ -394,7 +392,9 @@ function About({ onClose }: { onClose: () => void }) {
       <i aria-hidden="true" style={{backgroundColor: severityInk(level)}} /><strong>{label}</strong><span>{range}</span>
     </li>)}</ul>
     <details className="about-section"><summary>Score calculation</summary>
-      <p>The score combines harm in the text or images with the risk from misleading claims. Cited disputes start at 20 points and mixed claims at 10. Public stakes, matching passages and related harm can raise these values. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
+      <p>The score combines harm in the text or images with factuality risk. Cited disputes start at 20 points and mixed claims at 10. Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.</p>
+      <p>TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support. The claim starts at 20 points. Establishing what the speaker knew or intended requires separate evidence.</p>
+      <p>Public stakes, matching passages and related harm can raise the score. Minor errors have a five-point cap. Each additional distinct claim carries half the previous weight.</p>
       <p>Presidential authority adds 50% for potential reach. Actual exposure is unknown. The total is capped at 100. Partial scores count only documented harm.</p>
     </details>
     <details className="about-section"><summary>Sources and replies</summary>
@@ -402,7 +402,7 @@ function About({ onClose }: { onClose: () => void }) {
       <p>Each opened thread samples the first 100 available replies. It skips routine acknowledgments and shows replies with documented harm.</p>
     </details>
     <details className="about-section"><summary>Christian teaching</summary>
-      <p>“White Jesus says” gives a satirical judgement on the post. Linked verses come from the Hebrew Bible or the New Testament in the World English Bible Classic.</p>
+      <p>“The Bible says...” quotes the Hebrew Bible or the New Testament from the World English Bible Classic. TruthSorta adds its own satirical judgement of the post or reply.</p>
       <p>A post may support or conflict with teachings on mercy, humility, dignity, service and truth, or do both. Factual comparisons require a consequential claim and sources documenting an error or omission.</p>
     </details>
     <details className="about-section"><summary>Saved reviews</summary>

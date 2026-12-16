@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {crc32} from 'node:zlib';
 import {expect, test} from '@playwright/test';
-import {mockAPI, posts, review} from './fixtures';
+import {enableReaderFeatures, mockAPI, posts, review} from './fixtures';
 import {captureReceiptPaints, type RecordedWindow} from './receiptPaints';
 import {announcement, announcementReview, announcementSource} from './fixtures/announcement';
 
@@ -50,7 +50,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   expect(directory).toBe(end);
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
   expect(paints.some(row => row.text === '42/100 · Moderate')).toBe(true);
-  expect(paints.some(row => row.text === 'Factuality: Disputed')).toBe(true);
+  expect(paints.some(row => row.text === 'Factuality risk 30/60 · Disputed')).toBe(true);
   const originalRows = paints.filter(row => row.size === 34);
   expect(originalRows.map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(originalRows.filter(row => row.text === '')).toHaveLength(paragraphs.length + 1);
@@ -65,30 +65,44 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   const sourcePage = pages.find(rows => rows.some(line => line.includes('truthsocial.com/')));
   expect(sourcePage?.join('')).toContain('This is the end of the complete original.');
   const reviewPage = pages.find(rows => rows.includes('The Actual Truth'));
-  for (const label of ['Apollo 11 — NASA', 'White Jesus says', 'Ephesians 4:25 (WEB)', 'truthsorta.com/#post-501?review=overview']) {
+  for (const label of ['Apollo 11 — NASA', 'The Bible says...', 'Reprehensio', 'REBUKE', 'Ephesians 4:25 (WEB)', 'truthsorta.com/#post-501?review=overview']) {
     expect(reviewPage).toContain(label);
   }
+  expect(reviewPage!.join(' ')).not.toContain('Judgement:');
+  const [heading, latin, judgement] = paints.filter(row => ['The Bible says...', 'Reprehensio', 'REBUKE'].includes(row.text));
+  expect(heading.y).toBe(judgement.y);
+  expect(heading.x + heading.width).toBeLessThan(latin.x);
+  expect(latin.x + latin.width).toBeLessThan(judgement.x);
   const afterVerse = reviewPage!.slice(reviewPage!.indexOf('Ephesians 4:25 (WEB)') + 1);
   expect(afterVerse).not.toContain(saved.fact_check!.claims[0].explanation);
   for (const pageLines of pages) {
     expect(pageLines).toContain('truthsorta.com/#post-501?review=overview');
     expect(pageLines.join(' ')).toContain(saved.fact_check!.claims[0].explanation);
     expect(pageLines.join(' ')).toContain('Apollo 11 — NASA');
-    expect(pageLines.join(' ')).toContain('Factuality: Disputed');
+    expect(pageLines.join(' ')).toContain('Factuality risk 30/60 · Disputed');
   }
 });
 
-test('the Hasan example keeps each saved qualification and identifies the single publication', async ({page}) => {
+test('all card entry points open the same article with its qualifications and single publication', async ({page}) => {
   const saved = announcementReview();
   await mockAPI(page);
   await page.route(`**/api/editorial/posts/${announcement.id}`, route => route.fulfill({json: {item: announcement, review: saved}}));
   await page.addInitScript(captureReceiptPaints);
   await page.goto(`/#post-${announcement.id}`);
   const rating = page.getByRole('button', {name: /^Factuality: Announcement corroborated/});
-  await expect(rating).toContainText('official change unverified');
+  await expect(rating).toHaveAccessibleName(/official change unverified/);
   await page.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
   const article = dialog.getByTestId('actual-truth');
+  const close = dialog.getByRole('button', {name: 'Close review'});
+  const body = dialog.locator('.dialog-body');
+  async function expectArticleStart() {
+    await expect(close).toBeFocused();
+    await expect(body).toHaveJSProperty('scrollTop', 0);
+    await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
+  }
+  await expectArticleStart();
+  await expect(article.getByRole('button', {name: /Claims and sources|Score breakdown/})).toHaveCount(0);
   await expect(article).toContainText('Announcement corroborated · official change unverified', {useInnerText: true});
   const findings = article.locator('.claim');
   for (const [index, claim] of saved.fact_check!.claims.entries()) {
@@ -99,14 +113,20 @@ test('the Hasan example keeps each saved qualification and identifies the single
   await expect(sources.getByRole('listitem')).toHaveCount(1);
   await expect(sources.getByRole('link', {name: announcementSource.title})).toHaveAttribute('href', announcementSource.url);
   await expect(dialog.getByRole('link', {name: announcementSource.title})).toHaveCount(1);
+  const visibleReview = await body.innerText();
   await page.keyboard.press('Escape');
-  for (const [button, target] of [[rating, '#review-facts'], [page.getByTestId('harm-meter'), '#review-harm']] as const) {
+  for (const button of [rating, page.getByTestId('harm-meter')]) {
     await button.press('Enter');
-    await expect(dialog.locator(target)).toBeFocused();
-    await expect(dialog.locator(target)).toBeInViewport();
+    await expect(page).toHaveURL(`/#post-${announcement.id}?review=overview`);
+    await expectArticleStart();
+    await expect(body).toHaveText(visibleReview, {useInnerText: true});
     await page.keyboard.press('Escape');
     await expect(button).toBeFocused();
   }
+  await page.goto(`/#post-${announcement.id}?review=facts`);
+  await expectArticleStart();
+  await expect(body).toHaveText(visibleReview, {useInnerText: true});
+  await close.click();
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', {name: 'Share as image'}).click();
   await downloaded;
@@ -118,6 +138,7 @@ test('the Hasan example keeps each saved qualification and identifies the single
 });
 
 test('native sharing receives every PNG page and the editorial score after a community vote', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const saved = review(original, 0, 'disputed');
   saved.has_scored_evidence = true;
   saved.fact_check!.content_harm.findings = [];
@@ -141,11 +162,40 @@ test('native sharing receives every PNG page and the editorial score after a com
   expect(names).toEqual(names.map((_, index) => `truthsorta-501-${String(index + 1).padStart(String(names.length).length, '0')}.png`));
   expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(paints.some(row => /42\/100/.test(row.text))).toBe(true);
-  expect(paints.map(row => row.text).join(' ')).toContain('Factuality: Disputed');
+  expect(paints.map(row => row.text).join(' ')).toContain('Factuality risk 30/60 · Disputed');
   expect(paints.filter(row => row.text === 'truthsorta.com/#post-501?review=overview')).toHaveLength(names.length);
 });
 
+test('image receipts retain captions, scores and evidence while hiding transcripts and ratings', async ({page}) => {
+  const image = {...posts[1], content_text: ''};
+  const saved = review('', 1, 'disputed');
+  saved.has_post_claim = true;
+  saved.fact_check!.screenshot_transcripts = [{image_index: 0, speaker: '@archivist', text: original, uncertain: true}];
+  saved.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', behavior: 'An assertion contradicted by evidence', direction: 'clashes', source: 'reviewed_claim',
+    excerpt: saved.fact_check!.claims[0].claim, application: saved.fact_check!.claims[0].explanation,
+    scripture: {reference: 'Unlisted passage', teaching: 'A reviewer paraphrase.', url: 'https://example.org/scripture'},
+  }]};
+  await mockAPI(page, {savedReads: true, savedReviews: {[image.id]: saved}});
+  await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [image], next_cursor: null}}));
+  await page.addInitScript(captureReceiptPaints);
+  for (const caption of ['', 'The original caption.']) {
+    image.content_text = caption;
+    await page.goto('/');
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', {name: 'Share as image'}).click();
+    expect((await downloading).suggestedFilename()).toBe('truthsorta-500.png');
+    const text = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' ').replace(/\s+/g, ' '));
+    expect(text).toContain(caption || 'Media attachment. See the original post.');
+    expect(text).toContain('42/100');
+    expect(text).toContain('Apollo 11 — NASA');
+    expect(text).not.toMatch(/The Bible says|reviewer paraphrase|Unlisted passage/);
+    expect(text).not.toMatch(/transcript|@archivist|Paragraph 1|Some text is uncertain|Community harm rating|Rate the harm/i);
+  }
+});
+
 test('image-only shares distinguish saved screenshot wording from the posting account and retain it after a vote', async ({page}) => {
+  await enableReaderFeatures(page, {showImageTranscripts: true, showCommunityRatings: true});
   const image = {...posts[1], content_text: ''};
   const saved = review('', 1, 'disputed');
   saved.has_post_claim = true;

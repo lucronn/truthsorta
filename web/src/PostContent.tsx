@@ -4,6 +4,7 @@ import { screenshotAttribution } from './claimQuote';
 import { safeUrl } from './api';
 import { annotatePassages, highlightKinds, imageEvidencePassages, passageColor, passageLabel, primaryPassageSignal, type HighlightKind, type Passage } from './passageAnnotations';
 import { usePassageReview } from './PassageReview';
+import { showImageTranscripts } from './readerFeatures';
 import type { PassageKey } from './readerLinks';
 import { numberedImages } from './reviewImages';
 import { cleanText } from './text';
@@ -13,8 +14,10 @@ import type { Account, FactReview, Level, Post, ReviewEntry, ScreenshotTranscrip
 export function Avatar({ account, size = '' }: { account: Account; size?: string }) {
   const [failed, setFailed] = useState(false);
   const url = safeUrl(account.avatar);
-  const name = account.display_name || account.acct || 'Reader';
-  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{name.split(/[\s._]/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()}</span>}</span>;
+  const name = account.display_name?.trim() || account.acct || account.username || 'Reader';
+  const words = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu);
+  const initials = words?.slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{initials || '?'}</span>}</span>;
 }
 export function Verified() { return <img className="verified" width={15} height={15} src="/brand/verified.svg" alt="Verified account" />; }
 export function TextContent({ text: original, entry, hideAnnotationNotes = false, screenshot, imageNumber, asQuote }: {
@@ -22,8 +25,8 @@ export function TextContent({ text: original, entry, hideAnnotationNotes = false
 }) {
   const text = cleanText(original);
   const fact = entry?.result?.fact_check;
-  const contributions = entry?.result?.harm_composition?.contributions;
-  const passages = useMemo(() => annotatePassages(text, fact, contributions, screenshot), [text, fact, contributions, screenshot]);
+  const composition = entry?.result?.harm_composition;
+  const passages = useMemo(() => annotatePassages(text, fact, composition, screenshot), [text, fact, composition, screenshot]);
   const highlighted = passages.filter(p => p.signals.length);
   const Original = asQuote ? 'blockquote' : 'div';
   return <div className="post-copy"><Original className="original-text">{passages.map(passage =>
@@ -42,7 +45,7 @@ export function AnnotationKey({ passages }: { passages: Passage[] }) {
   if (!passages.length) return null;
   return <details className="annotation-key"><summary><Highlighter aria-hidden="true" size={12} />{passages.length} highlighted {passages.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => passages.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i aria-hidden="true" />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lowest</span>{(Object.keys(severityPalette) as Level[]).map(level =>
     <i key={level} aria-hidden="true" style={{backgroundColor: severityInk(level)}} />
-  )}<span>Extreme</span></div><p>The short bar marks the kind of finding. Underlines grow stronger with severity, from yellow at the lowest level to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
+  )}<span>Extreme</span></div><p>The short bar marks the category. Highlights range from yellow for minimal risk to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
 }
 
 export function ImageEvidence({ entry, caption = '' }: { entry?: ReviewEntry; caption?: string }) {
@@ -66,7 +69,6 @@ function PassageText({ passage, text, fact, location, attribution }: {
   const style = primary ? {
     '--passage-kind': `rgb(${highlightKinds[primary.kind].rgb})`,
     '--passage-severity': passageColor(primary),
-    '--passage-weight': `${1 + primary.intensity}px`,
   } as CSSProperties : undefined;
   const uncertain = passage.signals.every(s => s.uncertain);
   const selection = (anchor: HTMLElement) => ({passage, key: location, anchor});
@@ -106,7 +108,7 @@ function PassageText({ passage, text, fact, location, attribution }: {
 export function Media({ post, entry, hideAnnotationNotes = false }: {
   post: Post; entry?: ReviewEntry; hideAnnotationNotes?: boolean;
 }) {
-  const transcripts = entry?.result?.fact_check?.screenshot_transcripts || [];
+  const transcripts = showImageTranscripts ? entry?.result?.fact_check?.screenshot_transcripts ?? [] : [];
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set());
   const positions = transcripts.length ? numberedImages(post) : [];
   const attachments = post.media_attachments || [];
@@ -114,10 +116,10 @@ export function Media({ post, entry, hideAnnotationNotes = false }: {
   function transcriptGroup(blocks: ScreenshotTranscript[], number: number, description?: string, missing = false) {
     if (!blocks.length) return null;
     return <details className="image-transcripts" open={missing || undefined}>
-      <summary>{missing ? `Reviewed image ${number} · original unavailable` : `Image ${number}`} transcript</summary>
+      <summary>Image {number} transcript{missing && ' · Original unavailable'}</summary>
       {description && <p className="attachment-description">{description}</p>}
       {blocks.map((transcript, i) => <section className="screenshot-transcript" key={i} aria-label={screenshotAttribution(transcript)}>
-        <header><strong>{screenshotAttribution(transcript)}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
+        <header><strong>{transcript.speaker || 'Speaker not visible'}</strong>{transcript.uncertain && <span>Some text is uncertain</span>}</header>
         <TextContent text={transcript.text} entry={entry} screenshot={transcript}
           imageNumber={count > 1 ? number : undefined} hideAnnotationNotes={hideAnnotationNotes} asQuote />
       </section>)}

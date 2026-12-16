@@ -106,9 +106,10 @@ def test_search_failure_keeps_content_score_and_unverified_claims(free_provider,
     data["content_harm"] = detailed_harm("claim", score=40)
     body = ReviewRequest(text="claim")
     result = review.review_item(body)
-    assert result.error_code is None and result.harm.score == 40
+    assert result.error_code is None and result.content_harm.score == 40 and result.harm.score == 45
     assert result.fact_check.verdict == "unverifiable" and not result.fact_check.sources_checked
-    assert result.harm_composition.factuality_risk == 0
+    assert result.harm_composition.factuality_risk == 5
+    assert result.harm_composition.claim_risks[0].editorial_label == "unsupported"
     assert any("unavailable" in note for note in result.fact_check.content_harm.limitations)
     assert len(calls) == 2
     assert review.review_item(body).fact_check.cached and len(calls) == 2
@@ -282,7 +283,8 @@ def test_contextual_documentation_cannot_make_a_claim_false(free_provider):
     reviewed = review.review_item(ReviewRequest(text="A contextual reference without direct evidence."))
     assert reviewed.fact_check.claims[0].verdict == "unverifiable"
     assert reviewed.fact_check.verdict == "unverifiable"
-    assert reviewed.harm_composition.factuality_risk == 0
+    assert reviewed.harm_composition.factuality_risk == 5
+    assert reviewed.harm_composition.claim_risks[0].editorial_label == "unsupported"
 
 
 @pytest.mark.parametrize(("mode", "verdict", "status"), [

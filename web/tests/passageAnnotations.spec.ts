@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { annotatePassages, passageColor, primaryPassageSignal } from '../src/passageAnnotations';
+import { annotatePassages, highlightKinds, passageColor, passageLabel, primaryPassageSignal } from '../src/passageAnnotations';
 import { factualityColor, severityPalette } from '../src/severity';
 import { review } from './fixtures';
 
@@ -123,9 +123,9 @@ test('saved factuality points distinguish yellow, red, and orange even for the s
     claim, verdict: 'disputed', explanation: 'The record differs.', source_urls: [],
   }));
   fact.content_harm.findings = [];
-  const [strong, mild] = annotatePassages(text, fact, [25, 5].map((points, index) => ({
+  const [strong, mild] = annotatePassages(text, fact, {contributions: [25, 5].map((points, index) => ({
     claim_index: index, verdict: 'disputed', base_points: points, weight: 1, weighted_points: points,
-  }))).filter(passage => passage.signals.length);
+  }))}).filter(passage => passage.signals.length);
   const primary = primaryPassageSignal(strong.signals)!;
   expect(primary.kind).toBe('misinfo');
   expect(primary.intensity).toBeGreaterThan(primaryPassageSignal(mild.signals)!.intensity);
@@ -137,5 +137,27 @@ test('saved factuality points distinguish yellow, red, and orange even for the s
     expect(factualityColor('supported')).toContain(severityPalette.none[tone]);
     expect(factualityColor('disputed', 30)).toContain(severityPalette.critical[tone]);
   }
-  expect(factualityColor('unverifiable', 30)).toBeUndefined();
+  expect(factualityColor('unverifiable', 30)).toBe(factualityColor('disputed', 30));
+  expect(factualityColor('unverifiable', 0)).toBeUndefined();
+  expect(factualityColor('unverifiable')).toBeUndefined();
+});
+
+test('unsupported highlights keep the evidence gap and use each saved risk even without a harm contribution', () => {
+  const claims = ['The bridge is open.', 'The ferry is closed.', 'Repairs start on Friday.'];
+  const text = claims.join(' ');
+  const fact = review(text).fact_check!;
+  fact.claims = claims.map(claim => ({claim, verdict: 'unverifiable', explanation: '', source_urls: []}));
+  fact.content_harm.findings = [];
+  const marked = annotatePassages(text, fact, {claim_risks: [
+    {claim_index: 1, editorial_label: 'lie', points: 25},
+    {claim_index: 0, editorial_label: 'unsupported', points: 8},
+    {claim_index: 2, editorial_label: 'unsupported', points: 0},
+  ]}).filter(passage => passage.signals.length);
+  expect(marked.map(passageLabel)).toEqual(['Unsupported · 8/30 risk', 'Lie (editorial) · 25/30 risk', 'Unresolved']);
+  for (const passage of marked) {
+    expect(passage.signals).toEqual([expect.objectContaining({kind: 'uncertain', uncertain: true})]);
+  }
+  expect(passageColor(marked[0].signals[0])).toContain(severityPalette.low.rgb);
+  expect(passageColor(marked[1].signals[0])).toContain(severityPalette.high.rgb);
+  expect(passageColor(marked[2].signals[0])).toContain(highlightKinds.uncertain.rgb);
 });

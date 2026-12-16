@@ -97,10 +97,11 @@ test('a saved critique, its cited evidence and active reviewer checks are availa
   await expect(gaps).toContainText(fullReport.findings[0].alternative_reading);
   const harm = detail.getByRole('region', {name: 'Missed rhetoric and harm'});
   await expect(harm).toContainText('Possible interpretation · Attribution uncertain');
-  await expect(harm).toContainText('Image 3 transcript · Speaker unclear · Transcription uncertain');
-  await expect(harm.locator('blockquote')).toHaveText('The [unclear] agreed on the plan.');
+  await expect(harm).toContainText(fullReport.findings[1].explanation);
+  await expect(harm.locator('blockquote')).toHaveCount(0);
+  await expect(detail).not.toContainText(/transcript|The \[unclear\] agreed on the plan/i);
   await expect(detail.getByRole('region', {name: 'Counterreadings'})).toContainText('Post text · @library_reader');
-  await expect(detail.getByRole('region', {name: 'Limits of this analysis'})).toContainText(fullReport.limitations[0]);
+  await expect(detail.getByRole('region', {name: 'Limits of this analysis'})).toContainText('unsure of some wording in an image');
   await expect(detail.locator('time')).toHaveAttribute('datetime', fullReport.checked_at);
   const checks = detail.getByRole('region', {name: 'Future reviewer checks'}).getByRole('listitem');
   await expect(checks.first()).toContainText(fullReport.reviewer_checks[0].instruction);
@@ -224,7 +225,7 @@ test('a failed report preserves the original review and allows an explicit retry
   await expect(retry).toBeEnabled();
   await retry.click();
   await expect(detail).toContainText('no material issues with the original review');
-  await expect(detail).toContainText('At least one attached image has no saved transcript.');
+  await expect(detail).toContainText('Text from at least one image was unavailable for this analysis.');
   expect(calls).toEqual(['GET', 'GET', 'POST']);
 });
 

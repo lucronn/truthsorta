@@ -1,4 +1,5 @@
 import {expect, test, type Locator} from '@playwright/test';
+import {expectCardRatings} from './cardAssertions';
 import {fixtureComment, mockAPI, posts, review} from './fixtures';
 import type {Rankings} from '../src/types';
 
@@ -58,7 +59,52 @@ async function expectFlatCard(card: Locator) {
   await expect(notes).toHaveCSS('border-top-width', '1px');
   const divider = await colors(notes, 'border-top-color');
   expect(divider.foreground, 'visible divider above the review notes').not.toEqual(divider.background);
+
+  const action = card.locator('.rank-comment-header .card-review-action');
+  const label = action.locator(':scope > span');
+  await expect(action).toHaveAccessibleName('Review & sources');
+  await expect(action).toHaveCSS('text-decoration-line', 'none');
+  await expect(label).toHaveCSS('text-decoration-line', 'none');
+  const hitArea = (await action.boundingBox())!;
+  expect(Math.min(hitArea.width, hitArea.height), 'review tap target').toBeGreaterThanOrEqual(44);
+  expect((await label.boundingBox())!.height, 'compact label inside the larger tap target').toBeLessThan(hitArea.height);
+  const selected = await colors(action, '--selected');
+  expect((await colors(label)).background, 'theme fill on the review action').toEqual(selected.foreground);
+  await expectContrast(label);
+  for (const caption of await card.locator('.score-caption').all()) await expectContrast(caption);
 }
+
+test('the card header holds the review actions and verdict above a two-line passage', async ({page}) => {
+  const saved = review(posts[0].content_text, 0, 'disputed');
+  saved.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', behavior: 'Personal insult', direction: 'clashes', source: 'text',
+    excerpt: 'Test excerpt', application: 'Test application',
+    scripture: {reference: 'Ephesians 4:29', teaching: 'Constructive speech', url: 'https://ebible.org/eng-web/EPH04.htm#V29'},
+  }]};
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': saved}});
+  await page.goto('/');
+  const post = page.getByTestId('post-card').first();
+  const tools = post.locator('.card-tools');
+  await expect(tools.getByRole('button', {name: 'Review & sources'})).toBeVisible();
+  await expect(tools.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  const verdict = post.locator('.card-ratings .bible-judgement');
+  await expect(verdict).toHaveText('REBUKE');
+  const verse = post.getByTestId('ranked-teaching');
+  await expect(verse.getByRole('link')).toHaveText('Ephesians 4:29');
+  await expect(verse.locator('q')).toHaveText('Let no corrupt speech proceed out of your mouth');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 370, 390, 466, 1440]) {
+    await page.setViewportSize({width, height: 740});
+    const bounds = await tools.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+    expect(bounds.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
+    expect(bounds[0].top).toBeCloseTo(bounds[1].top);
+    const citation = (await verse.getByRole('link').boundingBox())!;
+    const quote = (await verse.locator('q').boundingBox())!;
+    expect(quote.y).toBeGreaterThanOrEqual(citation.y + citation.height);
+    expect(quote.height, `single line at ${width}px`).toBeLessThan(24);
+    expect((await post.locator('.rank-comment-review').boundingBox())!.height).toBeLessThan(70);
+  }
+});
 
 test('the OS theme reaches the feed, open replies and review controls without a reload', async ({page}) => {
   const saved = review(posts[0].content_text, 0, 'disputed');
@@ -90,14 +136,22 @@ test('the OS theme reaches the feed, open replies and review controls without a 
     await expectFlatCard(reply);
     await expect(post.getByTestId('card-original')).toHaveText(posts[0].content_text);
     await expect(reply.getByTestId('card-original')).toHaveText(fixtureComment(0).content_text);
-    await expect(score).toContainText('42/100 · Moderate');
-    await expect(post.locator('.fact-badge')).toHaveText('Disputed');
+    await expect(score).toHaveText(/42\/100\s*Moderate harm/);
+    await expectCardRatings(post, '42/100', 'Disputed', '30/60');
+    await expectCardRatings(reply, '12/100', 'Unverifiable opinion');
+    await expect(post.locator('.fact-badge')).toHaveCount(0);
     for (const text of [post.locator('.original-text'), reply.locator('.original-text'), post.locator('time'),
-      score, post.locator('.fact-badge'), reply.getByTestId('harm-meter'), reply.locator('.fact-badge'), search]) {
+      score.locator('.rank-score-value'), post.locator('.rank-factuality-risk'), reply.getByTestId('harm-meter'), reply.locator('.fact-badge'), search]) {
       await expectContrast(text);
     }
     await expect(mark).toHaveCSS('text-decoration-line', 'underline');
+    await expect(mark).toHaveCSS('font-weight', '500');
+    const passage = post.getByTestId('passage-pill').first();
+    await mark.focus();
+    expect((await colors(mark)).background, 'focused passage tint').not.toEqual(surfaces[scheme]);
+    await expectContrast(mark);
     await expectContrast(mark, 3, 'text-decoration-color');
+    await expectContrast(passage, 3, 'border-inline-start-color');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await opener.press('Enter');
@@ -125,7 +179,8 @@ test('the OS theme reaches the feed, open replies and review controls without a 
 
 test('Hall of Claims rows use the same surface and keep the factuality ratings distinct', async ({page}) => {
   await mockAPI(page);
-  const entries = posts.slice(0, 2).map((item, index) => ({
+  const linked = {...posts[0], content_text: 'See https://example.org/report for the original record.'};
+  const entries = [linked, posts[1]].map((item, index) => ({
     item, rank: index + 1, parent: null, review: review(item.content_text, item.media_attachments.length, index ? 'mixed' : 'disputed'),
     factuality_points: index ? 20 : 30, disputed_claims: index ? 0 : 1, mixed_claims: index ? 1 : 0,
     unverified_claims: 0, harmful_comments: 0, avatar_available: false,
@@ -141,19 +196,23 @@ test('Hall of Claims rows use the same surface and keep the factuality ratings d
   await page.goto('/#hall-of-claims');
   const cards = page.getByTestId('ranked-card');
   await expect(cards).toHaveCount(2);
-  const ratings = cards.locator('.fact-badge');
+  const ratings = cards.locator('.rank-factuality-risk');
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({colorScheme: scheme});
-    await expect(ratings).toHaveText(['no', 'Sorta true']);
-    await expect(cards.first().locator('.card-fact-trigger')).toHaveAccessibleDescription('Disputed');
-    await expect(cards.last().locator('.card-fact-trigger')).toHaveAccessibleDescription('Mixed evidence');
+    await expectCardRatings(cards.first(), '42/100', 'Disputed', '30/60');
+    await expectCardRatings(cards.last(), '32/100', 'Sorta true', '20/60');
+    await expect(cards.locator('.fact-badge')).toHaveCount(0);
     await expectDividedRows(cards);
     for (const card of await cards.all()) {
       await expectFlatCard(card);
       expect((await colors(card)).background, `${scheme} Hall row`).toEqual(surfaces[scheme]);
-      await expectContrast(card.locator('.fact-badge'));
-      await expectContrast(card.getByTestId('harm-meter'));
+      await expectContrast(card.locator('.rank-factuality-risk'));
+      await expectContrast(card.locator('.rank-score-value'));
     }
     expect((await colors(ratings.first())).foreground).not.toEqual((await colors(ratings.last())).foreground);
+    const link = cards.first().locator('.highlighted-link');
+    await link.focus();
+    await expectContrast(link);
+    await expectContrast(cards.first().locator('.passage-link-control'));
   }
 });

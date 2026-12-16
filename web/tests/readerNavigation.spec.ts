@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fixtureComment, mockAPI, posts, review } from './fixtures';
+import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
 
 test('default Claims keeps assessed zeros and an explicit search also finds unscored claims', async ({page}) => {
   const unscored = review(posts[0].content_text);
@@ -139,6 +139,7 @@ test('bookmarks open independently of Home media and recover saved text and revi
 test('a copied comment link opens only the exact archived reply on a fresh visit', async ({page}) => {
   const stats = await mockAPI(page);
   const item = fixtureComment(4);
+  item.account.display_name = '@READER5';
   const saved = review(item.content_text);
   const route = '/api/editorial/posts/501/comments/' + item.id;
   const requests: string[] = [];
@@ -148,14 +149,19 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   const dialog = page.getByRole('dialog', {name: 'Review & sources', exact: true});
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAccessibleDescription(/Reply by @reader5/);
-  await expect(dialog.locator('.review-appendix')).toHaveAttribute('open');
-  await expect(dialog.locator('#review-harm')).toBeFocused();
+  await expect(dialog.getByRole('button', {name: 'Close review'})).toBeFocused();
+  await expect(dialog.getByTestId('actual-truth')).toBeInViewport();
+  await expect(dialog.locator('.dialog-body')).toHaveJSProperty('scrollTop', 0);
+  await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await dialog.getByRole('button', {name: 'Close review'}).click();
   const card = page.getByTestId('comment');
   await expect(card).toContainText(item.content_text);
+  await expect(card.locator('.avatar')).toHaveText('R');
+  await expect(card.getByRole('heading', {name: '@reader5', exact: true}).getByRole('link')).toHaveAttribute('href', 'https://truthsocial.com/@reader5');
+  await expect(card.getByText('@reader5', {exact: true})).toHaveCount(1);
   await expect(card.getByRole('button', {name: 'Share as image'})).toBeVisible();
   const more = card.getByRole('button', {name: 'More actions'});
-  const original = card.getByRole('link', {name: 'Original on Truth Social'});
+  const original = card.getByRole('link', {name: 'Original reply on Truth Social'});
   await expect(original).toBeHidden();
   await more.press('Enter');
   await expect(more).toHaveAttribute('aria-expanded', 'true');
@@ -184,9 +190,9 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   await manualLink.press('Escape');
   await expect(more).toBeFocused();
   await expect(original).toBeHidden();
-  await expect(card.getByText('No ratings yet')).toBeVisible();
-  expect(new Set(requests)).toEqual(new Set(['GET ' + route, 'POST /api/community/ratings/lookup']));
-  expect(stats.ratingLookups.flat()).toEqual([item.id]);
+  await expect(card.locator('.community-rating')).toHaveCount(0);
+  expect(new Set(requests)).toEqual(new Set(['GET ' + route]));
+  expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
   expect(stats.reviews).toHaveLength(0);
 });
@@ -213,7 +219,7 @@ test('a full browser store keeps both original posts and the newest review snaps
   await expect(page.locator('#post-500').getByTestId('harm-meter')).toBeVisible();
 });
 
-test('legacy game links preserve ordinary feed order and keep completed limited reviews rateable', async ({page}) => {
+test('legacy game links preserve feed order and editorial scores with community ratings hidden', async ({page}) => {
   const limited = review(posts[0].content_text);
   limited.highlight_recheck_required = true;
   const stats = await mockAPI(page, {savedReads: true, savedReviews: {'501': limited}});
@@ -222,14 +228,16 @@ test('legacy game links preserve ordinary feed order and keep completed limited 
   await expect(page.getByTestId('post-card').first()).toHaveAttribute('id', 'post-501');
   await expect(page.getByRole('slider')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
-  await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(2);
+  await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(0);
   await expect(page.getByTestId('harm-meter')).toHaveCount(2);
   await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   await expect(page).toHaveURL(/#home\?filter=reviewed$/);
+  expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });
 
 test('a long archive reads community totals only for nearby cards and batches those reads', async ({page}) => {
+  await enableReaderFeatures(page, {showCommunityRatings: true});
   const stats = await mockAPI(page, {savedReads: true});
   const rows = Array.from({length: 20}, (_, i) => {
     const item = {...posts[0], id: String(910 - i), content_text: 'Archive report ' + i + '. ' + posts[0].content_text};
@@ -240,13 +248,13 @@ test('a long archive reads community totals only for nearby cards and batches th
   await page.setViewportSize({width: 760, height: 900});
   await page.goto('/');
   await expect(page.getByTestId('post-card')).toHaveCount(20);
-  await expect(page.getByTestId('post-card').first().getByText('No ratings yet')).toBeVisible();
+  await expect(page.getByTestId('post-card').first().getByRole('group', {name: 'Community harm rating'})).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.some(ids => ids.length > 1)).toBe(true);
   expect(stats.ratingLookups.flat().length).toBeLessThan(20);
   expect(stats.ratingLookups.flat()).not.toContain(rows[19].item.id);
   const last = page.getByTestId('post-card').last().getByRole('group', {name: 'Community harm rating'});
   await last.scrollIntoViewIfNeeded();
-  await expect(last.getByText('No ratings yet')).toBeVisible();
+  await expect(last).toHaveAccessibleDescription('No ratings yet');
   expect(stats.ratingLookups.flat().filter(id => id === rows[19].item.id)).toHaveLength(1);
   expect(stats.ratingSubmissions).toHaveLength(0);
 });

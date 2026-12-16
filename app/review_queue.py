@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .budget import work_budget
 from .errors import ServiceError
 from .models import StatusID
-from .review import compose_saved_review, lookup_saved_fact
+from .review import compose_saved_review, lookup_saved_fact, persist_published_grade
 from .review_batch import MAX_BATCH, MAX_CHARS, batch_review
 from .review_models import ItemReview, ReviewRequest
 from .review_registry import ReviewRegistry
@@ -275,6 +275,7 @@ class ReviewQueue(ReviewRegistry):
                             with self._connection(write=True) as db:
                                 db.execute("UPDATE review_queue SET state='done',phase='done',error_code=NULL WHERE key=?", (key,))
                             finished.add(key)
+                            persist_published_grade(self, owned[key])
             except Exception as exc:
                 error = exc if isinstance(exc, ServiceError) else ServiceError("agent_failed")
                 for key in owned:

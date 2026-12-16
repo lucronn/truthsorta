@@ -1,7 +1,7 @@
 import { cleanText } from './text';
 import { findingPassage, rejectsImage, sentenceSegmenter as segmenter } from './passageScope';
 import { claimQuote } from './claimQuote';
-import { cardVerdict, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict } from './claimResearch';
+import { cardVerdict, claimRisk, claimRiskLabel, claimTallies, citedSources, claimExplanation, factVerdict, publicExplanation, researchedVerdict, type FactualityRating } from './claimResearch';
 import type { FactReview, Harm, HarmFinding, Post, Review, Source } from './types';
 
 export { findingPassage, rejectsImage };
@@ -11,7 +11,9 @@ export function completedReview(review?: Review): review is Review & {harm: Harm
   const fact = review.fact_check;
   if (!fact.claims.length && fact.fact_check_status === 'insufficient_evidence') return false;
   const inconclusive = new Set(fact.claim_research?.filter(check => check.status === 'inconclusive').map(check => check.claim_index));
-  return fact.claims.every((claim, index) => claim.verdict !== 'unverifiable' || inconclusive.has(index));
+  // A legacy contribution alone can belong to an interrupted review.
+  const graded = new Set(review.harm_composition?.claim_risks?.filter(risk => risk.points > 0).map(risk => risk.claim_index));
+  return fact.claims.every((claim, index) => claim.verdict !== 'unverifiable' || inconclusive.has(index) || graded.has(index));
 }
 
 export interface ReviewNote {
@@ -149,11 +151,34 @@ export function reviewedMaterial(item: Post, fact: FactReview) {
   return {text, words, imagesAssessed, available: !!words || imagesAssessed};
 }
 
-export function factualityRating(item: Post, fact: FactReview, pravda = false) {
+// The applied adjustment can shrink when combined harm reaches 100. The risk itself is out of 60.
+export function factualityRisk(review?: Review | null): number | undefined {
+  const composition = review?.harm_composition;
+  const fact = review?.fact_check;
+  if (!fact || composition?.status !== 'complete' || composition.evidence_status === 'unavailable') return;
+  const points = composition.factuality_risk;
+  if (!Number.isFinite(points) || points < 0 || points > 60) return;
+  if (!fact.claims.some(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire')) return;
+  // Legacy reviews without a sourced conclusion sometimes stored a placeholder zero.
+  if (points === 0 && !fact.claims.some(claim => claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length)) return;
+  return points;
+}
+
+export function factualityRating(item: Post, fact: FactReview, review?: Review | null): FactualityRating {
   if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
     return {label: 'Unassessed', verdict: 'unverifiable' as const};
   }
-  return cardVerdict(fact, pravda);
+  if (fact.claims.some((_, index) => claimRisk(review, index))) {
+    const single = fact.claims.length === 1 && claimRiskLabel(review, 0);
+    if (single) return {label: single, verdict: 'unverifiable' as const};
+    const groups = claimTallies(fact, review);
+    if (groups.length) return {
+      isTally: true,
+      label: groups.map(group => group.indices.length + ' ' + group.label).join(' · '),
+      verdict: groups[0].verdict,
+    };
+  }
+  return cardVerdict(fact);
 }
 
 export function reviewReading(item: Post, review?: Review | null): ReviewReading {
@@ -205,7 +230,7 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
     } else if (evidence.gaps.length === 1 && fact.claims[evidence.gaps[0].index].verdict === 'unverifiable') {
       const {index} = evidence.gaps[0];
       const research = fact.claim_research?.find(check => check.claim_index === index);
-      scoreLimit = research?.rebuttal?.framing || claimExplanation(fact.claims[index], research);
+      scoreLimit = research?.rebuttal?.framing || claimExplanation(fact.claims[index], research, claimRisk(review, index));
     } else if (evidence.gaps.length) scoreLimit = claimCoverage(evidence.gaps);
     else if (framing?.kind === 'context' || framing?.kind === 'possible') scoreLimit = framing.text;
     else if (review.highlight_recheck_required || !hasScoredEvidence) scoreLimit = 'The review could not tie every finding to the author’s words or an assessed image.';
@@ -221,8 +246,8 @@ export function reviewReading(item: Post, review?: Review | null): ReviewReading
   if (index >= 0) {
     const claim = fact.claims[index];
     const research = fact.claim_research?.find(check => check.claim_index === index);
-    return {...coverage, note: {kind: 'limitation', label: researchedVerdict(claim.verdict, research),
-      text: `Reviewed assertion: “${cleanText(claim.claim).trim()}” ${claimExplanation(claim, research)}`,
+    return {...coverage, note: {kind: 'limitation', label: claimRiskLabel(review, index) ?? researchedVerdict(claim.verdict, research),
+      text: `Reviewed assertion: “${cleanText(claim.claim).trim()}” ${claimExplanation(claim, research, claimRisk(review, index))}`,
       sources: citedSources(fact, claim.source_urls), claimIndices: [index]}};
   }
   if (fact.content_harm.findings.length) return {...coverage, scoreState: 'limited', note: {kind: 'limitation', label: 'Review coverage',

@@ -1,12 +1,19 @@
 :root {
   color-scheme: light;
+  --text-meta: .8125rem;
+  --text-small: .875rem;
+  --text-body: 1rem;
+  --text-title: 1.125rem;
+  --text-page: 1.25rem;
+  --leading-body: 1.55;
+  --leading-label: 1.4;
   --surface: #fff;
   --ink: #08051b;
-  --muted: #656175;
+  --muted: #5d596d;
   --soft: #f6f6f7;
   --hover: #f0eff3;
   --selected: #eeedfd;
-  --line: #ededef;
+  --line: #e3e2ea;
   --line-strong: #898595;
   --primary: #5448ee;
   --link: #4338ca;
@@ -25,11 +32,11 @@
     color-scheme: dark;
     --surface: #08051b;
     --ink: #fbfafb;
-    --muted: #9692a5;
+    --muted: #aba8bc;
     --soft: #14112c;
     --hover: #201c3c;
     --selected: #28244b;
-    --line: #201c3c;
+    --line: #2e2a48;
     --line-strong: #756f88;
     --primary: #818cf8;
     --link: #a5adff;

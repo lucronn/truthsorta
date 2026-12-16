@@ -117,13 +117,13 @@ def test_recap_examples_preserve_membership_and_count_normalized_mentions_once_p
     assert not ({"THE", "AND"} & caps.keys())
     assert data.examples["903"].reviewed is False
     assert all(data.examples[id].reviewed for id in ("901", "902", "904"))
-    assert set(data.weeks[0].samples["scored"]) == {"901", "902"}
+    assert set(data.weeks[0].samples["scored"]) == {"901", "902", "904"}
     assert data.archive_stats.samples["disputed"] == ["902"]
     assert data.archive_stats.samples["unverifiable"] == ["904"]
-    assert set(data.archive_stats.samples["median"]) == {"901", "902"}
+    assert set(data.archive_stats.samples["median"]) == {"904"}
 
 
-def test_all_archive_metric_denominators_include_scored_zero_and_exclude_unfinished_reviews():
+def test_archive_metrics_include_zero_and_scored_unsupported_claims_and_exclude_missing_reviews():
     store = ReviewRegistry()
     save(store, trump(721, "Jobs rose in July.", "2026-07-01T08:00:00Z"), score=0, verdict="supported")
     save(store, item(722), score=55, verdict="disputed")
@@ -135,12 +135,59 @@ def test_all_archive_metric_denominators_include_scored_zero_and_exclude_unfinis
     store.observe([observed_input(unseen)], [unseen])
     data = saved_editorial(store)
     stats = data.archive_stats
-    assert (stats.observed_posts, stats.reviewed_posts, stats.scored_posts) == (5, 3, 2)
+    assert (stats.observed_posts, stats.reviewed_posts, stats.scored_posts) == (5, 4, 4)
     assert (stats.harm_levels, stats.median_harm) == (
-        {"none": 1, "low": 0, "medium": 0, "high": 0, "critical": 1}, 50)
-    assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 1}
-    assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (3, 1)
+        {"none": 1, "low": 0, "medium": 1, "high": 0, "critical": 2}, 56.5)
+    assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 2}
+    assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (4, 1)
+    assert (stats.posts_with_flagged_claims, stats.posts_with_unsupported_claims) == (3, 2)
+    assert (stats.scored_unsupported_claims, stats.editorial_lie_claims) == (2, 1)
+    assert stats.samples["flagged"] == ["724", "723", "722"]
+    assert stats.samples["unsupported"] == ["724"]
+    assert stats.samples["editorial_lie"] == ["723"]
+    assert stats.claim_examples["unsupported"]["724"].points == 5
     assert stats.oldest_post.month == 7 and sum(w.observed for w in data.weeks) == 4
+
+
+def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editorial_label():
+    from app.review_models import FactReview
+    from test_reader import SOURCE, fact_content
+
+    store = ReviewRegistry()
+    statements = [
+        ("The terminal opened in May.", "disputed"),
+        ("Two buildings were demolished.", "unverifiable"),
+        ("The project cost $6 million.", "unverifiable"),
+        ("The court ruled against the project.", "unverifiable"),
+        ("The terminal serves three cities.", "mixed"),
+    ]
+    post = item(730, text=" ".join(text for text, _ in statements))
+    body = observed_input(post)
+    store.observe([body], [post])
+    claims = [{"claim": text, "verdict": verdict, "explanation": "Fixture assessment.",
+               "source_urls": [] if verdict == "unverifiable" else [SOURCE]} for text, verdict in statements]
+    research = [{"claim_index": 2, "status": "inconclusive", "query": "Public records", "sources_reviewed": 1}]
+    fact = FactReview(**fact_content(claims=claims, verdict="mixed"), model="fixture",
+                      checked_at="2026-11-26T10:00:00Z", verification_method="web_sources", sources_checked=True,
+                      claim_research=research, images_included=0, latency_ms=1)
+    key = "fixture:730"
+    seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
+    store.remember(body, key)
+    save(store, item(731), verdict="mixed", score=0)
+    save(store, item(732), verdict="supported", score=0)
+
+    stats = TestClient(create_app()).get("/editorial").json()["archive_stats"]
+    assert stats["claim_verdicts"] == {"supported": 1, "disputed": 1, "mixed": 2, "unverifiable": 3}
+    assert stats["posts_with_flagged_claims"] == 2
+    assert stats["posts_with_disputed_claims"] == stats["posts_with_unsupported_claims"] == 1
+    assert stats["scored_unsupported_claims"] == 3 and stats["editorial_lie_claims"] == 1
+    assert stats["samples"]["flagged"] == ["731", "730"]
+    for group in ("unverifiable", "unsupported", "editorial_lie"):
+        assert stats["samples"][group] == ["730"]
+    assert stats["claim_examples"] == {
+        "unsupported": {"730": {"claim": statements[3][0], "claim_index": 3, "points": 10}},
+        "editorial_lie": {"730": {"claim": statements[2][0], "claim_index": 2, "points": 20}},
+    }
 
 
 def test_joint_image_claim_does_not_count_plain_photo_description_in_factuality_stats():
@@ -211,7 +258,7 @@ def test_similar_claims_link_with_a_distinct_label_and_keep_numeric_anchors():
     assert "132" not in data.callbacks
 
 
-def test_saved_feed_filters_before_paging_and_includes_zero_and_unverified_claims():
+def test_saved_feed_filters_before_paging_and_includes_scored_unsupported_claims():
     store = ReviewRegistry()
     save(store, item(900), verdict="opinion")
     save(store, item(602), verdict="unverifiable", score=90, research="incomplete")
@@ -223,14 +270,15 @@ def test_saved_feed_filters_before_paging_and_includes_zero_and_unverified_claim
     api = TestClient(create_app())
 
     first = api.get("/editorial/feed?limit=1").json()
-    assert api.get("/editorial/posts/602").status_code == 404
-    assert [row["item"]["id"] for row in first["items"]] == ["601"]
-    assert first["items"][0]["review"]["harm"]["score"] == 0
+    risk = api.get("/editorial/posts/602").json()["review"]["harm_composition"]["claim_risks"]
+    assert risk == [{"claim_index": 0, "points": 5, "editorial_label": "unsupported"}]
+    assert [row["item"]["id"] for row in first["items"]] == ["602"]
+    assert first["items"][0]["review"]["harm_composition"]["claim_risks"][0]["points"] == 5
     rest = api.get("/editorial/feed?max_id=" + first["next_cursor"]).json()
-    assert [row["item"]["id"] for row in rest["items"]] == ["599", "500"]
+    assert [row["item"]["id"] for row in rest["items"]] == ["601", "599", "500"]
     assert rest["next_cursor"] is None
     high = api.get("/editorial/feed?filter=high_harm").json()
-    assert [row["item"]["id"] for row in high["items"]] == ["500"]
+    assert [row["item"]["id"] for row in high["items"]] == ["602", "600", "500"]
     assert api.get("/editorial/feed?filter=other").status_code == 422
 
 
