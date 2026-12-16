@@ -37,7 +37,7 @@ function CardAuthor({ item, heading: Heading, rank, permalink }: {
   return <div className="ranked-author">
     <Avatar account={item.account} />
     <div>
-      <div>{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
+      <div className="rank-author-name">{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
         <Heading>{handleIsName ? handle : displayName || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
       <div className="rank-author-meta">{!handleIsName && handle}
         {timestamp && (permalink ? <a href={permalink} aria-label={`Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
@@ -93,14 +93,14 @@ export function ReviewCard({entry, permalink, heading = 'h2', note, children, on
   return <>
     <header className="rank-comment-header">
       <CardAuthor item={card.item} rank={card.rank} heading={heading} permalink={permalink} />
-      {review && <CardScore item={card.item} review={review} judgement={teaching?.judgement.label} onOpen={onOpen} />}
       <div className="card-tools">
         {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog"
           aria-label="Review & sources" title="Review & sources" onClick={modalTrigger(() => onOpen('overview'))}>
-          <span><FileText size={17} aria-hidden="true" /><span className="review-caption">Review<span> &amp; sources</span></span></span>
+          <span><FileText size={18} aria-hidden="true" /><span className="tool-caption">Review &amp; sources</span></span>
         </button>}
         <CardShareImage {...card} review={review} />
       </div>
+      {review && <CardScore item={card.item} review={review} judgement={teaching?.judgement.label} onOpen={onOpen} />}
     </header>
     <CardOriginal item={card.item} kind={card.kind} entry={entry} onPassage={onOpen} />
     {note}
@@ -184,7 +184,7 @@ function CardShareImage({ item, review, kind, parent, rank, ranking }: CardConte
   return <div className="card-share">
     <button type="button" className="text-button receipt-action" onClick={share} disabled={sharing}
       aria-label={sharing ? 'Making image…' : 'Share as image'} aria-busy={sharing} title="Share as image">
-      <ImageDown aria-hidden="true" size={18} />
+      <span><ImageDown aria-hidden="true" size={18} /><span className="tool-caption">{sharing ? 'Making image…' : 'Share as image'}</span></span>
     </button>
     {failed && <p className="receipt-error" role="status">The image couldn’t be created. Try again.</p>}
   </div>;

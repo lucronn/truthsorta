@@ -45,7 +45,7 @@ export function AnnotationKey({ passages }: { passages: Passage[] }) {
   if (!passages.length) return null;
   return <details className="annotation-key"><summary><Highlighter aria-hidden="true" size={12} />{passages.length} highlighted {passages.length === 1 ? 'passage' : 'passages'} · Color key</summary><div className="annotation-key-colors">{(Object.keys(highlightKinds) as HighlightKind[]).filter(kind => passages.some(p => p.signals.some(s => s.kind === kind))).map(kind => <span key={kind} className={`kind-${kind}`}><i aria-hidden="true" />{highlightKinds[kind].label}</span>)}</div><div className="annotation-scale"><span>Lowest</span>{(Object.keys(severityPalette) as Level[]).map(level =>
     <i key={level} aria-hidden="true" style={{backgroundColor: severityInk(level)}} />
-  )}<span>Extreme</span></div><p>The short bar marks the category. Highlights range from yellow for minimal risk to red for high risk and orange for extreme risk. A dashed underline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
+  )}<span>Extreme</span></div><p>The leading edge shows the category. The glow intensifies from yellow through red to orange as risk rises. A dashed outline marks a possible finding or an open factual question. Open a highlight to see every category that applies.</p></details>;
 }
 
 export function ImageEvidence({ entry, caption = '' }: { entry?: ReviewEntry; caption?: string }) {
@@ -69,6 +69,7 @@ function PassageText({ passage, text, fact, location, attribution }: {
   const style = primary ? {
     '--passage-kind': `rgb(${highlightKinds[primary.kind].rgb})`,
     '--passage-severity': passageColor(primary),
+    '--passage-intensity': primary.intensity,
   } as CSSProperties : undefined;
   const uncertain = passage.signals.every(s => s.uncertain);
   const selection = (anchor: HTMLElement) => ({passage, key: location, anchor});
@@ -91,7 +92,7 @@ function PassageText({ passage, text, fact, location, attribution }: {
   const content = (attribution ? [text] : text.split(/(https?:\/\/[^\s]+)/)).map((part, i) => {
     if (!attribution && part.startsWith('http') && safeUrl(part)) return <span key={i}><a href={safeUrl(part)} target="_blank" rel="noreferrer" className={marked ? 'highlighted-link' : undefined}>{part}</a>{marked && <button type="button" {...reviewControl} {...hover} className="passage-link-control" aria-label={`Review passage containing ${part}: ${passageLabel(passage)}`}><Highlighter size={13} aria-hidden="true" /></button>}</span>;
     if (!marked || !part.trim()) return part;
-    // Inline text wraps and remains selectable in WebKit across annotated and unmarked words.
+    // Keep the original text selectable and its links independent of the review action.
     return <span key={i} className={`passage-highlight${uncertain ? ' uncertain-passage' : ''}`} data-testid="passage-highlight" data-kinds={passage.signals.map(s => s.kind).join(' ')}>
       <span role="button" tabIndex={0} {...reviewControl} {...hover} className="passage-text-control"
         aria-label={`${part.trim()} — review passage: ${passageLabel(passage)}`}

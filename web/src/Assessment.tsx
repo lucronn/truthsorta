@@ -210,11 +210,12 @@ export function CardScore({ item, review, judgement, onOpen }: {
           <span className="score-caption">Factuality risk</span>
         </> : <FactBadge entry={entry} {...rating} label={rating.isTally ? 'Mixed findings' : rating.label} />}
       </button>}
-      {judgement && <span className="card-judgement" title="Biblical judgement">
-        <BookOpen size={17} aria-hidden="true" />
-        <Judgement label={judgement} />
-      </span>}
-      {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
+      {(judgement || limited) && <div className="card-rating-notes">
+        {judgement && <span className="card-judgement" title="Biblical judgement">
+          <BookOpen size={18} aria-hidden="true" />
+          <Judgement label={judgement} />
+        </span>}
+        {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
           aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
           onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}
           onFocus={event => { if (event.target.matches(':focus-visible')) preview(true); }}
@@ -224,6 +225,7 @@ export function CardScore({ item, review, judgement, onOpen }: {
             pinned.current = true;
             if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
           }}><Info size={17} aria-hidden="true" /></button>}
+      </div>}
     </div>
     {limited && !hover?.limits && <span id={limitsId} hidden>{limitMessage}</span>}
     {hover && <HoverPreview id={tooltipId} rect={hover.rect} harm={harm} limited={limited} entry={entry} rating={rating}
@@ -375,7 +377,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
           {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
           {selected.passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
-          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks an unsupported claim. Its color reflects the saved risk points.</p>}
+          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed outline marks an unsupported claim. A stronger glow indicates higher risk.</p>}
         </details>}
         {!selected && <>
           {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score">

@@ -1,30 +1,39 @@
-/* Inline marks preserve the original text flow, including line and paragraph breaks. */
+/* A sentence wraps inside one mark. Short passages can share a line. */
 .original-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-:is(.original-text, .rank-attachment-note):has(.passage-pill) { line-height: 1.7; }
 .passage-pill {
-  --marker: color-mix(in srgb, var(--passage-severity) 30%, transparent);
-  --link: color-mix(in srgb, var(--primary) 70%, var(--ink));
+  --tint: calc(10% + var(--passage-intensity) * 12%);
+  --glow: calc(var(--passage-intensity) * 52%);
+  --pill-padding: .15em .52em;
+  --link: color-mix(in srgb, var(--primary) 65%, var(--ink));
+  display: inline-block;
+  max-inline-size: 100%;
+  margin-block: .16em;
+  padding: var(--pill-padding);
+  border: 1px solid color-mix(in srgb, var(--passage-severity) 58%, var(--surface));
+  border-inline-start: 3px solid color-mix(in srgb, var(--passage-kind) 75%, var(--ink));
+  border-radius: 1em;
+  background: color-mix(in srgb, var(--passage-severity) var(--tint), var(--surface));
+  box-shadow: 0 0 calc(3px + 8px * var(--passage-intensity)) color-mix(in srgb, var(--passage-severity) var(--glow), transparent);
   color: var(--ink);
   font-weight: 500;
-  border-inline-start: 3px solid currentColor;
-  border-inline-start-color: color-mix(in srgb, var(--passage-kind) 78%, var(--ink));
-  padding-inline: .22em .08em;
-  /* The marker follows each line, with a single category bar at the start. */
-  box-shadow: inset 0 -.7em var(--marker);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  vertical-align: middle;
 }
-.passage-text-control, .post-copy .passage-pill .highlighted-link {
-  text-decoration-line: underline;
-  text-decoration-color: currentColor;
-  text-decoration-color: color-mix(in srgb, var(--passage-severity) 58%, var(--ink));
-  text-decoration-thickness: max(2px, .125em);
-  text-underline-offset: .24em;
-}
+.passage-pill.uncertain-passage { border-style: dashed; border-inline-start-style: solid; }
 .passage-text-control { cursor: pointer; -webkit-user-select: text; user-select: text; }
-.uncertain-passage .passage-text-control,
-.post-copy .uncertain-passage .highlighted-link { text-decoration-style: dashed; }
-.passage-pill:is(:focus-within, :active) { background-color: var(--marker); box-shadow: none; }
+/* Extend a single text action to the pill edges. Embedded links keep their own hit areas. */
+.passage-pill:has(> .passage-highlight:only-child) { padding: 0; }
+.passage-highlight:only-child .passage-text-control {
+  display: block;
+  padding: var(--pill-padding);
+  border-radius: 1em;
+}
+.post-copy .passage-pill .highlighted-link { text-decoration: underline; text-underline-offset: .16em; }
+.passage-pill:is(:focus-within, :active) { --tint: 29%; --glow: calc(12% + var(--passage-intensity) * 52%); }
 @media (hover: hover) {
-  .passage-pill:hover { background-color: var(--marker); box-shadow: none; }
+  .passage-pill:hover { --tint: 29%; --glow: calc(12% + var(--passage-intensity) * 52%); }
 }
 .passage-text-control:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .post-copy .passage-link-control{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;min-width:28px;min-height:28px;padding:3px;color:var(--link)}
@@ -108,6 +117,5 @@
   .post-copy .passage-link-control { min-width: 44px; min-height: 44px; }
 }
 @media (forced-colors: active) {
-  .passage-pill { border-color: ButtonText; }
-  .passage-text-control { text-decoration-color: ButtonText; }
+  .passage-pill { border-color: ButtonText; box-shadow: none; }
 }
