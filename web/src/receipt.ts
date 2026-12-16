@@ -4,7 +4,7 @@ import { publicExplanation, reportedScope, reportSentences } from './claimResear
 import { showImageTranscripts } from './readerFeatures';
 import { reviewHash } from './readerLinks';
 import { numberedImages } from './reviewImages';
-import { completedReview, displayHarm, factBrief, factualityRating, reviewReading } from './reviewStatus';
+import { completedReview, displayHarm, factBrief, factualityRating, factualityRisk, reviewReading } from './reviewStatus';
 import { cleanText, safeUrl } from './text';
 import { severityLabel, severityPalette } from './severity';
 import { rankingCategoryNames, type Post, type Review, type Source } from './types';
@@ -29,7 +29,6 @@ export interface ReceiptOptions {
   parent?: Post | null;
   rank?: number;
   ranking?: 'untruthful' | 'harmful' | 'commenters';
-  factualityPoints?: number;
 }
 type Row = {line: string; font: string; color: string; x: number; y: number};
 type Fill = {x: number; y: number; w: number; h: number; color: string};
@@ -303,7 +302,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const right = width - padding;
   const evidenceGap = saved?.harm_composition?.evidence_status === 'gaps';
   if (harm) {
-    const harmLabel = reading?.scoreState === 'limited' && !saved?.harm_composition?.claim_risks?.length ? 'Recorded harm' : 'Harm score';
+    const harmLabel = 'Harm';
     const score = `${harm.score}/100 · ${severityLabel[harm.level]}`;
     const scoreFont = `700 35px ${sans}`;
     const scoreX = right - measure(score, scoreFont);
@@ -319,11 +318,11 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   }
   let y = 88;
   let ratingLabel = '';
+  const risk = factualityRisk(saved);
+  const riskLabel = risk == null ? '' : `Factuality risk ${risk}/60`;
   if (fact) {
-    const rating = factualityRating(post, fact, options.ranking === 'untruthful', saved);
-    const label = options.ranking === 'untruthful' && rating.label === 'Sorta true' ? 'Mixed evidence'
-      : rating.label === 'no' ? 'Disputed' : rating.label;
-    ratingLabel = `Factuality: ${label}`;
+    const rating = factualityRating(post, fact, saved);
+    ratingLabel = riskLabel ? `${riskLabel} · ${rating.label}` : `Factuality: ${rating.label}`;
     y = block(ratingLabel, metaFont, ink, padding, y, contentWidth, Infinity, 32);
   }
   if (reading && reading.scoreState !== 'assessed') {
@@ -337,10 +336,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   let rankLabel = '';
   if (options.rank !== undefined) {
     const category = options.ranking ? ` · ${rankingCategoryNames[options.ranking]}` : '';
-    const risk = options.factualityPoints ?? saved?.harm_composition?.factuality_risk;
-    const metric = options.ranking === 'untruthful' && risk != null ? `Factuality risk ${risk}/60` :
-      saved?.harm ? `${kind === 'comment' ? 'Reply harm' : 'Harm'} ${saved.harm.score}/100` : '';
-    rankLabel = [`Hall of Claims${category} · #${options.rank}`, metric].filter(Boolean).join(' · ');
+    rankLabel = `Hall of Claims${category} · #${options.rank}`;
     y = block(rankLabel, labelFont, linkColor, padding, y, contentWidth, Infinity, 34) + 4;
   }
   const handle = post.account.acct || post.account.username;
@@ -484,7 +480,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
 
   const name = `truthsorta-${post.id}`;
   together.push([notesStart, y + 26]);
-  const rank = rankLabel || (harm ? `Harm ${harm.score}/100 · ${severityLabel[harm.level]}` : '');
+  const rank = [rankLabel, harm && `Harm ${harm.score}/100 · ${severityLabel[harm.level]}`].filter(Boolean).join(' · ');
   const files = await renderPages(ctx, rows, fills, y + 26, together, credits, name, author,
     {verdict: ratingLabel, correction, limitation, source: primarySource, rank, url: reviewUrl, evidenceStart: notesStart, evidenceEnd: notesEnd});
   try {

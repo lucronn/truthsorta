@@ -105,7 +105,7 @@ export interface FactualityRating {
   isTally?: boolean;
 }
 
-export function cardVerdict(fact: FactReview, pravda = false): FactualityRating {
+export function cardVerdict(fact: FactReview): FactualityRating {
   const research = new Map(fact.claim_research?.map(check => [check.claim_index, check]));
   const single = fact.claims.length === 1 ? fact.claims[0] : undefined;
   if (single && !hasConclusionEvidence(fact, 0)) return {label: articleVerdict(fact, 0), verdict: 'unverifiable'};
@@ -115,7 +115,7 @@ export function cardVerdict(fact: FactReview, pravda = false): FactualityRating 
   if (disputed) {
     const precise = check?.rebuttal?.status === 'disputed_context' ||
       (single?.verdict === 'disputed' && check?.status === 'concluded' && !check.rebuttal);
-    return {verdict: 'disputed', label: precise ? researchedVerdict('disputed', check) : pravda ? 'no' : labels.disputed};
+    return {verdict: 'disputed', label: precise ? researchedVerdict('disputed', check) : labels.disputed};
   }
 
   const label = factVerdict(fact);

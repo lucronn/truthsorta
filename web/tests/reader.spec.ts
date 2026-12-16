@@ -581,7 +581,8 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   const post = page.getByTestId('post-card').first();
   const meter = post.getByTestId('harm-meter');
   await expect(meter).toHaveAttribute('aria-label', /Combined harm, High harm, 63 out of 100/);
-  await expect(meter.locator('.rank-score-value')).toHaveText('63/100 · High harm');
+  await expect(meter).toHaveText('63/100 High harm');
+  await expect(post.locator('.rank-factuality-risk')).toHaveText('30/60');
   await expect(page.getByTestId('post-card').nth(1).getByTestId('harm-meter')).toContainText('63');
   if (info.project.name === 'desktop') {
     await meter.hover();
@@ -597,6 +598,7 @@ test('factuality changes post, image and comment meters with a cited breakdown',
   if (info.project.name === 'mobile') await meter.tap(); else await meter.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.article-harm')).toContainText('63/100');
+  await expect(dialog.locator('.article-risk')).toHaveText('30/60 · Factuality risk');
   await expect(dialog.locator('.score-formula')).toBeHidden();
   await dialog.getByText('Review details', {exact: true}).click();
   await dialog.getByText('Score calculation', {exact: true}).click();

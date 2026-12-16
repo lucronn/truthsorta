@@ -60,7 +60,7 @@
   overflow: hidden;
   margin: .25rem 0 0;
 }
-.passage-preview .text-button, .whole-review { min-height: 44px; font-size: var(--text-small); }
+.whole-review { min-height: 44px; font-size: var(--text-small); }
 .passage-attribution { margin: .3rem 0; font-size: .8125rem; color: var(--muted); }
 .selected-passage { margin: 0 0 1rem; padding: .65rem .85rem; background: var(--soft); font-size: 1rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .passage-context, .passage-shading { font-size: var(--text-small); color: var(--muted); margin: 8px 0 16px; }

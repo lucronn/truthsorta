@@ -96,44 +96,41 @@
 .capture-card :is(a, button, summary, [role="button"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .card-ratings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 44px;
   align-items: center;
+  width: min(100%, 17rem);
   min-width: 0;
-  max-width: 100%;
   line-height: var(--leading-label);
 }
-.rank-score-group { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.rank-score-group .score-limit-help { flex: none; }
-.rank-score {
+.card-score {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
-  padding: 0;
+  padding: 0 .25rem;
   min-height: 44px;
-  text-align: start;
   color: var(--muted);
   font-size: var(--text-meta);
   font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-
-.rank-score:hover { background: var(--hover); }
-.rank-score:active { background: var(--selected); }
-.rank-score:hover .rank-score-value { text-decoration: underline; }
-.rank-score-value { font-variant-numeric: tabular-nums; }
-.rank-score-value strong { font-size: 1.375rem; letter-spacing: -.03em; line-height: 1.2; }
-.rank-score-value small, .rank-factuality-risk small { margin-inline-start: 2px; font-size: var(--text-meta); font-weight: 500; }
-.card-ratings .card-fact-trigger { min-width: 0; max-width: 100%; min-height: 44px; padding: 0; text-align: start; }
-.capture-card .card-ratings .fact-badge { display: inline; white-space: normal; color: var(--muted); font-size: var(--text-small); line-height: var(--leading-label); }
-.card-fact-trigger .fact-badge svg { margin-inline-end: .35rem; vertical-align: -.07em; }
-.card-fact-trigger:hover { text-decoration: underline; }
-.rank-factuality-risk {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px;
-  min-height: 44px; padding: 0; align-content: center; color: var(--ink);
-  font-size: var(--text-meta); font-weight: 600;
+.card-score + .card-score { border-inline-start: 1px solid var(--line); }
+.card-score:hover { background: var(--hover); }
+.card-score:active { background: var(--selected); }
+.card-score :is(.rank-score-value, .rank-factuality-risk) {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
 }
-.rank-factuality-risk:hover, .rank-factuality-risk:focus-visible { text-decoration: underline; }
-.rank-factuality-risk strong { font-size: 1.375rem; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.2; }
-.ranked-by-factuality .rank-score-value strong { font-size: var(--text-title); }
+.card-score strong { font-size: 1.25rem; letter-spacing: -.025em; }
+.card-score small { margin-inline-start: 2px; font-size: var(--text-meta); font-weight: 500; }
+.card-score .score-caption { color: var(--muted); font-weight: 500; }
+.card-ratings .card-score .fact-badge { display: inline; white-space: normal; color: var(--muted); font: inherit; }
 
 .rank-teaching {
   display: grid;
@@ -187,7 +184,24 @@
 .capture-card .text-button { color: var(--link); }
 .capture-card .rank-card-footer .text-button,
 .card-secondary-links a { min-height: 44px; font-size: var(--text-small); }
-.capture-card .rank-card-footer .card-review-action { font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.review-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  line-height: var(--leading-label);
+  border-radius: 8px;
+}
+.review-action > span {
+  padding: .4375rem .75rem;
+  border-radius: inherit;
+  background: var(--selected);
+  color: var(--link);
+}
+.review-action:is(:hover, :focus-visible) > span { box-shadow: inset 0 0 0 1px var(--primary); }
+.review-action:active > span { color: var(--on-brand); background: var(--primary); }
 .capture-card .rank-card-footer svg { flex-shrink: 0; }
 .capture-card .rank-card-footer .receipt-action { margin: 0; color: var(--muted); font-weight: 500; justify-content: center; min-width: 44px; }
 .capture-card .rank-card-footer .post-actions button { width: auto; flex: none; white-space: nowrap; }
@@ -199,8 +213,8 @@
 .card-secondary-links a:hover, .card-secondary-links .text-button:hover { text-decoration: underline; }
 .capture-card .receipt-error { flex-basis: 100%; color: var(--muted); }
 
-.rank-comment-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
-.rank-comment-header .ranked-author { flex: 1 1 16rem; min-width: 0; gap: 12px; }
+.rank-comment-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .625rem 1rem; }
+.rank-comment-header .ranked-author { flex: 1 1 15rem; min-width: 0; gap: 12px; }
 .rank-comment-header .ranked-author .rank-author-meta { flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .rank-comment-header .ranked-author time { margin-left: 0; white-space: normal; }
 .rank-comment-copy { max-inline-size: 74ch; }
@@ -220,41 +234,49 @@
 }
 .rank-card-footer + .rank-teaching { margin-top: -4px; }
 
-@container card (max-width: 31rem) {
-  .rank-comment-header { gap: 4px; }
+@container card (max-width: 33rem) {
   .rank-comment-header .ranked-author { flex-basis: 100%; }
-  .rank-comment-header .card-ratings { gap: 0 16px; margin-bottom: -8px; }
+  /* Balance the space reserved for the optional info button across every row. */
+  .rank-comment-header .card-ratings { width: 100%; padding-inline-start: 44px; }
   .community-rating-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
   .community-rating-options { width: 100%; }
   .capture-card .rank-card-footer { column-gap: 12px; }
   .capture-card .post-actions + .card-more-actions { margin-inline-start: -8px; }
 }
-@container card (max-width: 27rem) {
+@container card (max-width: 28.5rem) {
   .rank-card-footer .receipt-action span { display: none; }
   .rank-card-footer .receipt-action svg { width: 18px; height: 18px; }
   .rank-comment-header .ranked-author { gap: 10px; }
-  .ranked-by-factuality .rank-factuality-risk { gap: 4px; }
-  .ranked-by-factuality .rank-factuality-risk strong { font-size: var(--text-page); }
-  .ranked-by-factuality .rank-score-value strong { font-size: var(--text-body); }
 }
-@container card (max-width: 21rem) {
+@container card (max-width: 23.5rem) {
   .capture-card .rank-card-footer { column-gap: 0; }
   .capture-card .post-actions + .card-more-actions { margin-inline-start: 0; }
   .capture-card .rank-card-footer .text-button { font-size: var(--text-meta); }
   .capture-card .rank-card-footer .post-actions { gap: 0; }
+  .rank-card-footer .review-action > span { padding-inline: .5rem; letter-spacing: -.015em; }
+}
+@container card (max-width: 21rem) {
   .capture-card .rank-card-footer:has(.post-actions) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
-    margin-inline-end: -8px;
+    margin-inline-end: -12px;
   }
-  .rank-card-footer .card-review-action { text-align: start; letter-spacing: -.015em; }
+  .rank-card-footer .review-action > span { padding-inline: .375rem; }
+  .rank-card-footer .post-actions .comment-count { display: none; }
   .rank-card-footer :is(.card-secondary-links, .receipt-error) { grid-column: 1 / -1; }
   .community-rating-options { gap: 6px; }
 }
-@container card (max-width: 17rem) {
+@container card (width < 18rem) {
   .community-rating-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .capture-card .rank-card-footer .card-review-action { flex-basis: 100%; grid-column: 1 / -1; }
+  .rank-comment-header .card-ratings { padding-inline-start: 0; }
+  .capture-card .rank-card-footer:has(.post-actions) .card-review-action { grid-column: 1 / -1; }
   .capture-card .rank-card-footer:has(.post-actions) { grid-template-columns: 1fr auto auto; }
+}
+@container card (max-width: 14rem) {
+  .rank-comment-header .card-ratings { grid-template-columns: minmax(0, 1fr) auto; row-gap: .375rem; }
+  .card-score { grid-column: 1; flex-direction: row; flex-wrap: wrap; gap: .125rem .5rem; justify-content: start; padding: 0; text-align: start; }
+  .card-score + .card-score { border: 0; }
+  .card-ratings .score-limit-help { grid-row: 1; grid-column: 2; }
 }
 @container rankings (max-width: 30rem) {
   .rank-badge-key { grid-template-columns: 1fr; }
