@@ -176,6 +176,46 @@ test('a bookmarked review picks up the context decision even before a new gradin
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('truth-reader-bookmarks')!)['720'].review.fact_check.context_claim_indices)).toEqual([0]);
 });
 
+test('a bookmark refreshes its scripture judgement independently of the saved harm grade', async ({page}) => {
+  const item = {...posts[0], id: '721', content_text: 'Protect the residents. The mayor is responsible for any and all harm.'};
+  const saved = review(item.content_text);
+  saved.harm_composition!.graded_at = '2026-12-01T00:00:00Z';
+  saved.christlike = {verdict: 'aligns', rubric_version: 'christian-alignment-v7', signals: [
+    {trait: 'care_for_vulnerable', behavior: 'Protecting others', direction: 'supports', source: 'text',
+      excerpt: 'Protect the residents.', application: 'The writer calls for residents’ safety.',
+      scripture: {reference: 'Philippians 2:4', teaching: 'Look to others’ interests.', url: 'https://ebible.org/eng-web/PHP02.htm#V4'}},
+  ]};
+  const current = structuredClone(saved);
+  current.harm_composition!.graded_at = null;
+  current.christlike = {verdict: 'mixed', rubric_version: 'christian-alignment-v8', signals: [
+    ...saved.christlike.signals,
+    {trait: 'truthful_speech', behavior: 'Assigning blame', direction: 'clashes', source: 'text', primary: true,
+      excerpt: 'The mayor is responsible for any and all harm.', application: 'The writer assigns blame in advance.',
+      scripture: {reference: 'John 7:24', teaching: 'Judge fairly.', url: 'https://ebible.org/eng-web/JHN07.htm#V24'}},
+  ]};
+  const stats = await mockAPI(page);
+  await page.route('**/api/editorial/posts/721', route => route.fulfill({json: {item, review: current}}));
+  await page.addInitScript(row => {
+    if (!localStorage.getItem('truth-reader-bookmarks')) localStorage.setItem('truth-reader-bookmarks', JSON.stringify({'721': row}));
+  }, {item, review: saved});
+  await page.goto('/#saved');
+  const card = page.locator('#post-721');
+  await expect(card.locator('.bible-judgement')).toHaveText('MIXED');
+  await expect(card.getByTestId('ranked-teaching')).toContainText('John 7:24');
+  const bookmark = () => page.evaluate(() => JSON.parse(localStorage.getItem('truth-reader-bookmarks')!)['721']);
+  const updated = {...saved, christlike: current.christlike};
+  await expect.poll(bookmark).toEqual({item, review: updated});
+
+  // A stale archive replica can still supply fresh engagement counts.
+  const latestItem = {...item, replies_count: 1700};
+  const stale = {...current, christlike: saved.christlike};
+  await page.route('**/api/editorial/posts/721', route => route.fulfill({json: {item: latestItem, review: stale}}));
+  await page.reload();
+  await expect.poll(bookmark).toEqual({item: latestItem, review: updated});
+  await expect(card.locator('.bible-judgement')).toHaveText('MIXED');
+  expect(stats.freshCalls).toBe(0);
+});
+
 test('a saved maximum is replaced by the current grade for the same evidence', async ({page}) => {
   const current = review(posts[0].content_text);
   current.harm_composition!.policy_version = 'impact-v6';
