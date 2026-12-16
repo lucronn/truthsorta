@@ -260,6 +260,8 @@
 .recap-examples header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .recap-examples h2 { font-size: var(--text-title); overflow-wrap: anywhere; }
 .recap-examples h2 small { font-size: var(--text-meta); font-weight: 500; color: var(--muted); }
+.recap-examples > p { margin-top: 10px; font-size: var(--text-small); color: var(--muted); line-height: var(--leading-body); }
+.recap-examples small strong { font-variant-numeric: tabular-nums; }
 .recap-examples ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .recap-examples li + li { border-top: 1px solid var(--line); }
 .recap-examples a { display: grid; gap: 4px; min-height: 44px; padding-block: 12px; overflow-wrap: anywhere; color: var(--link); line-height: var(--leading-body); }

@@ -1,5 +1,5 @@
 import { savedClaimQuote, screenshotAttribution, screenshotClaimQuote } from './claimQuote';
-import { articleVerdict, briefFinding, citedSources, claimExplanation, claimRiskLabel, hasConclusionEvidence, reportedScope } from './claimResearch';
+import { articleVerdict, briefFinding, citedSources, claimExplanation, claimRisk, claimRiskText, hasConclusionEvidence, reportedScope } from './claimResearch';
 import { ContextualRebuttal } from './ContextualRebuttal';
 import { categoryName, type Passage } from './passageAnnotations';
 import { showImageTranscripts } from './readerFeatures';
@@ -8,7 +8,7 @@ import { SearchDetails } from './SearchDetails';
 import { numberedImages } from './reviewImages';
 import { factualityColor } from './severity';
 import { cleanText } from './text';
-import type { FactReview, HarmFinding, Post, Review } from './types';
+import type { ClaimRisk, FactReview, HarmFinding, Post, Review } from './types';
 
 function normalized(text: string) {
   return text.normalize('NFC').replaceAll('’', "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().replace(/\.$/, '');
@@ -39,12 +39,12 @@ function ClaimPassage({claim, item, wording, foldLongQuote}: {claim: string; ite
   </div>;
 }
 
-function sourcedReport(fact: FactReview, index: number, item: Post) {
+function sourcedReport(fact: FactReview, index: number, item: Post, risk?: ClaimRisk) {
   const claim = fact.claims[index];
   const research = fact.claim_research?.find(check => check.claim_index === index);
   if (!hasConclusionEvidence(fact, index)) return research?.status === 'inconclusive'
     ? 'The records reviewed did not settle this claim.' : 'No supporting source was cited.';
-  const text = claimExplanation(claim, research);
+  const text = claimExplanation(claim, research, risk);
   const prefix = /^Independent reporting (?:says|reports)(?: that)?\s+/i;
   if (!prefix.test(text)) return text;
   const quotes = fact.evidence_quotes?.filter(quote => quote.claim_index === index && quote.quote.trim()) ?? [];
@@ -70,13 +70,14 @@ export function ReviewedClaim({item, fact, review, index, passage, wording, cont
 }) {
   const claim = fact.claims[index];
   const research = fact.claim_research?.find(check => check.claim_index === index);
-  const points = review.harm_composition?.contributions?.find(c => c.claim_index === index)?.base_points;
-  let explanation = briefFinding(sourcedReport(fact, index, item));
+  const risk = claimRisk(review, index);
+  const points = risk?.points ?? review.harm_composition?.contributions?.find(c => c.claim_index === index)?.base_points;
+  let explanation = briefFinding(sourcedReport(fact, index, item, risk));
   const qualification = reportedScope(fact, index)?.qualification;
   if (qualification && !explanation.includes(qualification)) explanation = [explanation, qualification].filter(Boolean).join(' ');
   const verdict = showVerdict && <span className={'claim-verdict verdict-' + claim.verdict}
     style={{color: factualityColor(hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable', points)}}>
-    {claimRiskLabel(review, index, false) ?? articleVerdict(fact, index)}
+    {risk ? claimRiskText(risk) : articleVerdict(fact, index)}
   </span>;
   const scope = (sharedQuote || passage && passage.claims.length > 1) &&
     normalized(claim.claim) !== normalized(passage?.text || wording?.quote.text || '');
@@ -105,11 +106,11 @@ export function ClaimNotes({fact, review, index, item, passage, wording, sharedQ
   const source = passage?.text ?? wording?.quote.text;
   const paraphrase = !sharedQuote && source && normalized(source) !== normalized(claim.claim) && !(passage && passage.claims.length > 1);
   const research = fact.claim_research?.find(check => check.claim_index === index);
-  const report = sourcedReport(fact, index, item);
+  const risk = claimRisk(review, index);
+  const report = sourcedReport(fact, index, item, risk);
   const longer = briefFinding(report) !== report;
-  const risk = claimRiskLabel(review, index);
-  if (!paraphrase && !longer && !risk && !research?.query && !research?.scope) return null;
-  const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), risk && articleVerdict(fact, index), risk].filter(Boolean).join(' · ');
+  if (!paraphrase && !longer && !research?.query && !research?.scope) return null;
+  const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), risk && research && articleVerdict(fact, index)].filter(Boolean).join(' · ');
   return <div className="article-claim-notes">
     {heading && <h4>{heading}</h4>}
     {paraphrase && <div className="reviewed-assertion"><strong>Paraphrase.</strong> {claim.claim}</div>}

@@ -59,6 +59,7 @@ export const rankingCategoryNames: Record<RankingContext['category'], string> = 
 
 export interface ArchiveCallback { post_id: string; posted_at: string; relation: 'repeated_claim' | 'opposing_verdicts' | 'opposing_assertions' | 'related_claim'; claim_excerpt?: string | null }
 export interface ExamplePost { posted_at: string; excerpt: string; reviewed: boolean }
+export interface ClaimExample { claim: string; claim_index: number; points: number | null }
 export interface PatternCount { label: string; count: number; post_count?: number | null; example_ids?: string[] }
 export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[]; samples?: Record<string, string[]> }
 export interface WordUsage { text_posts: number; terms: PatternCount[]; example_ids?: string[] }
@@ -70,6 +71,11 @@ export interface ArchiveStats {
   harm_levels: Record<Level, number>;
   posts_with_claims: number;
   posts_with_disputed_claims: number;
+  posts_with_flagged_claims?: number;
+  posts_with_unsupported_claims?: number;
+  editorial_lie_claims?: number;
+  scored_unsupported_claims?: number;
+  claim_examples?: Record<string, Record<string, ClaimExample>>;
   claim_verdicts: Record<'supported' | 'mixed' | 'disputed' | 'unverifiable', number>;
   oldest_post: string | null;
   newest_post: string | null;

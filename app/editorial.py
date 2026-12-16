@@ -85,6 +85,12 @@ class WordUsage(BaseModel):
 ClaimOutcome = Literal["supported", "mixed", "disputed", "unverifiable"]
 
 
+class ClaimExample(BaseModel):
+    claim: str
+    claim_index: int
+    points: int | None
+
+
 class ArchiveStats(BaseModel):
     observed_posts: int = 0
     reviewed_posts: int = 0
@@ -93,8 +99,13 @@ class ArchiveStats(BaseModel):
     harm_levels: dict[HarmLevelName, int] = Field(default_factory=lambda: dict.fromkeys(HARM_ORDINAL, 0))
     posts_with_claims: int = 0
     posts_with_disputed_claims: int = 0
+    posts_with_flagged_claims: int = 0
+    posts_with_unsupported_claims: int = 0
+    editorial_lie_claims: int = 0
+    scored_unsupported_claims: int = 0
     claim_verdicts: dict[ClaimOutcome, int] = Field(
         default_factory=lambda: dict.fromkeys(("supported", "mixed", "disputed", "unverifiable"), 0))
+    claim_examples: dict[str, dict[str, ClaimExample]] = Field(default_factory=dict)
     oldest_post: datetime | None = None
     newest_post: datetime | None = None
     samples: dict[str, list[str]] = Field(default_factory=dict)
@@ -325,6 +336,48 @@ def _add_example(examples: list[str], post_id: str) -> None:
         examples.append(post_id)
 
 
+def _count_post_claims(archive: ArchiveStats, post_id: str, review: ItemReview, body: ReviewRequest) -> None:
+    fact = review.fact_check
+    composition = review.harm_composition
+    risks = {r.claim_index: r for r in composition.claim_risks} if composition else {}
+    sourced = fact.sources_checked and fact.verification_method == "web_sources"
+    outcomes = set()
+    for index in sorted(post_claim_indices(body, fact)):
+        claim = fact.claims[index]
+        if claim.verdict != "unverifiable" and not (sourced and claim.source_urls):
+            continue
+        archive.claim_verdicts[claim.verdict] += 1
+        outcomes.add(claim.verdict)
+        if claim.verdict != "unverifiable":
+            continue
+
+        # Editorial labels subdivide the same evidence verdict, including repeated assertions.
+        risk = risks.get(index)
+        is_lie = risk is not None and risk.editorial_label == "lie"
+        archive.editorial_lie_claims += is_lie
+        archive.scored_unsupported_claims += risk is not None and risk.points > 0
+        group = "editorial_lie" if is_lie else "unsupported"
+        sample = archive.samples.setdefault(group, [])
+        _add_example(sample, post_id)
+        if post_id in sample:
+            examples = archive.claim_examples.setdefault(group, {})
+            points = risk.points if risk else None
+            if post_id not in examples or (points or 0) > (examples[post_id].points or 0):
+                examples[post_id] = ClaimExample(claim=claim.claim, claim_index=index, points=points)
+
+    if not outcomes:
+        return
+    archive.posts_with_claims += 1
+    archive.posts_with_disputed_claims += "disputed" in outcomes
+    archive.posts_with_unsupported_claims += "unverifiable" in outcomes
+    _add_example(archive.samples.setdefault("claims", []), post_id)
+    if outcomes - {"supported"}:
+        archive.posts_with_flagged_claims += 1
+        _add_example(archive.samples.setdefault("flagged", []), post_id)
+    for outcome in outcomes:
+        _add_example(archive.samples.setdefault(outcome, []), post_id)
+
+
 class PatternCounts:
     def __init__(self):
         self.mentions = Counter()
@@ -450,18 +503,7 @@ def saved_editorial(store: ReviewRegistry | None = None) -> Editorial:
             _add_example(archive.samples.setdefault("scored", []), item.id)
             _add_example(archive.samples.setdefault(level, []), item.id)
         if review.has_post_claim:
-            fact = review.fact_check
-            outcomes = [fact.claims[i].verdict for i in post_claim_indices(body, fact)
-                        if fact.claims[i].verdict == "unverifiable" or
-                        (fact.sources_checked and fact.verification_method == "web_sources" and fact.claims[i].source_urls)]
-            archive.posts_with_claims += bool(outcomes)
-            archive.posts_with_disputed_claims += "disputed" in outcomes
-            if outcomes:
-                _add_example(archive.samples.setdefault("claims", []), item.id)
-            for outcome in outcomes:
-                archive.claim_verdicts[outcome] += 1
-            for outcome in set(outcomes):
-                _add_example(archive.samples.setdefault(outcome, []), item.id)
+            _count_post_claims(archive, item.id, review, body)
 
     archive.scored_posts = len(archive_scores)
     if archive_scores:

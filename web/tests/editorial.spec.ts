@@ -96,6 +96,47 @@ test('recap leads with the observation cutoff and opens the posts contributing t
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
 });
 
+test('archive separates editorial labels, counts affected posts once and opens the selected claim first', async ({page}) => {
+  await mockAPI(page);
+  const claim = 'The project opened on Friday.';
+  const item = {...posts[0], id: '811', content_text: 'The budget was approved. Work began in March. ' + claim};
+  const result = review(item.content_text);
+  const fact = result.fact_check!;
+  fact.claims = [fact.claims[0], {...fact.claims[0], claim: 'Work began in March.'},
+    {claim, verdict: 'unverifiable', source_urls: [], explanation: 'The records provide no opening date.'}];
+  result.harm_composition!.claim_risks = [{claim_index: 2, points: 10, editorial_label: 'unsupported'}];
+  const stats: ArchiveStats = {...archiveStats, posts_with_flagged_claims: 12, posts_with_unsupported_claims: 2,
+    editorial_lie_claims: 1, scored_unsupported_claims: 2,
+    samples: {unsupported: [item.id], editorial_lie: [old.id]},
+    claim_examples: {unsupported: {[item.id]: {claim, claim_index: 2, points: 10}},
+      editorial_lie: {[old.id]: {claim: 'The tax vote was unanimous.', claim_index: 1, points: 20}}}};
+  const examples = {[item.id]: {reviewed: true, excerpt: 'Unrelated caption', posted_at: item.created_at},
+    [old.id]: {reviewed: true, excerpt: '', posted_at: old.created_at}};
+  await page.route('**/api/editorial', route => route.fulfill({json: {...editorial, archive_stats: stats, examples}}));
+  await page.route('**/api/editorial/posts/' + item.id, route => route.fulfill({json: {item, review: result}}));
+  await page.goto('/#weekly-recap');
+  const claims = page.getByRole('region', {name: 'Factual claims'});
+  await expect(claims).toContainText('28 assessed claims');
+  await expect(claims).toContainText('12 of 18 posts with claims (66.7%)');
+  const rows = claims.getByRole('listitem');
+  await expect(rows.locator('strong')).toHaveText(['12', '5', '9', '1', '1']);
+  const dialog = page.getByRole('dialog');
+  await claims.getByRole('button', {name: /Lie \(editorial\)/}).click();
+  await expect(dialog.getByRole('link')).toContainText('20/30 risk');
+  await page.keyboard.press('Escape');
+  await claims.getByRole('button', {name: /Unsupported/}).click();
+  await expect(dialog.getByRole('link')).toContainText(claim);
+  await expect(dialog.getByRole('link')).toContainText('10/30 risk');
+  await expect(dialog).not.toContainText('Unrelated caption');
+  await dialog.getByRole('link').click();
+  await expect(page).toHaveURL(/#post-811\?review=overview&claim=3$/);
+  const first = dialog.locator('#review-facts .claim').first();
+  await expect(first).toHaveAccessibleName('Claim 3');
+  await expect(first).toContainText('Unsupported · 10/30 risk');
+  await expect(first).toContainText('The records provide no opening date.');
+  await expect(first).not.toContainText('Awaiting source verification');
+});
+
 test('archive overview distinguishes dated posts, scored posts and assessed claims', async ({page, isMobile}, info) => {
   await mockAPI(page);
   await page.route('**/api/editorial', route => route.fulfill({json: {...editorial, archive_stats: archiveStats}}));

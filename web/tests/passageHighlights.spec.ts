@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { enableReaderFeatures, mockAPI, posts, review } from './fixtures';
-import type { FactReview, HarmFinding, Rankings } from '../src/types';
+import type { FactReview, HarmComposition, HarmFinding, Rankings } from '../src/types';
 
 const source = 'https://sources.example/bridge';
 const bridge = 'The bridge cost 12 million.';
@@ -11,7 +11,7 @@ const possible = 'Those invaders are replacing us.';
 const original = `[LAYOUT FIXTURE] ${bridge} ${insult}\n\n${unresolved} ${overlap} ${possible}`;
 const finding = (excerpt: string, category: string, status: 'identified' | 'possible' = 'identified'): HarmFinding => ({excerpt, category, status, evidence_from: 'text', target: 'Fictional fixture target', explanation: `Finding for this passage: ${category}.`, confidence: 'medium', source_urls: [`https://sources.example/${category}`], claim_indices: [], intent_evidence: null, campaign_scope: null});
 
-async function setupRanking(page: Page, text = original, adjust?: (fact: FactReview) => void) {
+async function setupRanking(page: Page, text = original, adjust?: (fact: FactReview, composition: HarmComposition) => void) {
   const stats = await mockAPI(page);
   const item = {...posts[0], content_text: text};
   const result = review(text, 0, 'mixed');
@@ -27,7 +27,7 @@ async function setupRanking(page: Page, text = original, adjust?: (fact: FactRev
   fact.content_harm.level = 'high';
   fact.content_harm.findings = [finding(insult,'harassment'), finding(overlap,'dehumanization'), finding(possible,'dog_whistle','possible')];
   fact.sources = [{url:source,title:'Bridge cost record'}, {url:'https://sources.example/harassment',title:'Abuse context'}, {url:'https://sources.example/dehumanization',title:'Dehumanization context'}];
-  adjust?.(fact);
+  adjust?.(fact, result.harm_composition!);
   const row = {rank:1, item, parent:null, review:result, factuality_points:30,disputed_claims:2,mixed_claims:0,unverified_claims:1,harmful_comments:1,avatar_available:false};
   const data: Rankings = {untruthful_posts:[row],harmful_posts:[row],commenters:[{...row,item:{...item,id:'800',account:{acct:'fixture_commenter',display_name:'Fixture commenter'}},parent:posts[0]}],
     coverage:{posts_observed:1,posts_reviewed:1,comments_observed:1,comments_reviewed:1,excluded_reviews:0,harmful_commenters:1,oldest_post:null,newest_post:null},
@@ -340,6 +340,28 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   await page.mouse.click(1,1);
   await expect(dialog).toHaveCount(0); await expect(firstControl).toBeFocused();
   expect(stats.feedCalls).toBe(0); expect(stats.reviews).toHaveLength(0); expect(stats.batchCalls).toBe(0);
+});
+
+test('an overlapping harm finding keeps the unsupported claim grade and its evidence visible', async ({page}, info) => {
+  const report = 'The audit identifies no recipient of the funds.';
+  await setupRanking(page, original, (fact, composition) => {
+    fact.claims[1].explanation = report;
+    fact.content_harm.findings.push(finding(unresolved, 'harassment'));
+    composition.claim_risks = [{claim_index: 1, editorial_label: 'unsupported', points: 8}];
+  });
+  const button = page.getByTestId('ranked-card').getByTestId('passage-highlight').filter({hasText: unresolved}).getByRole('button');
+  await expect(button).toHaveAccessibleName(/harassment · Unsupported · 8\/30 risk/);
+  if (info.project.name === 'desktop') {
+    await button.hover();
+    const preview = page.getByRole('complementary', {name: 'Passage preview'});
+    await expect(preview).toContainText('Unsupported · 8/30 risk');
+    await expect(preview).toContainText(report);
+    await preview.getByRole('button', {name: 'Review & sources'}).click();
+  } else await button.tap();
+  const dialog = page.getByRole('dialog', {name: 'Review & sources'});
+  await expect(dialog.locator('.passage-claim')).toContainText('Unsupported · 8/30 risk');
+  await expect(dialog.locator('.passage-claim')).toContainText(report);
+  await expect(dialog.locator('.passage-finding')).toContainText('harassment');
 });
 
 test('uncertain and overlapping passages keep distinct labels, colors, sources and severity basis', async ({page}, info) => {
