@@ -60,9 +60,9 @@ async function expectFlatCard(card: Locator) {
   const divider = await colors(notes, 'border-top-color');
   expect(divider.foreground, 'visible divider above the review notes').not.toEqual(divider.background);
 
-  const action = notes.locator('.card-review-action');
+  const action = card.locator('.rank-comment-header .card-review-action');
   const label = action.locator(':scope > span');
-  await expect(label).toHaveText('Review & sources');
+  await expect(action).toHaveAccessibleName('Review & sources');
   await expect(action).toHaveCSS('text-decoration-line', 'none');
   await expect(label).toHaveCSS('text-decoration-line', 'none');
   const hitArea = (await action.boundingBox())!;
@@ -74,20 +74,35 @@ async function expectFlatCard(card: Locator) {
   for (const caption of await card.locator('.score-caption').all()) await expectContrast(caption);
 }
 
-test('narrow feeds keep reading and sharing actions on one line as labels collapse', async ({page}) => {
-  await mockAPI(page, {verdict: 'disputed'});
-  await page.setViewportSize({width: 320, height: 740});
+test('the card header holds the review actions and verdict above a two-line passage', async ({page}) => {
+  const saved = review(posts[0].content_text, 0, 'disputed');
+  saved.christlike = {verdict: 'in_tension', rubric_version: 'fixture', signals: [{
+    trait: 'truthful_speech', behavior: 'Personal insult', direction: 'clashes', source: 'text',
+    excerpt: 'Test excerpt', application: 'Test application',
+    scripture: {reference: 'Ephesians 4:29', teaching: 'Constructive speech', url: 'https://ebible.org/eng-web/EPH04.htm#V29'},
+  }]};
+  await mockAPI(page, {savedReads: true, savedReviews: {'501': saved}});
   await page.goto('/');
-  const footer = page.getByTestId('post-card').first().locator('.rank-card-footer');
-  await expect(footer.locator('.card-review-action')).toBeVisible();
+  const post = page.getByTestId('post-card').first();
+  const tools = post.locator('.card-tools');
+  await expect(tools.getByRole('button', {name: 'Review & sources'})).toBeVisible();
+  await expect(tools.getByRole('button', {name: 'Share as image'})).toBeVisible();
+  const verdict = post.locator('.card-ratings .bible-judgement');
+  await expect(verdict).toHaveText('REBUKE');
+  const verse = post.getByTestId('ranked-teaching');
+  await expect(verse.getByRole('link')).toHaveText('Ephesians 4:29');
+  await expect(verse.locator('q')).toHaveText('Let no corrupt speech proceed out of your mouth');
   await page.evaluate(() => document.fonts.ready);
-  const buttons = footer.getByRole('button');
-  await expect(buttons).toHaveCount(5);
-  for (const width of [320, 370, 390, 466]) {
+  for (const width of [320, 370, 390, 466, 1440]) {
     await page.setViewportSize({width, height: 740});
-    const positions = await buttons.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
-    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
-    expect((await footer.boundingBox())!.height).toBe(44);
+    const bounds = await tools.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+    expect(bounds.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
+    expect(bounds[0].top).toBeCloseTo(bounds[1].top);
+    const citation = (await verse.getByRole('link').boundingBox())!;
+    const quote = (await verse.locator('q').boundingBox())!;
+    expect(quote.y).toBeGreaterThanOrEqual(citation.y + citation.height);
+    expect(quote.height, `single line at ${width}px`).toBeLessThan(24);
+    expect((await post.locator('.rank-comment-review').boundingBox())!.height).toBeLessThan(70);
   }
 });
 

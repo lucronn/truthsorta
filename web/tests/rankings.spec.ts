@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
-import { expectCardRatings, expectCardTeaching } from './cardAssertions';
+import { expectCardJudgement, expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import type { ChristianObservation, RankingEntry, Rankings } from '../src/types';
 import saved from './fixtures/saved-claim-passages.json' with { type: 'json' };
@@ -336,12 +336,11 @@ test('every ranking shows and exports the complete attributed original from the 
     await expect(original.locator('blockquote, .rank-label')).toHaveCount(0);
     await expect(card.locator('.rank-reason')).toHaveCount(0);
     await expect(card.locator('.rank-comment-header').getByTestId('harm-meter')).toHaveCount(1);
-    const footer = card.locator('footer.rank-comment-review');
-    await expect(footer).toHaveAttribute('aria-label', 'TruthSorta review notes');
-    await expect(footer.getByRole('button', {name: 'Review & sources', exact: true})).toHaveCount(1);
-    await expect(footer.locator('.original-text')).toHaveCount(0);
+    await expect(card.getByRole('button', {name: 'Review & sources', exact: true})).toBeVisible();
+    await expect(card.locator('footer .original-text')).toHaveCount(0);
+    await expect(card.locator('.bible-judgement')).toHaveCount(0);
     const pending = page.waitForEvent('download');
-    await footer.getByRole('button', {name: 'Share as image'}).click();
+    await card.getByRole('button', {name: 'Share as image', exact: true}).click();
     const download = await pending;
     const extension = row === legacyComment ? 'png' : 'zip';
     expect(download.suggestedFilename()).toBe(`truthsorta-${row.item.id}.${extension}`);
@@ -747,7 +746,7 @@ test('harm-ranked comment shows the complete original and highlights the harmful
   await expect(evidence.getByTestId('passage-highlight').filter({hasText: strongest})).toBeVisible();
   await expect(evidence.getByRole('link')).toHaveAttribute('href', 'https://example.org/story?campaign=fixture');
   const teaching = card.getByTestId('ranked-teaching');
-  await expect(teaching).toContainText('Judgement: HELL');
+  await expectCardJudgement(card, 'HELL');
   await expect(teaching.locator('q')).toHaveText('love your enemies, do good to those who hate you');
   await expect(teaching.getByRole('link', {name: 'Luke 6:27'}))
     .toHaveAttribute('href', 'https://ebible.org/eng-web/LUK06.htm#V27');
@@ -791,9 +790,11 @@ test('the first ranked comment stays complete and interactive at 320px', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   const body = card.locator('.rank-comment-copy .post-copy');
   expect(await body.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
-  const actions = card.locator('.rank-card-footer').getByRole('button');
-  await expect(actions).toHaveCount(3);
-  expect(await actions.evaluateAll(elements => elements.every(el => el.getBoundingClientRect().height >= 44))).toBeTruthy();
+  for (const name of ['Review & sources', 'Share as image', 'More actions']) {
+    const action = card.getByRole('button', {name, exact: true});
+    await expect(action).toBeVisible();
+    expect((await action.boundingBox())!.height, name).toBeGreaterThanOrEqual(44);
+  }
   await highlight.click();
   await expect(page.getByRole('dialog', {name: 'Review & sources'}).locator('blockquote')).toHaveText(finding);
   await page.getByRole('button', {name: 'Close review'}).click();

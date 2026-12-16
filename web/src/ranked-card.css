@@ -97,9 +97,9 @@
 
 .card-ratings {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) 44px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 4.5rem 44px;
   align-items: center;
-  width: min(100%, 17rem);
+  width: 19.75rem;
   min-width: 0;
   line-height: var(--leading-label);
 }
@@ -109,7 +109,7 @@
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  padding: 0 .25rem;
+  padding: 0 2px;
   min-height: 44px;
   color: var(--muted);
   font-size: var(--text-meta);
@@ -131,27 +131,38 @@
 .card-score small { margin-inline-start: 2px; font-size: var(--text-meta); font-weight: 500; }
 .card-score .score-caption { color: var(--muted); font-weight: 500; }
 .card-ratings .card-score .fact-badge { display: inline; white-space: normal; color: var(--muted); font: inherit; }
+.card-judgement {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .25rem;
+  height: 44px;
+  border-inline-start: 1px solid var(--line);
+  color: var(--muted);
+  line-height: 1.3;
+}
+.card-judgement .bible-judgement strong { font-size: var(--text-meta); }
+.card-ratings .score-limit-help { justify-self: center; }
 
 .rank-teaching {
   display: grid;
-  gap: .375rem;
+  gap: .125rem;
   font-size: var(--text-small);
   line-height: var(--leading-body);
 }
 .rank-teaching header {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: .25rem .75rem;
+  gap: .125rem .625rem;
   line-height: var(--leading-label);
 }
 .rank-teaching h4 { margin: 0; font-size: inherit; font-weight: 700; }
+.rank-teaching h4 svg { display: none; }
 .rank-scripture-row { margin: 0; color: var(--ink); text-wrap: pretty; }
-.rank-scripture-row a {
+.rank-teaching header a {
   display: inline-block;
   max-width: 100%;
-  margin-inline-start: .125rem;
   color: var(--link);
   font-size: var(--text-meta);
   font-weight: 500;
@@ -180,9 +191,16 @@
 .community-rating-feedback { flex-basis: 100%; }
 .community-rating-feedback .text-button { margin-inline-start: 8px; min-height: 44px; }
 
-.capture-card .rank-card-footer { gap: 0 16px; justify-content: flex-start; line-height: var(--leading-label); }
+.capture-card .rank-card-footer {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  gap: 0;
+  align-items: center;
+  line-height: var(--leading-label);
+}
 .capture-card .text-button { color: var(--link); }
-.capture-card .rank-card-footer .text-button,
+.card-secondary-links .text-button,
 .card-secondary-links a { min-height: 44px; font-size: var(--text-small); }
 .review-action {
   display: inline-flex;
@@ -202,20 +220,39 @@
 }
 .review-action:is(:hover, :focus-visible) > span { box-shadow: inset 0 0 0 1px var(--primary); }
 .review-action:active > span { color: var(--on-brand); background: var(--primary); }
-.capture-card .rank-card-footer svg { flex-shrink: 0; }
-.capture-card .rank-card-footer .receipt-action { margin: 0; color: var(--muted); font-weight: 500; justify-content: center; min-width: 44px; }
+.card-tools { display: flex; align-items: center; justify-content: flex-end; margin-inline-end: -8px; }
+.card-tools .card-review-action { min-width: 44px; justify-content: center; }
+.card-tools .card-review-action > span { display: inline-flex; align-items: center; padding-inline: .625rem; }
+.card-review-action svg, .review-caption span { display: none; }
+.capture-card .receipt-action {
+  margin: 0;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.capture-card .receipt-action:hover { background: var(--hover); color: var(--link); }
 .capture-card .rank-card-footer .post-actions button { width: auto; flex: none; white-space: nowrap; }
-.capture-card .card-more-actions { width: 44px; height: 44px; margin-inline-start: auto; }
-.capture-card .post-actions + .card-more-actions { margin-inline-start: -12px; }
+.capture-card .card-more-actions { width: 44px; height: 44px; }
 .card-more-actions[aria-expanded="true"] { color: var(--primary); background: var(--selected); }
-.card-secondary-links { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 0 1rem; min-width: 0; padding-inline: .625rem; background: var(--soft); border-radius: 6px; }
+.card-secondary-links { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; min-width: 0; padding-inline: .625rem; background: var(--soft); border-radius: 6px; }
 .card-secondary-links a { display: inline-flex; align-items: center; gap: .25rem; color: var(--link); }
 .card-secondary-links a:hover, .card-secondary-links .text-button:hover { text-decoration: underline; }
-.capture-card .receipt-error { flex-basis: 100%; color: var(--muted); }
+.capture-card .receipt-error { color: var(--muted); font-size: var(--text-meta); }
+.card-tools:has(.receipt-error) { grid-column: 1 / -1; gap: 8px; }
+.card-share:has(.receipt-error) { display: flex; align-items: center; }
 
-.rank-comment-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .625rem 1rem; }
-.rank-comment-header .ranked-author { flex: 1 1 15rem; min-width: 0; gap: 12px; }
-.rank-comment-header .ranked-author .rank-author-meta { flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.rank-comment-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .5rem;
+}
+.rank-comment-header .ranked-author { min-width: 0; gap: 12px; }
+.rank-comment-header .ranked-author .rank-author-meta { flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.rank-comment-header .rank-author-meta :is(time, a) { font-size: .75rem; }
+.rank-comment-header .ranked-author:has(.rank-number) h2 { font-size: .9375rem; text-wrap: balance; }
 .rank-comment-header .ranked-author time { margin-left: 0; white-space: normal; }
 .rank-comment-copy { max-inline-size: 74ch; }
 .ranked-comment-card .rank-comment-copy .post-copy {
@@ -227,56 +264,75 @@
 }
 .rank-comment-review {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .375rem;
+  align-items: center;
   min-width: 0;
   border-top: 1px solid var(--line);
 }
-.rank-card-footer + .rank-teaching { margin-top: -4px; }
+.rank-comment-review:has(.rank-teaching) { padding-top: .625rem; }
 
-@container card (max-width: 33rem) {
-  .rank-comment-header .ranked-author { flex-basis: 100%; }
-  /* Balance the space reserved for the optional info button across every row. */
-  .rank-comment-header .card-ratings { width: 100%; padding-inline-start: 44px; }
+@container card (width >= 48rem) or (28rem <= width < 43rem) {
+  .review-caption span { display: inline; }
+}
+@container card (width < 43rem) {
+  .rank-comment-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .rank-comment-header .card-ratings { grid-row: 2; grid-column: 1 / -1; width: 100%; }
+  .rank-comment-header .card-tools { grid-column: 2; grid-row: 1; }
+  .rank-comment-header .card-tools:has(.receipt-error) { grid-column: 1 / -1; grid-row: 3; }
   .community-rating-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
   .community-rating-options { width: 100%; }
-  .capture-card .rank-card-footer { column-gap: 12px; }
-  .capture-card .post-actions + .card-more-actions { margin-inline-start: -8px; }
 }
-@container card (max-width: 28.5rem) {
-  .rank-card-footer .receipt-action span { display: none; }
-  .rank-card-footer .receipt-action svg { width: 18px; height: 18px; }
-  .rank-comment-header .ranked-author { gap: 10px; }
-}
-@container card (max-width: 23.5rem) {
-  .capture-card .rank-card-footer { column-gap: 0; }
-  .capture-card .post-actions + .card-more-actions { margin-inline-start: 0; }
-  .capture-card .rank-card-footer .text-button { font-size: var(--text-meta); }
+@container card (max-width: 32rem) {
+  .rank-comment-review:has(.rank-teaching) { padding-top: 0; row-gap: 0; }
+  .rank-teaching { display: contents; }
+  .rank-scripture-row { grid-column: 1 / -1; }
+  .rank-teaching header { font-size: var(--text-meta); gap: .125rem .375rem; }
+  .rank-comment-header .ranked-author { gap: 8px; }
+  .rank-comment-header .ranked-author .avatar { width: 36px; height: 36px; }
   .capture-card .rank-card-footer .post-actions { gap: 0; }
-  .rank-card-footer .review-action > span { padding-inline: .5rem; letter-spacing: -.015em; }
+}
+@container card (max-width: 23rem) {
+  .card-tools .card-review-action > span { padding: .5rem; }
+  .card-review-action .review-caption { display: none; }
+  .card-review-action svg { display: block; }
+  .rank-card-footer { margin-inline-end: -12px; }
+  .rank-comment-review:has(.post-actions) .rank-teaching header,
+  .rank-comment-review:has(.post-actions) .rank-teaching header a { font-size: .75rem; }
+  .rank-scripture-row { font-size: var(--text-meta); }
+  .rank-comment-header .ranked-author:has(.rank-number) h2 { font-size: .875rem; }
 }
 @container card (max-width: 21rem) {
-  .capture-card .rank-card-footer:has(.post-actions) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-    margin-inline-end: -12px;
-  }
-  .rank-card-footer .review-action > span { padding-inline: .375rem; }
   .rank-card-footer .post-actions .comment-count { display: none; }
-  .rank-card-footer :is(.card-secondary-links, .receipt-error) { grid-column: 1 / -1; }
+  .rank-comment-review:has(.post-actions) .rank-teaching h4 span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .rank-comment-review:has(.post-actions) .rank-teaching h4 svg { display: block; color: var(--muted); }
+  .rank-scripture-row, .card-score { font-size: .75rem; }
+  .rank-scripture-row { letter-spacing: -.015em; }
+  .rank-comment-header .ranked-author :is(h2, h4) { font-size: .875rem; }
+  .rank-comment-header .ranked-author:has(.rank-number) h2 { line-break: anywhere; }
+  .rank-comment-header .ranked-author .avatar { width: 32px; height: 32px; }
+  .rank-comment-header .ranked-author .rank-author-meta { column-gap: 5px; }
+  .card-ratings { grid-template-columns: repeat(2, minmax(0, 1fr)) 4rem 44px; }
   .community-rating-options { gap: 6px; }
 }
 @container card (width < 18rem) {
   .community-rating-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rank-comment-header .card-ratings { padding-inline-start: 0; }
-  .capture-card .rank-card-footer:has(.post-actions) .card-review-action { grid-column: 1 / -1; }
-  .capture-card .rank-card-footer:has(.post-actions) { grid-template-columns: 1fr auto auto; }
-}
-@container card (max-width: 14rem) {
+  .rank-comment-header .ranked-author { grid-column: 1 / -1; }
+  .rank-comment-header .card-tools { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
   .rank-comment-header .card-ratings { grid-template-columns: minmax(0, 1fr) auto; row-gap: .375rem; }
   .card-score { grid-column: 1; flex-direction: row; flex-wrap: wrap; gap: .125rem .5rem; justify-content: start; padding: 0; text-align: start; }
   .card-score + .card-score { border: 0; }
   .card-ratings .score-limit-help { grid-row: 1; grid-column: 2; }
+  .card-judgement { grid-column: 1; display: flex; align-items: center; border: 0; gap: .5rem; }
+  .rank-comment-review { grid-template-columns: minmax(0, 1fr); }
+  .capture-card .rank-card-footer { grid-column: 1; grid-row: auto; }
+  .rank-teaching header { padding-block: .5rem .25rem; }
 }
 @container rankings (max-width: 30rem) {
   .rank-badge-key { grid-template-columns: 1fr; }

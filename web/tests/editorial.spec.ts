@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
-import { expectCardRatings, expectCardTeaching } from './cardAssertions';
+import { expectCardJudgement, expectCardRatings, expectCardTeaching } from './cardAssertions';
 import { captureReceiptPaints, type RecordedWindow } from './receiptPaints';
 import { postTags } from '../src/Editorial';
 import type { ArchiveStats, EditorialSnapshot, RankingEntry } from '../src/types';
@@ -251,6 +251,7 @@ test('filters and sharing preserve the editorial score without accessing communi
   const empty = page.locator('#post-500');
   await expectCardRatings(empty, '0/100', 'No checkable claim identified');
   await expect(empty.getByTestId('ranked-teaching')).toHaveCount(0);
+  await expect(empty.locator('.bible-judgement')).toHaveCount(0);
   await expect(empty).not.toContainText(media.fact_check!.summary);
   await empty.getByTestId('harm-meter').click();
   const mediaReview = page.getByRole('dialog').getByTestId('actual-truth');
@@ -265,7 +266,8 @@ test('filters and sharing preserve the editorial score without accessing communi
   await expect(cards.locator('.community-rating')).toHaveCount(0);
   await expect(cards).not.toContainText('Rate the harm');
   await expectCardRatings(cards, '68/100', 'Disputed', '30/60');
-  await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: REBUKE');
+  await expectCardJudgement(cards, 'REBUKE');
+  await expect(cards.getByTestId('ranked-teaching')).toBeVisible();
   const pendingDownload = page.waitForEvent('download');
   await cards.getByRole('button', {name: 'Share as image'}).click();
   const download = await pendingDownload;

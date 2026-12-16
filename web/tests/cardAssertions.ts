@@ -23,14 +23,25 @@ export async function expectCardRatings(card: Locator, score: string, verdict: s
   await expect(card.getByText(/^(Why it ranked|Full context|Attachments and context|Targets|The Actual Truth|Framing|Resolution)$/i)).toHaveCount(0);
 }
 
+export async function expectCardJudgement(card: Locator, judgement: string) {
+  const verdict = judgement.toUpperCase();
+  const label = card.locator('.rank-comment-header .bible-judgement strong');
+  await expect(label).toBeVisible();
+  await expect(label).toHaveText(verdict);
+  await expect(label).toHaveAttribute('data-verdict', verdict);
+  await expect(card.locator('.bible-judgement')).toHaveCount(1);
+  await expect(card).not.toContainText('Judgement:', {useInnerText: true});
+}
+
 export async function expectCardTeaching(card: Locator, quote: string, reference: string, url: string, judgement: string) {
+  await expectCardJudgement(card, judgement);
   const teaching = card.getByTestId('ranked-teaching');
   await expect(teaching.getByRole('heading')).toHaveText('The Bible says...');
-  await expect(teaching.locator('.bible-judgement strong')).toHaveText(judgement.toUpperCase());
+  await expect(teaching.locator('.bible-judgement')).toHaveCount(0);
   await expect(teaching.locator('q')).toHaveText(quote);
   await expect(teaching.locator('q')).toHaveAttribute('cite', url);
   await expect(teaching.getByRole('link')).toHaveText(reference);
   await expect(teaching.getByRole('link')).toHaveAttribute('href', url);
   const visible = (await teaching.innerText()).replace(/\s+/g, ' ').trim();
-  expect(visible).toBe(`The Bible says... Judgement: ${judgement.toUpperCase()} ${quote} ${reference}`);
+  expect(visible).toBe(`The Bible says... ${reference} ${quote}`);
 }

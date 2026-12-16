@@ -65,10 +65,11 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   const sourcePage = pages.find(rows => rows.some(line => line.includes('truthsocial.com/')));
   expect(sourcePage?.join('')).toContain('This is the end of the complete original.');
   const reviewPage = pages.find(rows => rows.includes('The Actual Truth'));
-  for (const label of ['Apollo 11 — NASA', 'The Bible says...', 'Reprehensio', 'Judgement: REBUKE', 'Ephesians 4:25 (WEB)', 'truthsorta.com/#post-501?review=overview']) {
+  for (const label of ['Apollo 11 — NASA', 'The Bible says...', 'Reprehensio', 'REBUKE', 'Ephesians 4:25 (WEB)', 'truthsorta.com/#post-501?review=overview']) {
     expect(reviewPage).toContain(label);
   }
-  const [heading, latin, judgement] = paints.filter(row => ['The Bible says...', 'Reprehensio', 'Judgement: REBUKE'].includes(row.text));
+  expect(reviewPage!.join(' ')).not.toContain('Judgement:');
+  const [heading, latin, judgement] = paints.filter(row => ['The Bible says...', 'Reprehensio', 'REBUKE'].includes(row.text));
   expect(heading.y).toBe(judgement.y);
   expect(heading.x + heading.width).toBeLessThan(latin.x);
   expect(latin.x + latin.width).toBeLessThan(judgement.x);

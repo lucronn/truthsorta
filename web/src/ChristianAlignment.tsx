@@ -39,7 +39,9 @@ export function cardTeaching(review: Review) {
 }
 
 export function Judgement({label}: {label: string}) {
-  return <span className="bible-judgement">Judgement: <strong data-verdict={label}>{label}</strong></span>;
+  return <span className="bible-judgement" role="group" aria-label="Biblical judgement">
+    <strong data-verdict={label}>{label}</strong>
+  </span>;
 }
 
 function groupObservations(observations: ChristianObservation[], keyFor: (observation: ChristianObservation) => string) {
