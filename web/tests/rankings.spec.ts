@@ -650,7 +650,7 @@ test('Pravda includes scored unsupported claims, and About explains the presiden
   const about = page.getByRole('dialog', {name: 'About the scores'});
   await about.getByText('Score calculation', {exact: true}).press('Enter');
   await expect(about).toContainText('Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.');
-  await expect(about).toContainText('TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support.');
+  await expect(about).toContainText('TruthSorta labels a president’s own factual assertion “Lie” when a completed source check finds no support.');
   await expect(about).toContainText('The claim starts at 20 points.');
   await expect(about).toContainText('what the speaker knew or intended requires separate evidence');
 });

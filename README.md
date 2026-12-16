@@ -401,8 +401,7 @@ Each unsupported assertion has its own `claim_risks` entry, even when an
 identical assertion already contributed to the total. It starts at 5 points,
 or 10 after an inconclusive check of one or more sources. An attributed
 presidential assertion still unsupported after completed research starts at 20
-and carries the TruthSorta rating **Lie (editorial)**. This is an editorial
-judgement about the record. The source verdict stays `unverifiable` and
+and carries the TruthSorta rating **Lie**. The source verdict stays `unverifiable` and
 `evidence_status` stays `gaps`. Intent requires separate evidence.
 
 When the recovery ledger is present alongside the cache, the stronger rating

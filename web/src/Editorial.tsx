@@ -154,16 +154,16 @@ function claimDistribution(stats: ArchiveStats): DistributionRow[] {
     const scored = stats.scored_unsupported_claims === total ? 'all' : `${stats.scored_unsupported_claims.toLocaleString()} of`;
     context.push(`We scored ${scored} ${counted(total, 'unsupported claim')} across ${counted(stats.posts_with_unsupported_claims, 'post')}.`);
   }
-  if (editorial) context.push(`The chart lists ${editorial.toLocaleString()} of these separately as “Lie (editorial)”.`);
+  if (editorial) context.push(`The chart lists ${editorial.toLocaleString()} of these separately as “Lie”.`);
   counts.push({
     label: 'Unsupported', count: total - editorial, color: severityInk('low'),
     example_ids: sample.unsupported ?? (editorial ? undefined : sample.unverifiable),
     claims: stats.claim_examples?.unsupported, context: context.join(' '),
   });
   if (editorial) counts.push({
-    label: 'Lie (editorial)', count: editorial, color: severityInk('critical'),
+    label: 'Lie', count: editorial, color: severityInk('critical'),
     example_ids: sample.editorial_lie, claims: stats.claim_examples?.editorial_lie,
-    context: 'TruthSorta applies this editorial judgment to the president’s own factual assertions that remain unsupported after further research.',
+    context: 'TruthSorta gives this rating to the president’s own factual assertions that remain unsupported after further research.',
   });
   return counts;
 }

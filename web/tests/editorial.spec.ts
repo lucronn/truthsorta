@@ -121,7 +121,8 @@ test('archive separates editorial labels, counts affected posts once and opens t
   const rows = claims.getByRole('listitem');
   await expect(rows.locator('strong')).toHaveText(['12', '5', '9', '1', '1']);
   const dialog = page.getByRole('dialog');
-  await claims.getByRole('button', {name: /Lie \(editorial\)/}).click();
+  await claims.getByRole('button', {name: /^Lie\s/}).click();
+  await expect(dialog).not.toContainText(/\beditorial\b/i);
   await expect(dialog.getByRole('link')).toContainText('20/30 risk');
   await page.keyboard.press('Escape');
   await claims.getByRole('button', {name: /Unsupported/}).click();

@@ -17,7 +17,7 @@ export function claimRisk(review: Review | undefined | null, index: number) {
 }
 
 export function claimRiskText(risk: ClaimRisk, includePoints = true): string {
-  const label = risk.editorial_label === 'lie' ? 'Lie (editorial)' : 'Unsupported';
+  const label = risk.editorial_label === 'lie' ? 'Lie' : 'Unsupported';
   return includePoints ? label + ' · ' + risk.points + '/30 risk' : label;
 }
 
@@ -167,15 +167,15 @@ export function claimTallies(fact: FactReview, review?: Review | null) {
     const research = fact.claim_research?.find(check => check.claim_index === index);
     const verdict = hasConclusionEvidence(fact, index) ? claim.verdict : 'unverifiable';
     const risk = claimRisk(review, index);
-    const label = risk?.editorial_label === 'lie' ? 'lie (editorial)' : risk ? 'unsupported'
+    const label = risk ? claimRiskText(risk, false).toLowerCase()
       : verdict === 'unverifiable' || verdict === 'opinion' || research?.rebuttal
       ? articleVerdict(fact, index).toLowerCase() : reportedScope(fact, index)?.subject.toLowerCase() ?? verdict;
     const group = groups.get(label) ?? {label, verdict, indices: []};
     group.indices.push(index);
     groups.set(label, group);
   });
-  const lies = groups.get('lie (editorial)');
-  if (lies && lies.indices.length > 1) lies.label = 'lies (editorial)';
+  const lies = groups.get('lie');
+  if (lies && lies.indices.length > 1) lies.label = 'lies';
   return [...groups.values()].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict));
 }
 
