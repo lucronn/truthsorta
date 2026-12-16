@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { expectCardJudgement } from './cardAssertions';
 import { mockAPI, posts, review } from './fixtures';
 import { claimExplanation, factVerdict, publicExplanation, researchedVerdict } from '../src/claimResearch';
 import { harmLevelForScore, severityLabel } from '../src/severity';
@@ -84,18 +85,19 @@ test('Christian teaching shows a qualitative reading, linked Scripture and an ap
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   const first = page.getByTestId('post-card').first();
   const teaching = first.getByTestId('ranked-teaching');
-  await expect(teaching).toContainText('Judgement: MIXED');
+  await expectCardJudgement(first, 'MIXED');
   await expect(teaching.locator('q')).toHaveText('love your enemies, do good to those who hate you');
   await expect(teaching.locator('[lang="la"]')).toHaveCount(0);
   await expect(teaching).not.toContainText('Seek accountability while refusing retaliation.');
-  const noComparison = page.getByTestId('post-card').nth(1).getByTestId('ranked-teaching');
-  await expect(noComparison).toHaveCount(0);
+  const noComparison = page.getByTestId('post-card').nth(1);
+  await expect(noComparison.getByTestId('ranked-teaching')).toHaveCount(0);
+  await expect(noComparison.locator('.bible-judgement')).toHaveCount(0);
   await first.getByTestId('harm-meter').click();
   await page.getByRole('dialog').getByText('Review details', {exact: true}).click();
   const comparison = page.getByRole('dialog').getByTestId('christian-alignment');
   const sources = page.getByRole('dialog').getByRole('region', {name: 'Sources'});
   await expect(comparison.locator('summary')).toContainText('The Bible says...');
-  await expect(comparison.locator('summary')).toContainText('Judgement: MIXED');
+  await expect(comparison.locator('summary .bible-judgement')).toHaveText('MIXED', {useInnerText: true});
   await expect(comparison.locator('summary [lang="la"]')).toHaveText('Mixtum');
   await expect(comparison.locator('summary q')).toHaveText('love your enemies, do good to those who hate you');
   await expect(comparison.locator('summary')).not.toContainText('/100');
@@ -320,6 +322,7 @@ test('unassessed media and a documented claim with an unscored harm review have 
   await expect(media.locator('.fact-badge')).toHaveText('Unassessed');
   await expect(media.getByRole('button', {name: 'Factuality: Unassessed. View fact check and sources'})).toHaveText('Unassessed');
   await expect(media).not.toContainText(/0\/100|No checkable claim identified|Judgement:/);
+  await expect(media.locator('.bible-judgement')).toHaveCount(0);
   await media.getByRole('button', {name: 'Review & sources'}).click();
   const detail = page.getByRole('dialog');
   await expect(detail.getByTestId('actual-truth')).toContainText('The attachment was unavailable to the reviewer.');
@@ -330,7 +333,7 @@ test('unassessed media and a documented claim with an unscored harm review have 
   await expect(post.getByTestId('harm-meter')).toHaveText('Assessment limits');
   await expect(post.getByTestId('harm-meter')).toHaveAccessibleName(/Factuality: Supported/);
   await expect(post.getByText('Supported', {exact: true})).toHaveCount(0);
-  await expect(post.getByTestId('ranked-teaching')).toContainText('Judgement: AMEN');
+  await expectCardJudgement(post, 'AMEN');
   await expect(post.getByTestId('ranked-teaching').locator('q')).toHaveText('Test all things, and hold firmly that which is good.');
 });
 

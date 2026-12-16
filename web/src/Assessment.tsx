@@ -4,7 +4,7 @@ import { quoteAlreadyShown, ReviewContext } from './ActualTruth';
 import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
-import { ChristianAlignment } from './ChristianAlignment';
+import { ChristianAlignment, Judgement } from './ChristianAlignment';
 import { articleVerdict, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
 import type { PassageKey, ReviewTarget } from './readerLinks';
@@ -120,8 +120,8 @@ function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, on
   </div>, document.body);
 }
 
-export function CardScore({ item, review, onOpen }: {
-  item: Post; review: Review;
+export function CardScore({ item, review, judgement, onOpen }: {
+  item: Post; review: Review; judgement?: string;
   onOpen: (target: ReviewTarget) => void;
 }) {
   const entry = useMemo<ReviewEntry>(() => ({status: 'done', result: review}), [review]);
@@ -207,6 +207,10 @@ export function CardScore({ item, review, onOpen }: {
           <span className="score-caption">Factuality risk</span>
         </> : <FactBadge entry={entry} {...rating} label={rating.isTally ? 'Mixed findings' : rating.label} />}
       </button>}
+      {judgement && <span className="card-judgement" title="Biblical judgement">
+        <BookOpen size={17} aria-hidden="true" />
+        <Judgement label={judgement} />
+      </span>}
       {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
           aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
           onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}

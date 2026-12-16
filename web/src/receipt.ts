@@ -458,12 +458,11 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   const teaching = saved && cardTeaching(saved);
   if (teaching) {
     const {verse, judgement} = teaching;
-    const verdict = `Judgement: ${judgement.label}`;
-    const verdictX = right - measure(verdict, labelFont);
+    const verdictX = right - measure(judgement.label, labelFont);
     y += 14;
     put(bibleHeading, labelFont, ink, padding, y);
     put(judgement.latin, metaFont, muted, verdictX - 18 - measure(judgement.latin, metaFont), y);
-    put(verdict, labelFont, judgementInk[judgement.label] ?? ink, verdictX, y);
+    put(judgement.label, labelFont, judgementInk[judgement.label] ?? ink, verdictX, y);
     // Balance a short verse across its lines without adding a new line or page.
     const quote = `“${verse.quote}”`;
     const quoteFont = `400 28px ${serif}`;

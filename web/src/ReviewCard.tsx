@@ -1,8 +1,8 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Ellipsis, ImageDown, Link2 } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Ellipsis, FileText, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
 import { CardScore } from './Assessment';
-import { bibleHeading, cardTeaching, Judgement } from './ChristianAlignment';
+import { bibleHeading, cardTeaching } from './ChristianAlignment';
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
@@ -62,18 +62,15 @@ function CardOriginal({ item, entry, kind, onPassage }: {
   </PassageOpener.Provider>;
 }
 
-function CardTeaching({ review }: { review: Review }) {
-  const teaching = cardTeaching(review);
-  if (!teaching) return null;
-  const {verse, judgement} = teaching;
+type Teaching = NonNullable<ReturnType<typeof cardTeaching>>;
+
+function CardTeaching({ verse }: { verse: Teaching['verse'] }) {
   return <section className="rank-teaching" aria-label="Christian teaching" data-testid="ranked-teaching">
     <header>
-      <h4>{bibleHeading}</h4>
-      <Judgement label={judgement.label} />
-    </header>
-    <p className="rank-scripture-row"><q cite={verse.url}>{verse.quote}</q>{' '}
+      <h4><BookOpen size={16} aria-hidden="true" /><span>{bibleHeading}</span></h4>
       <a href={verse.url} title="World English Bible Classic" target="_blank" rel="noreferrer">{verse.label}</a>
-    </p>
+    </header>
+    <p className="rank-scripture-row"><q cite={verse.url}>{verse.quote}</q></p>
   </section>;
 }
 
@@ -92,50 +89,55 @@ type ReviewCardProps = CardContext & {
 
 export function ReviewCard({entry, permalink, heading = 'h2', note, children, onOpen, ...card}: ReviewCardProps) {
   const review = completedReview(entry?.result) ? entry.result : undefined;
+  const teaching = review && cardTeaching(review);
   return <>
     <header className="rank-comment-header">
       <CardAuthor item={card.item} rank={card.rank} heading={heading} permalink={permalink} />
-      {review && <CardScore item={card.item} review={review} onOpen={onOpen} />}
+      {review && <CardScore item={card.item} review={review} judgement={teaching?.judgement.label} onOpen={onOpen} />}
+      <div className="card-tools">
+        {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog"
+          aria-label="Review & sources" title="Review & sources" onClick={modalTrigger(() => onOpen('overview'))}>
+          <span><FileText size={17} aria-hidden="true" /><span className="review-caption">Review<span> &amp; sources</span></span></span>
+        </button>}
+        <CardShareImage {...card} review={review} />
+      </div>
     </header>
     <CardOriginal item={card.item} kind={card.kind} entry={entry} onPassage={onOpen} />
     {note}
-    <CardFooter {...card} review={review} onOpen={onOpen}>{children}</CardFooter>
+    <CardFooter {...card} teaching={teaching}>{children}</CardFooter>
+    {showCommunityRatings && review && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
   </>;
 }
 
-function CardFooter({ review, onOpen, children, ...card }: CardContext & {
-  review?: Review; onOpen: (target: ReviewTarget) => void; children?: ReactNode;
+function CardFooter({ teaching, children, ...card }: CardContext & {
+  teaching?: Teaching; children?: ReactNode;
 }) {
   const [linksOpen, setLinksOpen] = useState(false);
   const linksID = useId();
   const linksButton = useRef<HTMLButtonElement>(null);
   const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
   const originalLabel = card.kind === 'post' ? 'Original post' : 'Original reply';
-  return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
-    <div className="rank-card-footer" onKeyDown={event => {
+  return <footer className="rank-comment-review" aria-label={teaching ? 'TruthSorta review notes' : 'Card actions'}
+    onKeyDown={event => {
       if (event.key === 'Escape' && linksOpen) {
         setLinksOpen(false);
         linksButton.current?.focus();
       }
     }}>
-      {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>
-        <span>Review &amp; sources</span>
-      </button>}
-      <CardShareImage {...card} review={review} />
+    {teaching && <CardTeaching verse={teaching.verse} />}
+    <div className="rank-card-footer">
       {children}
       <button ref={linksButton} type="button" className="icon-button card-more-actions" aria-label="More actions" title="More actions"
         aria-expanded={linksOpen} aria-controls={linksOpen ? linksID : undefined} onClick={() => setLinksOpen(open => !open)}>
         <Ellipsis size={19} aria-hidden="true" />
       </button>
-      {linksOpen && <div id={linksID} className="card-secondary-links">
-        {href && <CopyReviewLink href={href} />}
-        <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={originalLabel + ' on Truth Social'}>
-          {originalLabel}<ArrowUpRight size={14} aria-hidden="true" />
-        </a>
-      </div>}
     </div>
-    {review && <CardTeaching review={review} />}
-    {showCommunityRatings && review && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
+    {linksOpen && <div id={linksID} className="card-secondary-links">
+      {href && <CopyReviewLink href={href} />}
+      <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={originalLabel + ' on Truth Social'}>
+        {originalLabel}<ArrowUpRight size={14} aria-hidden="true" />
+      </a>
+    </div>}
   </footer>;
 }
 
@@ -179,11 +181,11 @@ function CardShareImage({ item, review, kind, parent, rank, ranking }: CardConte
       setSharing(false);
     }
   }
-  return <>
+  return <div className="card-share">
     <button type="button" className="text-button receipt-action" onClick={share} disabled={sharing}
-      aria-label={sharing ? 'Making image…' : 'Share as image'} title="Share as image">
-      <ImageDown aria-hidden="true" size={15} />{sharing ? 'Making image…' : <span>Share as image</span>}
+      aria-label={sharing ? 'Making image…' : 'Share as image'} aria-busy={sharing} title="Share as image">
+      <ImageDown aria-hidden="true" size={18} />
     </button>
     {failed && <p className="receipt-error" role="status">The image couldn’t be created. Try again.</p>}
-  </>;
+  </div>;
 }
