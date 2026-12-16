@@ -4,14 +4,29 @@ import re
 from typing import Literal
 
 from .harm import standard_points
-from .review_evidence import VIOLENCE, attributable_finding_rows, image_finding_speaker
+from .review_evidence import TARGETED, VIOLENCE, attributable_finding_rows, image_finding_speaker
 from .review_models import FactReview, HarmFinding, ReviewRequest
 from .text import evidence_ranges
 
 
-_RACIAL_ABUSE = re.compile(
-    r"\b(?:racist (?:abuse|trope|attack|caricature|stereotype)|racial (?:slur|caricature|stereotype)"
-    r"|exaggerated raciali[sz]ed feature)s?\b", re.I,
+_IDENTITY_ABUSE = re.compile(
+    r"\b(?:(?:racist|racial(?:i[sz]ed)?|ethnic|anti-?semitic) (?:abuse|trope|attack|slur|caricature|"
+    r"stereotype|epithet|dog whistle|conspiracy|insult|derogation|targeting)|exaggerated raciali[sz]ed feature)s?\b", re.I,
+)
+_GROUP_TARGET = re.compile(
+    r"\b(?:(?:black|brown|white|nonwhite|african|native|asian|hispanic|latino|jewish|arab|indigenous|"
+    r"raciali[sz]ed|racial|ethnic) (?:people|women|men|americans|groups?|minorities|communities|population)"
+    r"|blacks|whites|jews|muslims|asians|latinos|hispanics|arabs)\b", re.I,
+)
+_GROUP_FRAMING = re.compile(
+    r"\b(?:(?:racial|ethnic|religious) (?:groups?|communit(?:y|ies)|minorities)|"
+    r"(?:entire|whole) (?:ethnicity|race))\b", re.I,
+)
+_UNCERTAIN_IDENTITY = re.compile(
+    r"\b(?:unclear|ambiguous|uncertain|does not|cannot|no evidence of|insufficient|"
+    r"not (?:enough|sufficient|clearly|establish(?:ed)?))\b[^.!?]{0,65}"
+    r"\b(?:racial\w*|racist|ethnic\w*|religious|anti-?semitic|endorse\w*)\b"
+    r"|\bendorsement (?:is|remains) (?:unclear|uncertain)\b", re.I,
 )
 _LETHAL = re.compile(
     r"\b(?:lethal|deadly|kill(?:ing|s|ed)?|murder\w*|execut(?:e[ds]?|ions?)|hang(?:ing|ed)?|"
@@ -19,6 +34,25 @@ _LETHAL = re.compile(
 )
 _URGENT = re.compile(r"\b(?:right now|now|immediately|today|tonight|urgently|at once|asap|without delay)\b", re.I)
 _COLLECTIVE = re.compile(r"\b(?:all (?:of )?(?:the |these |those )?\w+|every(?:one|body)?|entire (?:group|population))\b", re.I)
+
+
+def legacy_group_abuse(finding: HarmFinding) -> bool:
+    """Read older reviewers' descriptions of who was attacked and how."""
+    if finding.severity_evidence or finding.category not in TARGETED:
+        return False
+    note = finding.explanation
+    if _UNCERTAIN_IDENTITY.search(note):
+        return False
+    if _IDENTITY_ABUSE.search(note):
+        return True
+    # A demographic mention in the post or the name of an individual alone
+    # cannot establish collective abuse. Use only the reviewer's finding.
+    if finding.category not in {"dehumanization", "dog_whistle", "exclusionary_rhetoric",
+                                "scapegoating", "conspiratorial_targeting"}:
+        return False
+    # Older target fields sometimes append context about other people.
+    target = (finding.target or "").partition(";")[0]
+    return bool(_GROUP_TARGET.search(target) or _GROUP_FRAMING.search(note))
 
 
 def _legacy_visual_pair(finding: HarmFinding) -> bool:
@@ -98,10 +132,8 @@ def severity(raw: int, fact: FactReview | None, body: ReviewRequest | None) -> S
 
     categories = {f.category for f in rows.values()}
     kinds = {f.severity_evidence.kind for f in rows.values() if f.severity_evidence}
-    # Earlier reviews classified racist imagery under dehumanization or exclusion.
-    hate = bool(categories & {"hate_slur", "coded_hate"} or "racist_abuse" in kinds or any(
-        f.category in {"dehumanization", "dog_whistle", "exclusionary_rhetoric", "scapegoating"}
-        and _RACIAL_ABUSE.search(f.explanation + " " + f.excerpt) for f in rows.values()))
+    hate = bool(categories & {"hate_slur", "coded_hate"} or "racist_abuse" in kinds
+                or any(legacy_group_abuse(f) for f in rows.values()))
     violence = bool(categories & VIOLENCE or kinds & {"violent_act", "violent_call"})
     mobilized = any(f.campaign_scope in {"mobilization_call", "documented_campaign"} for f in rows.values())
     if hate or violence:

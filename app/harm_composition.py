@@ -17,7 +17,7 @@ from .claim_risk import editorial_lie_indices
 from .errors import CacheError
 from .harm import _LEVEL_THRESHOLDS, rated_score
 from .harm_severity import severity
-from .review_evidence import VIOLENCE
+from .review_evidence import TARGETED, VIOLENCE
 from .models import HarmScore
 from .review_models import (
     ClaimContribution, ClaimRisk, ComposedHarm, FactReview, FactualityFactors, HarmComposition, ReviewRequest, SpeakerContext,
@@ -212,6 +212,7 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
     return cache_key("composed-harm", {
         "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "unsupported": UNSUPPORTED_POINTS,
         **({"violence_criteria": 2} if any(f.category in VIOLENCE for f in fact.content_harm.findings) else {}),
+        **({"targeted_criteria": 2} if any(f.category in TARGETED for f in fact.content_harm.findings) else {}),
         "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,

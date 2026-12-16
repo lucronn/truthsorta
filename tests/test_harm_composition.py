@@ -226,6 +226,31 @@ def test_legacy_image_review_must_have_documented_both_elements(assessment, qual
     assert (card.harm.score == 100) == qualifies
 
 
+@pytest.mark.parametrize("target, assessment, critical", [
+    ("Black and Brown people", "The opening casts racial groups as a national problem.", True),
+    ("Black women", "The caption reduces the group to a degrading stereotype.", True),
+    ("An official", "The picture uses a racialized caricature to belittle the official.", True),
+    ("A community", "It blames an entire ethnic group for the crime.", True),
+    ("White House occupants", "The post compares the occupants to garbage.", False),
+    ("An official", "The image alone does not establish a racial stereotype.", False),
+    ("The woman depicted", "It is unclear whether an ethnic group is targeted.", False),
+    ("The addressee", "The comparison is not sufficient to establish racial targeting.", False),
+    ("Black people", "Sharing this does not establish whether the author endorses it.", False),
+    ("An individual", "The allegation concerns an individual accused of attacking Black people.", False),
+])
+def test_legacy_dehumanization_uses_the_documented_target(target, assessment, critical):
+    saved = fact("supported")
+    finding = saved.content_harm.findings[0]
+    finding.category, finding.target, finding.explanation = "dehumanization", target, assessment
+    finding.excerpt, finding.confidence = "This is a problem.", "high"
+    saved.content_harm.categories = ["dehumanization"]
+    body = ReviewRequest(text=finding.excerpt, item_type="comment")
+    result = compose_harm(content(37, "medium"), saved, body=body)
+    assert (80 <= result.harm.score < 100) == critical
+    finding.status = "possible"
+    assert compose_harm(content(37, "medium"), saved, body=body).harm.score < 80
+
+
 def test_immediacy_lethality_and_scope_raise_an_attributed_violent_call():
     body, saved = reinforced_call()
     saved.content_harm.findings.pop()
