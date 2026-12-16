@@ -90,7 +90,18 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
     <option value="" disabled>Jump to rank</option>
     {shown.map(row => <option key={row.item.id} value={row.item.id}>#{row.rank}</option>)}
   </select>;
-  const changed = rows.some(row => { const current = entries.get(reviewKey(row.item, row.parent || undefined))?.result; return current?.fact_check && (current.harm?.score !== row.review.harm?.score || current.fact_check.checked_at !== row.review.fact_check?.checked_at); });
+  // Rank and tie explanations come from the snapshot. Cards use the same review as the reader.
+  const currentEntries = new Map<string, ReviewEntry>();
+  let changed = false;
+  for (const row of rows) {
+    const entry = entries.get(reviewKey(row.item, row.parent || undefined));
+    if (!completedReview(entry?.result)) continue;
+    currentEntries.set(row.item.id, entry);
+    const current = entry.result;
+    if (current.harm.score !== row.review.harm?.score ||
+        current.harm_composition?.factuality_risk !== row.review.harm_composition?.factuality_risk ||
+        current.fact_check.checked_at !== row.review.fact_check?.checked_at) changed = true;
+  }
   return <section className="rankings-view" aria-label="Hall of Claims rankings">
     <div className="ranking-tabs" role="tablist" aria-label="Ranking category">{tabs.map((value, index) => <button key={value} id={`ranking-tab-${value}`} role="tab" aria-selected={value === tab} aria-controls="ranking-results" tabIndex={value === tab ? 0 : -1} onClick={() => select(value)} onKeyDown={event => {
       let next: Tab | undefined;
@@ -138,7 +149,7 @@ export function RankingsView({ entries, callbacks, onDetails, hash, onNavigate }
       {loading && !data && <div className="rankings-loading" role="status"><LoaderCircle aria-hidden="true" size={22} className="spin" /><span>Loading rankings…</span></div>}
       {error && <div className="feed-error" role="alert"><Info aria-hidden="true" size={22} /><h2>Rankings unavailable</h2>{data && <p>Showing saved rankings.</p>}<button className="secondary-button" onClick={() => void load(true)}>Try again</button></div>}
       {changed && <p className="ranking-count" role="status">A review changed. Refresh to update the rankings.</p>}
-      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} category={tab}
+      {shown.map(row => <RankedCard key={`${tab}-${row.item.id}`} row={row} entry={currentEntries.get(row.item.id)} category={tab}
         onOpen={section => onDetails(row.item, row.parent || undefined, {entry: row, category: tab, tags: labels.get(row.item.id), tieBreak: ties.get(row.item.id)}, section)} />)}
       {tag && data && rows.length > 0 && shown.length === 0 && <div className="empty-feed"><p>No ranked posts match {tag}.</p><button className="secondary-button" onClick={() => select(tab)}>Clear tag</button></div>}
       {!loading && !error && data && rows.length === 0 && <div className="empty-feed"><BookOpen aria-hidden="true" size={30} />

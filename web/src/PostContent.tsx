@@ -15,7 +15,8 @@ export function Avatar({ account, size = '' }: { account: Account; size?: string
   const [failed, setFailed] = useState(false);
   const url = safeUrl(account.avatar);
   const name = account.display_name?.trim() || account.acct || account.username || 'Reader';
-  const initials = name.replace(/^@/, '').split(/[\s._]+/).filter(Boolean).slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
+  const words = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu);
+  const initials = words?.slice(0, 2).map(word => [...word][0]).join('').toUpperCase();
   return <span className={`avatar ${size}`} aria-hidden="true">{url && !failed ? <img src={url} alt="" width={44} height={44} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{initials || '?'}</span>}</span>;
 }
 export function Verified() { return <img className="verified" width={15} height={15} src="/brand/verified.svg" alt="Verified account" />; }

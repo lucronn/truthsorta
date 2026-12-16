@@ -149,7 +149,20 @@ export function reviewedMaterial(item: Post, fact: FactReview) {
   return {text, words, imagesAssessed, available: !!words || imagesAssessed};
 }
 
-export function factualityRating(item: Post, fact: FactReview, pravda = false, review?: Review | null): FactualityRating {
+// The applied adjustment can shrink when combined harm reaches 100. The risk itself is out of 60.
+export function factualityRisk(review?: Review | null): number | undefined {
+  const composition = review?.harm_composition;
+  const fact = review?.fact_check;
+  if (!fact || composition?.status !== 'complete' || composition.evidence_status === 'unavailable') return;
+  const points = composition.factuality_risk;
+  if (!Number.isFinite(points) || points < 0 || points > 60) return;
+  if (!fact.claims.some(claim => claim.verdict !== 'opinion' && claim.verdict !== 'satire')) return;
+  // Legacy reviews without a sourced conclusion sometimes stored a placeholder zero.
+  if (points === 0 && !fact.claims.some(claim => claim.verdict === 'supported' && citedSources(fact, claim.source_urls).length)) return;
+  return points;
+}
+
+export function factualityRating(item: Post, fact: FactReview, review?: Review | null): FactualityRating {
   if (!fact.claims.length && !reviewedMaterial(item, fact).available) {
     return {label: 'Unassessed', verdict: 'unverifiable' as const};
   }
@@ -163,7 +176,7 @@ export function factualityRating(item: Post, fact: FactReview, pravda = false, r
       verdict: groups[0].verdict,
     };
   }
-  return cardVerdict(fact, pravda);
+  return cardVerdict(fact);
 }
 
 export function reviewReading(item: Post, review?: Review | null): ReviewReading {

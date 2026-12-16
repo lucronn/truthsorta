@@ -203,7 +203,7 @@ test('Home withholds pending work and opens the saved report from the reviewed p
   await expect(page.getByRole('button', {name: 'Refresh feed', exact: true})).toHaveCount(1);
   await expect(page.getByRole('searchbox', {name: 'Search reviewed archive', exact: true})).toHaveCount(1);
   const card = page.getByTestId('post-card').first();
-  await expectCardRatings(card, '12/100', 'Supported');
+  await expectCardRatings(card, '12/100', 'Supported', '0/60');
   await expect(card.getByRole('group', {name: 'Original post'}).locator('.original-text')).toHaveText(posts[0].content_text);
   await expect(card).not.toContainText('NASA records the lunar landing on July 20, 1969.');
   await expect(card).not.toContainText(/3[.,]4[Kk]|21[.,]8[Kk]|3,400|21,800/);
@@ -264,7 +264,7 @@ test('filters and sharing preserve the editorial score without accessing communi
   await expect(cards.getByTestId('harm-meter')).toContainText('68/100');
   await expect(cards.locator('.community-rating')).toHaveCount(0);
   await expect(cards).not.toContainText('Rate the harm');
-  await expectCardRatings(cards, '68/100', 'Disputed');
+  await expectCardRatings(cards, '68/100', 'Disputed', '30/60');
   await expect(cards.getByTestId('ranked-teaching')).toContainText('Judgement: REBUKE');
   const pendingDownload = page.waitForEvent('download');
   await cards.getByRole('button', {name: 'Share as image'}).click();
@@ -278,7 +278,7 @@ test('filters and sharing preserve the editorial score without accessing communi
   expect(png.readUInt32BE(20)).toBeLessThan(850);
   const receiptText = await page.evaluate(() => (window as RecordedWindow).receiptPaints.map(row => row.text).join(' '));
   expect(receiptText).toContain('68/100');
-  expect(receiptText).toContain('Factuality: Disputed');
+  expect(receiptText).toContain('Factuality risk 30/60 · Disputed');
   expect(receiptText).not.toMatch(/community rating|rate the harm/i);
   expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
@@ -310,7 +310,7 @@ test('full post cards carry through bookmarks and archive, and replies export un
   await page.goto('/');
   const card = page.getByTestId('post-card');
   async function checkPost() {
-    await expectCardRatings(card, '12/100', 'Supported');
+    await expectCardRatings(card, '12/100', 'Supported', '0/60');
     await expect(card.locator('.community-rating')).toHaveCount(0);
     await expect(card.getByRole('link', {name: '@realDonaldTrump', exact: true})).toBeVisible();
     const original = card.getByRole('group', {name: 'Original post'});
@@ -450,7 +450,8 @@ test('the article preserves sourced corrections, evidence gaps and an attributed
 
   await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
   const second = page.locator('#post-500');
-  await expect(second.locator('.fact-badge')).toHaveText('Insufficient public data');
+  await expect(second.locator('.card-fact-trigger .fact-badge')).toHaveText('Insufficient public data');
+  await expect(second.locator('.rank-factuality-risk')).toHaveCount(0);
   await expect(second.getByTestId('actual-truth')).toHaveCount(0);
   await second.getByRole('button', {name: 'Review & sources'}).click();
   const unavailable = page.getByRole('dialog').getByTestId('actual-truth');

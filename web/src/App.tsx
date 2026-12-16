@@ -5,7 +5,7 @@ import { fetchArchivedComment, fetchArchivedPost, fetchEditorial, fetchFeed, fet
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { RankingsView } from './Rankings';
 import { WeeklyRecap } from './Editorial';
-import { CardAuthor, CardOriginal, CardReview, CardScore } from './ReviewCard';
+import { ReviewCard } from './ReviewCard';
 import { reviewedCommentHarm, routineReply } from './commentFilter';
 import { completedReview } from './reviewStatus';
 import { severityInk } from './severity';
@@ -31,7 +31,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const threadToggle = useRef<HTMLButtonElement>(null);
   const threadID = useId();
   const entry = entries.get(reviewKey(post));
-  const review = entry?.result;
   async function loadThread() {
     setOpen(true);
     if (thread || threadPending.current) return;
@@ -60,23 +59,21 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
   const unavailable = replies.length - reviewed - pending;
   const complete = !!thread && replies.length > 0 && reviewed === replies.length;
   const progress = replies.length ? `${reviewed} of ${replies.length} eligible replies reviewed` : 'No eligible replies.';
+  const note = bookmarkNote && <p className="bookmark-note" role="status">
+    {bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}
+  </p>;
   return <article className="post-card" data-testid="post-card" id={`post-${post.id}`} tabIndex={-1}>
     <div className="post-body capture-card ranked-comment-card">
-      <header className="rank-comment-header">
-        <CardAuthor item={post} headingLevel={2} permalink={archived ? undefined : `#post-${post.id}`} />
-        {completedReview(review) && <CardScore item={post} review={review} onOpen={section => onDetails(post, undefined, undefined, section)} />}
-      </header>
-      <CardOriginal kind="post" item={post} entry={entry} onPassage={target => onDetails(post, undefined, undefined, target)} />
-      {bookmarkNote && <p className="bookmark-note" role="status">{bookmarkNote}{onRetry && <button className="text-button" onClick={onRetry}>Retry</button>}</p>}
-      <CardReview item={post} kind="post" entry={completedReview(review) ? entry : undefined} onOpen={section => onDetails(post, undefined, undefined, section)}>
+      <ReviewCard item={post} kind="post" entry={entry} permalink={archived ? undefined : `#post-${post.id}`}
+        note={note} onOpen={target => onDetails(post, undefined, undefined, target)}>
         <div className="post-actions">
           <button ref={threadToggle} className={open ? 'active-action' : ''} onClick={() => open ? setOpen(false) : loadThread()} aria-expanded={open} aria-controls={open ? threadID : undefined} aria-label={open ? 'Hide comments' : 'Show first 100 comments'}
             aria-description={post.replies_count == null ? undefined : `${post.replies_count.toLocaleString()} ${post.replies_count === 1 ? 'reply' : 'replies'} on Truth Social`}>
-            <MessageCircle aria-hidden="true" size={15} />{count(post.replies_count)}
+            <MessageCircle aria-hidden="true" size={15} /><span className="comment-count">{count(post.replies_count)}</span>
           </button>
           <button onClick={onSave} className={saved ? 'bookmark-action saved' : 'bookmark-action'} aria-pressed={saved} aria-label={saved ? 'Remove bookmark' : 'Bookmark post'}><Bookmark aria-hidden="true" size={16} fill={saved ? 'currentColor' : 'none'} /></button>
         </div>
-      </CardReview>
+      </ReviewCard>
     </div>
     {open && <section id={threadID} className="thread" aria-label="Comments" data-testid="thread">
       <div className="thread-heading"><div><h3>{complete || harmful.length ? <>Flagged replies <span>{harmful.length}</span></> : 'Replies'}</h3>
@@ -97,20 +94,17 @@ function PostCard({ post, entries, saved, onSave, onDetails, archived = false, b
           <p>{thread.comments_fetched} retrieved · {thread.comments_skipped} routine replies skipped · {hidden} without identified harm</p>
         </details>
         {!thread.comments_coverage.complete && thread.comments_coverage.stop_reason !== 'comment_limit' && <div className="partial-notice"><Info aria-hidden="true" size={15} />Only part of this thread is available.</div>}
-        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} onOpen={section => onDetails(comment, post, undefined, section)} />)}
+        {harmful.slice(0, visible).map(({comment, review}) => <Comment key={comment.id} item={comment} parent={post} entry={review} threaded onOpen={section => onDetails(comment, post, undefined, section)} />)}
         {visible < harmful.length && <button className="more-comments" onClick={() => setVisible(v => Math.min(v + 20, 100))}>Show {Math.min(20, harmful.length - visible)} more comments<ChevronDown aria-hidden="true" size={16} /></button>}
       </>}
     </section>}
   </article>;
 }
-function Comment({ item, parent, entry, onOpen }: { item: Post; parent: Post; entry?: ReviewEntry; onOpen: (target: ReviewTarget) => void }) {
+function Comment({ item, parent, entry, threaded, onOpen }: {
+  item: Post; parent: Post; entry?: ReviewEntry; threaded?: boolean; onOpen: (target: ReviewTarget) => void;
+}) {
   return <article className="comment capture-card ranked-comment-card" id={`comment-${item.id}`} tabIndex={-1} data-testid="comment">
-    <header className="rank-comment-header">
-      <CardAuthor item={item} headingLevel={4} />
-      {entry?.result && <CardScore item={item} review={entry.result} onOpen={onOpen} />}
-    </header>
-    <CardOriginal kind="comment" item={item} entry={entry} onPassage={onOpen} />
-    <CardReview item={item} kind="comment" parent={parent} entry={entry} onOpen={onOpen} />
+    <ReviewCard item={item} kind="comment" parent={parent} entry={entry} heading={threaded ? 'h4' : 'h2'} onOpen={onOpen} />
   </article>;
 }
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }

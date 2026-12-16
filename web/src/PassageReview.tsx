@@ -98,11 +98,11 @@ function PassagePreview({selection, close, enter, leave}: {selection: Preview; c
     onFocusCapture={enter} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) leave(); }}>
     <strong>{passageLabel(selection.passage)}</strong>
     {firstSentence && <p>{firstSentence}</p>}
-    <button type="button" className="text-button" onClick={() => {
+    <button type="button" className="review-action" aria-haspopup="dialog" onClick={() => {
       close();
       selection.anchor.focus({preventScroll: true});
       selection.openReview(selection.key);
-    }}>Review &amp; sources</button>
+    }}><span>Review &amp; sources</span></button>
   </aside>, document.body);
 }
 

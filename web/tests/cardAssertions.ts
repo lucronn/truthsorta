@@ -1,21 +1,22 @@
 import {expect, type Locator} from '@playwright/test';
 
-export async function expectCardRatings(card: Locator, score: string, verdict: string, visibleMetrics = [score]) {
-  await expect(card.getByTestId('harm-meter')).toHaveCount(1);
-  await expect(card.getByTestId('harm-meter')).toContainText(score);
+export async function expectCardRatings(card: Locator, score: string, verdict: string, risk?: string) {
   const ratings = card.getByRole('group', {name: 'Harm and factuality ratings'});
-  await expect(ratings.getByTestId('harm-meter')).toHaveAccessibleName(new RegExp(`Factuality: ${verdict}`));
-  if (verdict === 'Supported') {
-    await expect(ratings.locator('.card-fact-trigger')).toHaveCount(0);
-    await expect(card.getByText('Supported', {exact: true})).toHaveCount(0);
+  const harm = ratings.getByTestId('harm-meter');
+  await expect(harm.locator('.rank-score-value')).toHaveText(score);
+  const factuality = ratings.locator('.card-fact-trigger');
+  await expect(factuality).toBeVisible();
+  await expect(factuality).toHaveAccessibleName(new RegExp(`^Factuality: ${verdict}\\.`));
+  if (risk) {
+    await expect(factuality.locator('.rank-factuality-risk')).toHaveText(risk);
+    await expect(factuality).toContainText('Factuality risk');
+    await expect(ratings).not.toContainText(verdict);
   } else {
-    await expect(ratings.locator('.fact-badge')).toHaveText(verdict);
-    const factuality = card.getByRole('button', {name: `Factuality: ${verdict}. View fact check and sources`});
-    await expect(factuality).toBeVisible();
-    await expect(factuality).toContainText(verdict, {useInnerText: true});
+    await expect(factuality.locator('.rank-factuality-risk')).toHaveCount(0);
+    await expect(factuality).toContainText(verdict);
   }
-  const numbers = (await card.innerText()).match(/\b\d+\s*\/\s*(?:60|100)\b/g) || [];
-  expect(numbers).toEqual(visibleMetrics);
+  const numbers = (await ratings.innerText()).match(/\b\d+\s*\/\s*(?:60|100)\b/g) || [];
+  expect(numbers).toEqual(risk ? [score, risk] : [score]);
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);
   await expect(card.locator('[lang="la"], .claim-tally, .rank-targets, .rank-standing, .editorial-tags, .card-reading')).toHaveCount(0);
   await expect(card.locator('summary')).toHaveCount(0);

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Ellipsis, ImageDown, Link2 } from 'lucide-react';
 import { safeUrl } from './api';
+import { CardScore } from './Assessment';
 import { bibleHeading, cardTeaching, Judgement } from './ChristianAlignment';
 import { CommunityHarmRating } from './CommunityHarmRating';
 import { Avatar, Media, TextContent, Verified } from './PostContent';
@@ -15,24 +16,21 @@ import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
 import './ranked-card.css';
 
-export { CardScore } from './Assessment';
-
 export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
   month: 'short', day: 'numeric', year: 'numeric',
 });
 
-export function itemSourceUrl(item: Post) {
+function itemSourceUrl(item: Post) {
   const acct = item.account.acct || item.account.username || 'unknown';
   return safeUrl(item.url) || `https://truthsocial.com/@${encodeURIComponent(acct)}/posts/${encodeURIComponent(item.id)}`;
 }
 
-export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkLabel }: {
-  item: Post; headingLevel?: 2 | 3 | 4; rank?: number; permalink?: string; permalinkLabel?: string;
+function CardAuthor({ item, heading: Heading, rank, permalink }: {
+  item: Post; heading: 'h2' | 'h4'; rank?: number; permalink?: string;
 }) {
   const acct = item.account.acct || item.account.username;
   const displayName = item.account.display_name?.trim();
   const handleIsName = !!acct && (!displayName || displayName.replace(/^@/, '').toLowerCase() === acct.toLowerCase());
-  const Heading = headingLevel === 2 ? 'h2' : headingLevel === 4 ? 'h4' : 'h3';
   const date = item.created_at && stamp(item.created_at);
   const timestamp = date && <time dateTime={item.created_at}>{date}</time>;
   const handle = acct && <a href={`https://truthsocial.com/@${encodeURIComponent(acct)}`} target="_blank" rel="noreferrer">@{acct}</a>;
@@ -42,13 +40,13 @@ export function CardAuthor({ item, headingLevel = 3, rank, permalink, permalinkL
       <div>{rank !== undefined && <span className="rank-number" aria-label={`Rank ${rank}`}>#{rank}</span>}
         <Heading>{handleIsName ? handle : displayName || 'Unknown account'}</Heading>{item.account.verified && <Verified />}</div>
       <div className="rank-author-meta">{!handleIsName && handle}
-        {timestamp && (permalink ? <a href={permalink} aria-label={permalinkLabel ?? `Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
+        {timestamp && (permalink ? <a href={permalink} aria-label={`Open ${permalink.includes('/comment-') ? 'comment review' : 'post'} from ${date}`}>{timestamp}</a> : timestamp)}
       </div>
     </div>
   </div>;
 }
 
-export function CardOriginal({ item, entry, kind, onPassage }: {
+function CardOriginal({ item, entry, kind, onPassage }: {
   item: Post; entry?: ReviewEntry; kind: 'post' | 'comment'; onPassage: (key: PassageKey) => void;
 }) {
   const hasText = !!cleanText(item.content_text).trim();
@@ -79,18 +77,38 @@ function CardTeaching({ review }: { review: Review }) {
   </section>;
 }
 
-type CardActionProps = {
-  item: Post; review?: Review | null; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
-  factualityPoints?: number;
+type CardContext = {
+  item: Post; kind: 'post' | 'comment'; parent?: Post | null; rank?: number; ranking?: keyof Rankings['methodology'];
 };
 
-export function CardReview({ entry, onOpen, children, ...card }: Omit<CardActionProps, 'review'> & {
-  entry?: ReviewEntry; onOpen: (target: ReviewTarget) => void; children?: ReactNode;
+type ReviewCardProps = CardContext & {
+  entry?: ReviewEntry;
+  permalink?: string;
+  heading?: 'h2' | 'h4';
+  note?: ReactNode;
+  children?: ReactNode;
+  onOpen: (target: ReviewTarget) => void;
+};
+
+export function ReviewCard({entry, permalink, heading = 'h2', note, children, onOpen, ...card}: ReviewCardProps) {
+  const review = completedReview(entry?.result) ? entry.result : undefined;
+  return <>
+    <header className="rank-comment-header">
+      <CardAuthor item={card.item} rank={card.rank} heading={heading} permalink={permalink} />
+      {review && <CardScore item={card.item} review={review} onOpen={onOpen} />}
+    </header>
+    <CardOriginal item={card.item} kind={card.kind} entry={entry} onPassage={onOpen} />
+    {note}
+    <CardFooter {...card} review={review} onOpen={onOpen}>{children}</CardFooter>
+  </>;
+}
+
+function CardFooter({ review, onOpen, children, ...card }: CardContext & {
+  review?: Review; onOpen: (target: ReviewTarget) => void; children?: ReactNode;
 }) {
   const [linksOpen, setLinksOpen] = useState(false);
   const linksID = useId();
   const linksButton = useRef<HTMLButtonElement>(null);
-  const review = entry?.result;
   const href = card.kind === 'post' ? reviewUrl(card.item.id) : card.parent ? reviewUrl(card.parent.id, card.item.id) : undefined;
   const originalLabel = card.kind === 'post' ? 'Original post' : 'Original reply';
   return <footer className="rank-comment-review" aria-label={review ? 'TruthSorta review notes' : 'Card actions'}>
@@ -100,7 +118,9 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
         linksButton.current?.focus();
       }
     }}>
-      {review && <button type="button" className="text-button card-review-action" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>Review &amp; sources</button>}
+      {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog" onClick={modalTrigger(() => onOpen('overview'))}>
+        <span>Review &amp; sources</span>
+      </button>}
       <CardShareImage {...card} review={review} />
       {children}
       <button ref={linksButton} type="button" className="icon-button card-more-actions" aria-label="More actions" title="More actions"
@@ -115,7 +135,7 @@ export function CardReview({ entry, onOpen, children, ...card }: Omit<CardAction
       </div>}
     </div>
     {review && <CardTeaching review={review} />}
-    {showCommunityRatings && completedReview(review) && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
+    {showCommunityRatings && review && <CommunityHarmRating key={card.item.id} itemID={card.item.id} />}
   </footer>;
 }
 
@@ -141,7 +161,7 @@ function CopyReviewLink({href}: {href: string}) {
   </>;
 }
 
-function CardShareImage({ item, review, kind, parent, rank, ranking, factualityPoints }: CardActionProps) {
+function CardShareImage({ item, review, kind, parent, rank, ranking }: CardContext & {review?: Review}) {
   const [sharing, setSharing] = useState(false);
   const [failed, setFailed] = useState(false);
   const inFlight = useRef(false);
@@ -151,7 +171,7 @@ function CardShareImage({ item, review, kind, parent, rank, ranking, factualityP
     setSharing(true);
     setFailed(false);
     try {
-      await shareReceipt(item, review, itemSourceUrl(item), {kind, parent, rank, ranking, factualityPoints});
+      await shareReceipt(item, review, itemSourceUrl(item), {kind, parent, rank, ranking});
     } catch {
       setFailed(true);
     } finally {

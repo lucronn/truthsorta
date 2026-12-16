@@ -50,7 +50,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   expect(directory).toBe(end);
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
   expect(paints.some(row => row.text === '42/100 · Moderate')).toBe(true);
-  expect(paints.some(row => row.text === 'Factuality: Disputed')).toBe(true);
+  expect(paints.some(row => row.text === 'Factuality risk 30/60 · Disputed')).toBe(true);
   const originalRows = paints.filter(row => row.size === 34);
   expect(originalRows.map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(originalRows.filter(row => row.text === '')).toHaveLength(paragraphs.length + 1);
@@ -78,7 +78,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
     expect(pageLines).toContain('truthsorta.com/#post-501?review=overview');
     expect(pageLines.join(' ')).toContain(saved.fact_check!.claims[0].explanation);
     expect(pageLines.join(' ')).toContain('Apollo 11 — NASA');
-    expect(pageLines.join(' ')).toContain('Factuality: Disputed');
+    expect(pageLines.join(' ')).toContain('Factuality risk 30/60 · Disputed');
   }
 });
 
@@ -89,7 +89,7 @@ test('all card entry points open the same article with its qualifications and si
   await page.addInitScript(captureReceiptPaints);
   await page.goto(`/#post-${announcement.id}`);
   const rating = page.getByRole('button', {name: /^Factuality: Announcement corroborated/});
-  await expect(rating).toContainText('official change unverified');
+  await expect(rating).toHaveAccessibleName(/official change unverified/);
   await page.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
   const article = dialog.getByTestId('actual-truth');
@@ -161,7 +161,7 @@ test('native sharing receives every PNG page and the editorial score after a com
   expect(names).toEqual(names.map((_, index) => `truthsorta-501-${String(index + 1).padStart(String(names.length).length, '0')}.png`));
   expect(paints.filter(row => row.size === 34).map(row => row.text).join('')).toBe(original.replaceAll('\n', ''));
   expect(paints.some(row => /42\/100/.test(row.text))).toBe(true);
-  expect(paints.map(row => row.text).join(' ')).toContain('Factuality: Disputed');
+  expect(paints.map(row => row.text).join(' ')).toContain('Factuality risk 30/60 · Disputed');
   expect(paints.filter(row => row.text === 'truthsorta.com/#post-501?review=overview')).toHaveLength(names.length);
 });
 

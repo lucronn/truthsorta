@@ -18,14 +18,15 @@ test('each unsupported claim gets a risk score even when research is still open'
   expect(completedReview(result)).toBe(true);
   expect(claimRiskLabel(result, 1)).toBe('Unsupported · 10/30 risk');
   expect(claimTallies(fact, result)).toEqual([{label: 'unsupported', verdict: 'unverifiable', indices: [0, 1, 2]}]);
-  expect(factualityRating(posts[0], fact, false, result).label).toBe('3 unsupported');
+  expect(factualityRating(posts[0], fact, result).label).toBe('3 unsupported');
 });
 
-test('claim counts appear in the score preview and review instead of a second card button', async ({page}, info) => {
+test('both score buttons show claim counts only in the preview and full review', async ({page}, info) => {
   const result = review(posts[0].content_text);
   const fact = result.fact_check!;
   const verdicts = ['disputed', 'disputed', 'mixed', 'unverifiable', 'unverifiable', 'unverifiable', 'unverifiable', 'supported'] as const;
   fact.claims = verdicts.map((verdict, index) => ({...fact.claims[0], verdict, claim: 'Assertion ' + index}));
+  result.harm_composition!.factuality_risk = 53;
   result.harm_composition!.claim_risks = [3, 4, 5, 6].map(claim_index => ({
     claim_index, points: claim_index === 6 ? 5 : 20, editorial_label: claim_index === 6 ? 'unsupported' : 'lie',
   }));
@@ -35,11 +36,14 @@ test('claim counts appear in the score preview and review instead of a second ca
   const card = page.locator('#post-501');
   const meter = card.getByTestId('harm-meter');
   await expect(meter).toBeVisible();
-  await expect(card.locator('.card-fact-trigger')).toHaveCount(0);
+  const risk = card.locator('.card-fact-trigger');
+  await expect(risk.locator('.rank-factuality-risk')).toHaveText('53/60');
   await expect(card).not.toContainText(tally);
   if (info.project.name === 'mobile') {
-    await meter.tap();
+    await risk.tap();
   } else {
+    await risk.hover();
+    await expect(page.getByRole('tooltip')).toContainText(tally);
     await meter.hover();
     await expect(page.getByRole('tooltip')).toContainText(tally);
     await meter.click();
