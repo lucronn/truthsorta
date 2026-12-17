@@ -445,6 +445,55 @@ def test_reviewed_insult_and_its_harm_finding_count_once():
     assert signal.primary and signal.scripture.reference == "Matthew 5:22"
 
 
+def test_campaign_comparison_keeps_the_candidate_separate_from_people_described():
+    excerpt = "Men playing in Women’s Sports, the Transgender Mutilization of your Children"
+    target = "Transgender women and girls in sports, and transgender minors receiving medical care"
+    conduct = "The post describes unspecified medical care for transgender minors as mutilation."
+    act = posture("targeted_contempt", excerpt, conduct, target)
+    fact = saved_fact(rhetorical_postures=[act])
+    body = ReviewRequest(item_id="1", context="Author: @realDonaldTrump. Posted: 2026-12-12.",
+                         text=f"She wants {excerpt}, and wants to take away your Guns. "
+                              "Chauna Banks is Reckless, Radical, and Dangerous!")
+    comparison = compose_saved_review(body, fact, persist_grade=False).christlike
+    signal, = comparison.signals
+    assert signal.primary and signal.scripture.reference == "Ephesians 4:29"
+    assert signal.excerpt == excerpt and signal.conduct in signal.application
+    assert "Chauna Banks" in signal.application and "appears to describe transgender women and girls" in signal.application
+    assert "no eligibility rule or medical treatment" in signal.application
+    assert target not in signal.application and "public humiliation" not in signal.application
+    assert fact.rhetorical_postures[0].conduct == conduct
+
+    older_words = ("Men playing in Women's Sports, and Transgender Mutilization of your Children. "
+                   "Pat Moore is Reckless, Radical, and Dangerous!")
+    harm = findings("harassment", older_words, "Pat Moore", "The warning turns into a personal attack on Moore.")
+    older, = christian_alignment(body.model_copy(update={"text": older_words}), saved_fact(harm=harm)).signals
+    assert "Pat Moore" in older.application and "no eligibility rule" in older.application
+
+    for other in (body.model_copy(update={"item_type": "comment"}),
+                  body.model_copy(update={"text": f"She wants {excerpt}. A separate issue. "
+                                                  "Another Candidate is Reckless, Radical, and Dangerous!"})):
+        fallback, = christian_alignment(other, fact).signals
+        assert fallback.conduct == conduct and "Candidate" not in fallback.application
+        assert target not in fallback.application
+
+    rejected = body.model_copy(update={"text": f"I reject the statement “{body.text}”"})
+    assert not christian_alignment(rejected, fact).signals
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_speech_comparison_does_not_restate_the_target_or_make_it_the_object_of_criticism(reviewed):
+    target = "The reporter and her family"
+    words = "The reporter is a clown and so is her family."
+    reason = "The writer ridicules the reporter and her family."
+    act = posture("targeted_contempt", words, reason, target)
+    harm = findings("harassment", words, target, reason)
+    fact = saved_fact(harm=harm, rhetorical_postures=[act] if reviewed else None)
+    signal, = christian_alignment(ReviewRequest(text=words, item_type="comment"), fact).signals
+    assert signal.scripture.reference == "Ephesians 4:29"
+    assert signal.application.casefold().count(target.casefold()) == 1
+    assert "build others up" in signal.application
+
+
 def test_positive_act_is_retained_without_endorsing_serious_unresolved_claims():
     thanks = "Thank you to the volunteers for delivering meals after the flood."
     claim = "Our program reached every household in the county."
