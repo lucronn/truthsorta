@@ -1,5 +1,52 @@
-import { expect, test } from '@playwright/test';
-import { enableReaderFeatures, fixtureComment, mockAPI, posts, review } from './fixtures';
+import { expect, test, type Locator } from '@playwright/test';
+import { enableReaderFeatures, fixtureComment, mockAPI, posts, review, selectFeedFilter } from './fixtures';
+
+test('only the selected feed tab opens filters and switching tabs keeps the search and filter', async ({page, isMobile}) => {
+  await mockAPI(page, {savedReads: true});
+  if (isMobile) await page.setViewportSize({width: 320, height: 640});
+  await page.goto('/');
+  const activate = (locator: Locator) => isMobile ? locator.tap() : locator.click();
+  const postsTab = page.getByRole('tab', {name: 'Posts', exact: true});
+  const mediaTab = page.getByRole('tab', {name: 'Media', exact: true});
+  const menu = page.getByRole('menu', {name: 'Feed filters'});
+  const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
+  await expect(postsTab).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(postsTab).toContainText('With claims');
+  await expect(mediaTab).not.toHaveAttribute('aria-haspopup', 'menu');
+  await expect(menu).toBeHidden();
+  await search.fill('visual');
+  await activate(mediaTab);
+  await expect(mediaTab).toHaveAttribute('aria-expanded', 'false');
+  await expect(postsTab).not.toHaveAttribute('aria-haspopup', 'menu');
+  await activate(mediaTab);
+  await expect(mediaTab).toHaveAttribute('aria-expanded', 'true');
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['With claims', 'All reviewed', 'High harm']);
+  await expect(menu.getByRole('menuitemradio', {checked: true})).toHaveText('With claims');
+  await expect(menu).toBeInViewport({ratio: 1});
+  await activate(menu.getByRole('menuitemradio', {name: 'All reviewed'}));
+  await expect(menu).toBeHidden();
+  await expect(mediaTab).toContainText('All reviewed');
+  await expect(page).toHaveURL(/#home\?filter=reviewed&q=visual&type=media$/);
+  await expect(page.locator('#post-500')).toBeVisible();
+
+  await mediaTab.press('Space');
+  await expect(menu.getByRole('menuitemradio', {name: 'All reviewed', checked: true})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(mediaTab).toBeFocused();
+  await mediaTab.press('Enter');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(menu).toBeHidden();
+  await activate(mediaTab);
+  await expect(menu).toBeVisible();
+  await activate(page.getByRole('heading', {level: 1}));
+  await expect(menu).toBeHidden();
+  await activate(postsTab);
+  await expect(postsTab).toContainText('All reviewed');
+  await expect(search).toHaveValue('visual');
+  await expect(page).toHaveURL(/#home\?filter=reviewed&q=visual$/);
+});
 
 test('context-only support stays in All reviewed and its saved evidence remains accessible', async ({page}) => {
   const saved = review(posts[0].content_text);
@@ -15,7 +62,7 @@ test('context-only support stays in All reviewed and its saved evidence remains 
   await page.goto('/');
   await expect(page.locator('#post-500')).toBeVisible();
   await expect(page.locator('#post-501, #post-701')).toHaveCount(0);
-  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await selectFeedFilter(page, 'All reviewed');
   await expect(page.locator('#post-501 .card-fact-trigger')).toHaveText('No substantive claim');
   await expect(page.locator('#post-701 .card-fact-trigger')).toHaveText('No substantive claim');
   await page.goto('/#post-701?review=overview&claim=1');
@@ -73,7 +120,7 @@ test('archive search finds an older image by its transcript and retains the acti
     return route.fulfill({json: {items: match ? [{item, review: saved}] : [], next_cursor: null}});
   });
   await page.goto('/');
-  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await selectFeedFilter(page, 'All reviewed');
   await page.getByRole('tab', {name: 'Media'}).click();
   const search = page.getByRole('searchbox', {name: 'Search reviewed archive'});
   await search.fill('Older budget decision');
@@ -91,7 +138,7 @@ test('archive search finds an older image by its transcript and retains the acti
   await page.reload();
   await expect(search).toHaveValue('Older budget decision');
   await expect(page.getByRole('tab', {name: 'Media'})).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', {name: 'All reviewed', exact: true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('tab', {selected: true})).toHaveAccessibleDescription('Filter: All reviewed');
   await expect(found).toBeVisible();
 });
 
@@ -145,6 +192,7 @@ test('bookmarks open independently of Home media and recover saved text and revi
   await page.getByRole('tab', {name: 'Media'}).click();
   await page.getByRole('link', {name: 'Bookmarks', exact: true}).click();
   await expect(page.getByRole('tab', {name: 'Posts'})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', {selected: true})).not.toHaveAttribute('aria-haspopup', 'menu');
   await page.reload();
   const card = page.locator('#post-501');
   await expect(card).toContainText(posts[0].content_text);
@@ -326,7 +374,7 @@ test('legacy game links preserve feed order and editorial scores with community 
   await expect(page.getByRole('button', {name: 'Guess the Score'})).toHaveCount(0);
   await expect(page.getByRole('group', {name: 'Community harm rating'})).toHaveCount(0);
   await expect(page.getByTestId('harm-meter')).toHaveCount(2);
-  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await selectFeedFilter(page, 'All reviewed');
   await expect(page).toHaveURL(/#home\?filter=reviewed$/);
   expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);

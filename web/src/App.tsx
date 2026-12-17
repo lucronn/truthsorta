@@ -13,6 +13,7 @@ import { severityInk } from './severity';
 import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type PassageKey, type ReaderPage, type ReviewTarget } from './readerLinks';
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
+import { FeedTabs } from './FeedTabs';
 import { hasMaterialClaim, matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
 import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, Rankings, ReviewEntry, Thread } from './types';
 
@@ -110,8 +111,6 @@ function PostCard({ post, entries, saved, onSave, onDetails, openThreads, archiv
   </article>;
 }
 function Skeleton() { return <div className="post-skeleton" aria-label="Loading posts"><div><i /><span /></div><b /><b /><b className="short" /><section /></div>; }
-const feedFilters = [['claims', 'With claims'], ['reviewed', 'All reviewed'], ['high_harm', 'High harm']] as const;
-const postTypes = [['all', 'Posts'], ['media', 'Media']] as const;
 const scale = [
   ['none', 'Minimal', '0–9'], ['low', 'Low', '10–24'], ['medium', 'Moderate', '25–44'],
   ['high', 'High', '45–69'], ['critical', 'Critical', '70–100'],
@@ -351,21 +350,18 @@ export default function App() {
         </section>}
         {(page === 'feed' || page === 'saved') && <>
         {(page === 'feed' || bookmarkCount > 0) && <div className="feed-toolbar">
-        <div className="feed-browse"><div className="feed-tabs" role="tablist" aria-label="Post type">{postTypes.map(([type, label]) =>
-          <button key={type} id={`feed-tab-${type}`} role="tab" aria-selected={tab === type} aria-controls="feed-results" tabIndex={tab === type ? 0 : -1}
-            className={tab === type ? 'active' : ''} onClick={() => setView({media: type === 'media'})} onKeyDown={event => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-              event.preventDefault();
-              const next = event.key === 'Home' ? 'all' : event.key === 'End' ? 'media' : type === 'all' ? 'media' : 'all';
-              setView({media: next === 'media'});
-              document.getElementById(`feed-tab-${next}`)?.focus();
-            }}>{label}</button>)}</div>
-        <div className="feed-search"><Search aria-hidden="true" size={17} /><input ref={searchRef} type="search" name="q" maxLength={300} autoComplete="off" aria-label={page === 'saved' ? 'Search bookmarks' : 'Search reviewed archive'} aria-keyshortcuts="/" placeholder={page === 'saved' ? 'Search bookmarks' : 'Search archive'} value={query} onChange={event => setView({query: event.target.value})} />{query && <button className="icon-button" aria-label="Clear search" onClick={() => { setView({query: ''}); searchRef.current?.focus(); }}><X aria-hidden="true" size={15} /></button>}</div></div>
-        {page === 'feed' && <div className="feed-filters" role="group" aria-label="Feed filters">{feedFilters.map(([value, label]) =>
-          <button key={value} aria-pressed={filter === value} onClick={() => setView({filter: value})}
-            aria-description={value === 'claims' ? 'Browse scored posts with checkable claims. Search also includes completed claim reviews without a harm score.' : undefined}>
-            {label}
-          </button>)}</div>}
+          <FeedTabs tab={tab} filter={page === 'feed' ? filter : undefined} onChange={setView} />
+          <div className="feed-search">
+            <Search aria-hidden="true" size={17} />
+            <input ref={searchRef} type="search" name="q" maxLength={300} autoComplete="off"
+              aria-label={page === 'saved' ? 'Search bookmarks' : 'Search reviewed archive'} aria-keyshortcuts="/"
+              placeholder={page === 'saved' ? 'Search bookmarks' : 'Search archive'}
+              value={query} onChange={event => setView({query: event.target.value})} />
+            {query && <button className="icon-button" aria-label="Clear search"
+              onClick={() => { setView({query: ''}); searchRef.current?.focus(); }}>
+              <X aria-hidden="true" size={15} />
+            </button>}
+          </div>
         </div>}
         <div id="feed-results" role={page === 'feed' || bookmarkCount ? 'tabpanel' : undefined} aria-labelledby={page === 'feed' || bookmarkCount ? `feed-tab-${tab}` : undefined}>
         {page === 'feed' && stale && !error && <div className="partial-notice" role="status"><Info aria-hidden="true" size={15} />Showing recently saved posts while Truth Social is unavailable.</div>}

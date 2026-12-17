@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { expectCardJudgement } from './cardAssertions';
-import { mockAPI, posts, review } from './fixtures';
+import { mockAPI, posts, review, selectFeedFilter } from './fixtures';
 import { claimExplanation, factVerdict, publicExplanation, researchedVerdict } from '../src/claimResearch';
 import { harmLevelForScore, severityLabel } from '../src/severity';
 
@@ -316,7 +316,7 @@ test('unassessed media and a documented claim with an unscored harm review have 
   await mockAPI(page, {savedReads: true, savedReviews: {'500': absent, '501': assessed}});
   await page.route('**/api/feed?limit=10', route => route.fulfill({json: {posts: [posts[0], missing], next_cursor: null}}));
   await page.goto('/');
-  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await selectFeedFilter(page, 'All reviewed');
   const media = page.locator('#post-500');
   await expect(media.getByTestId('harm-meter')).toHaveText('Assessment limits');
   await expect(media.locator('.fact-badge')).toHaveText('Unassessed');
@@ -387,7 +387,7 @@ test('feed, pagination, search and saved posts', async ({ page }, info) => {
   await expect(page.getByText('2 reviewed posts')).toBeVisible();
   await page.screenshot({ path: info.outputPath('feed.png'), fullPage: true });
   await noOverflow(page);
-  await page.getByRole('button', {name: 'All reviewed', exact: true}).click();
+  await selectFeedFilter(page, 'All reviewed');
   await page.getByRole('button', { name: 'Load more posts' }).click();
   await expect(page.getByTestId('post-card')).toHaveCount(3);
   await page.getByRole('searchbox', { name: 'Search reviewed archive' }).fill('inspiring');
@@ -441,12 +441,21 @@ test('keyboard readers can skip navigation, change post types and clear their se
   await expect(search).toHaveValue('');
 
   await mediaTab.press('Enter');
-  await page.getByRole('button', { name: 'High harm', exact: true }).press('Enter');
+  await mediaTab.press('ArrowDown');
+  const menu = page.getByRole('menu', {name: 'Feed filters'});
+  await expect(menu.getByRole('menuitemradio', {name: 'With claims', checked: true})).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitemradio', {name: 'High harm'})).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(mediaTab).toBeFocused();
+  await expect(mediaTab).toHaveAccessibleDescription('Filter: High harm');
   await search.fill('unmatched phrase');
   await page.getByRole('button', { name: 'Show all reviewed posts' }).press('Enter');
   await expect(postsTab).toBeFocused();
   await expect(page).toHaveURL(/#home\?filter=reviewed$/);
-  await expect(page.getByRole('button', { name: 'All reviewed', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(postsTab).toHaveAccessibleDescription('Filter: All reviewed');
 });
 
 test('all hundred comments get a queued review and details work', async ({ page }, info) => {

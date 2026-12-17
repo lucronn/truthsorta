@@ -473,8 +473,7 @@ test('four keyboard and touch ratings leave the editorial score and the feed fil
   await enableReaderFeatures(page, {showCommunityRatings: true});
   await mockAPI(page, {savedReads: true});
   await page.goto('/');
-  const filters = page.getByRole('group', {name: 'Feed filters'});
-  const selectedFilter = filters.getByRole('button', {name: 'With claims'});
+  const activeTab = page.getByRole('tab', {selected: true});
   const card = page.getByTestId('post-card').first();
   await expect(card).toBeVisible();
   const ratings = card.getByRole('group', {name: 'Community harm rating'});
@@ -483,7 +482,7 @@ test('four keyboard and touch ratings leave the editorial score and the feed fil
   await choice.press('Space');
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
   await expect(choice).toBeFocused();
-  await expect(selectedFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect(activeTab).toHaveAccessibleDescription('Filter: With claims');
   await expect(card.getByTestId('harm-meter')).toBeVisible();
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);
   const comments = card.getByRole('button', {name: 'Show first 100 comments'});
