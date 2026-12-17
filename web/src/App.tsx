@@ -14,7 +14,7 @@ import { isPassageKey, listHash, readerRoute, reviewHash, type FeedView, type Pa
 import { useReaderHistory } from './useReaderHistory';
 import { useBookmarks } from './useBookmarks';
 import { hasMaterialClaim, matchesRecentPost, useArchiveFeed } from './useArchiveFeed';
-import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, ReviewEntry, Thread } from './types';
+import type { ArchivedPost, EditorialSnapshot, Post, RankingContext, Rankings, ReviewEntry, Thread } from './types';
 
 type OpenReview = (item: Post, parent?: Post, ranking?: RankingContext, target?: ReviewTarget) => void;
 type OpenThreads = Map<string, {thread: Thread; visible: number}>;
@@ -165,6 +165,7 @@ export default function App() {
   const [error, setError] = useState(false);
   const [stale, setStale] = useState(false);
   const [editorial, setEditorial] = useState<EditorialSnapshot | null>(null);
+  const [rankings, setRankings] = useState<Rankings | null>(null);
   const [editorialError, setEditorialError] = useState(false);
   const [archives, setArchives] = useState<Record<string, ArchiveItem | null>>({});
   const archiveRequests = useRef(new Set<string>());
@@ -283,10 +284,8 @@ export default function App() {
   const emptyTitle = page === 'saved' ? bookmarkCount ? 'No matching bookmarks' : 'No bookmarks on this device' :
     refining ? 'No matching posts' : filter === 'high_harm' ? 'No high-harm posts in this view' :
     done && filter === 'claims' ? 'No scored posts with claims' : 'No completed reviews to show';
-  const status = page === 'saved' && bookmarkCount > 0 ?
-    (refining ? `${shown.length} of ${bookmarkCount}` : bookmarkCount) + ' on this device' :
-    page === 'feed' && shown.length ? `${shown.length} reviewed ${shown.length === 1 ? 'post' : 'posts'}` :
-    loadingFeed ? 'Loading posts…' : '';
+  const feedStatus = loadingFeed && !shown.length ? 'Loading posts…' :
+    shown.length ? `${shown.length} reviewed ${shown.length === 1 ? 'post' : 'posts'}` : '';
   function renderPost(post: Post) {
     const bookmark = page === 'saved' ? saved[post.id] : undefined;
     const check = bookmarks.checks[post.id];
@@ -319,14 +318,18 @@ export default function App() {
               : page !== 'feed' && <img className="mobile-logo" src="/brand/truthsorta-mark.svg" alt="TruthSorta" />}
             <div className="feed-page-title">
               <h1>{page === 'feed' ? <><span className="home-page-name">{pageNames.feed}</span>{wordmark}</> : commentID ? 'Archived reply' : pageNames[page]}</h1>
-              {status && <p className="feed-status" role="status" aria-label={page === 'saved' ? 'Bookmark count' : undefined}>{status}</p>}
+              {page === 'saved' && bookmarkCount > 0 && <p className="feed-status" role="status" aria-label="Bookmark count">
+                {refining ? `${shown.length} of ${bookmarkCount}` : bookmarkCount} on this device
+              </p>}
             </div>
           </div>
           <div className="feed-header-actions">{page === 'feed' &&
             <button className="icon-button" onClick={() => { void load(true); void loadEditorial(true); void archiveFeed.load(); }} disabled={loadingFeed} aria-label="Refresh feed" title="Refresh feed"><RefreshCw aria-hidden="true" size={18} className={loadingFeed ? 'spin' : ''} /></button>
           }<button className="icon-button mobile-about" aria-haspopup="dialog" onClick={modalTrigger(() => setAbout(true))} aria-label="About the scores" title="About the scores"><Info aria-hidden="true" size={20} /></button></div>
         </header>
-        {page === 'rankings' && <RankingsView entries={entries} callbacks={editorial?.callbacks} onDetails={showReview} hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
+        {page === 'feed' && <div className="visually-hidden" role="status">{feedStatus}</div>}
+        {page === 'rankings' && <RankingsView data={rankings} onData={setRankings} entries={entries} callbacks={editorial?.callbacks}
+          onDetails={showReview} hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
         {authorKey && <CommenterPage key={authorKey} authorKey={authorKey} entries={entries}
           onOpen={(item, parent, section) => showReview(item, parent, undefined, section)} />}
         {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)} />}

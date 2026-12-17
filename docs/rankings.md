@@ -2,6 +2,8 @@
 
 `GET /rankings` reads the local saved-review corpus (or forwards through the existing relay). It returns `untruthful_posts`, `harmful_posts`, `commenters`, `coverage`, `methodology`, `scope`, and `generated_at`. Each list contains at most 20 entries with the item, parent if applicable, completed review, rank, factuality points, claim counts, and avatar availability. No search, Truth request, model request, queue submission, or result-cache write happens when reading rankings.
 
+When `commenters_next_cursor` is present, pass it to `GET /rankings/commenters?cursor=…` for the next 20 accounts. Append `items` in rank order and follow `next_cursor` until it is null. If the API returns HTTP 409 (`rankings_changed`), reload `GET /rankings` to restart with the current order.
+
 The production reader refreshes the shared list in the background every three minutes. Method shows its generation time. The refresh button requests a fresh calculation with `GET /rankings?refresh=true`. Concurrent refreshes share one calculation.
 
 **Pravda** orders Trump posts by sourced factuality risk on a 0–60 scale. Disputed claims start at 20 points and mixed claims start at 10. Public stakes, matched passages and linked harm can add points. A single claim contributes up to 30 points, or five for an incidental error. Each additional distinct claim has half the preceding weight. Unverifiable claims contribute zero points. Equal risk scores are ordered by higher combined harm, then by descending numeric post ID.

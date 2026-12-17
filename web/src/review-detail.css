@@ -34,6 +34,14 @@
   line-height: var(--leading-label);
   font-variant-numeric: tabular-nums;
 }
+@media (max-width: 30rem) {
+  .review-article .article-ratings {
+    font-size: var(--text-meta);
+    gap: .375rem .75rem;
+    margin-block: .375rem .75rem;
+  }
+  .article-ratings .article-verdict { margin-inline-start: auto; }
+}
 .article-ratings .fact-badge,
 .review-appendix .claim-tally > span { background: transparent; border: 0; padding: 0; white-space: normal; font-size: inherit; }
 .review-appendix .claim-tally { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin: .75rem 0; }
@@ -48,7 +56,8 @@
   color: var(--ink);
 }
 .review-dialog .review-article :is(.claim, .article-context) + .claim,
-.review-dialog .review-article .passage-finding { margin-block-start: 1.25rem; }
+.review-dialog .review-article .passage-finding { margin-block-start: 1rem; }
+.review-dialog .review-article .claim:has(.long-claim) + .claim { margin-block-start: .5rem; }
 .review-dialog .review-article .claim-verdict { border: 0; padding: 0; background: none; letter-spacing: normal; font: inherit; font-weight: 600; }
 .review-dialog .finding-heading h4 { text-transform: none; }
 .review-dialog .finding-heading h4::first-letter { text-transform: uppercase; }
@@ -71,6 +80,9 @@
 }
 .review-article .contextual-rebuttal h4 { font-size: inherit; }
 .review-article :is(div.claim-original, .selected-evidence) { margin: 0; }
+.review-article .claim > p:has(+ .claim-original .long-claim) { margin-block-end: 0; }
+.review-dialog .review-article :is(.long-claim, .more-claims) > summary { color: var(--link); }
+.review-article :is(.long-claim, .more-claims) > summary:hover { text-decoration: underline; text-underline-offset: .2em; }
 .review-dialog .review-article :is(.claim-quote, .selected-passage, .article-quote, .passage-finding blockquote) {
   max-height: none;
   overflow: visible;

@@ -43,7 +43,7 @@ from .review import review_item, saved_review
 from .review_registry import ReviewRegistry, observed_input
 from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchState
 from .review_models import ItemReview, ReviewRequest
-from .rankings import AuthorKey, CommenterProfile, Rankings, saved_commenter_profile, saved_rankings
+from .rankings import AuthorKey, CommenterProfile, RankedCommenters, Rankings, saved_commenter_profile, saved_rankings
 from .ranking_snapshot import RankingSnapshot
 from .second_analysis_store import AnalysisState, SecondAnalysisWorker, analysis_state
 from .session import get_access_token, session_status
@@ -351,6 +351,12 @@ def create_app() -> FastAPI:
         if get_settings().relay_base:
             return await _relay(request)
         return await hall.read(refresh=refresh)
+
+    @app.get("/rankings/commenters", response_model=RankedCommenters, tags=["Rankings and statistics"])
+    async def ranked_commenters(request: Request, cursor: str = Query(pattern=r"^[0-9a-f]{64}$")):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return Response(await hall.commenter_page(cursor), media_type="application/json")
 
     @app.get("/editorial", response_model=Editorial, tags=["Rankings and statistics"])
     async def editorial(request: Request):

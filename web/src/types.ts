@@ -46,7 +46,17 @@ export interface ReviewInput { item_id?: string; post_id?: string; text: string;
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
 export interface CommenterPattern { kind: 'claim_driven' | 'lower_harm_replies' | 'targeted_abuse' | 'recurring_harm'; count: number }
 export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean; commenter_pattern?: CommenterPattern | null }
-export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: RankingEntry[]; commenters: RankingEntry[]; coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null }; generated_at: string; scope: string; methodology: { untruthful: string; harmful: string; commenters: string } }
+export interface RankedCommenters { items: RankingEntry[]; next_cursor: string | null }
+export interface Rankings {
+  untruthful_posts: RankingEntry[];
+  harmful_posts: RankingEntry[];
+  commenters: RankingEntry[];
+  commenters_next_cursor?: string | null;
+  coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null };
+  generated_at: string;
+  scope: string;
+  methodology: { untruthful: string; harmful: string; commenters: string };
+}
 export interface RankingContext {
   entry: RankingEntry;
   category: keyof Rankings['methodology'];

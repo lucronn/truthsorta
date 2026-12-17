@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+import hashlib
 import json
 from typing import Annotated, Literal
+import zlib
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
 from .cache import SCHEMA_VERSION
 from .comment_selection import routine_reply
@@ -22,6 +24,7 @@ from .text import clean_text
 
 
 AuthorKey = Annotated[str, Field(pattern=r"^(?:id:[0-9]{1,64}|acct:[A-Za-z0-9_.-]{1,64})$")]
+COMMENTER_PAGE_SIZE = 20
 
 
 class CommenterProfile(BaseModel):
@@ -50,6 +53,11 @@ class RankingEntry(BaseModel):
     commenter_pattern: CommenterPattern | None = None
 
 
+class RankedCommenters(BaseModel):
+    items: list[RankingEntry] = Field(max_length=COMMENTER_PAGE_SIZE)
+    next_cursor: str | None = None
+
+
 class RankingCoverage(BaseModel):
     posts_observed: int = 0
     posts_reviewed: int = 0
@@ -64,7 +72,9 @@ class RankingCoverage(BaseModel):
 class Rankings(BaseModel):
     untruthful_posts: list[RankingEntry] = Field(default_factory=list, max_length=20)
     harmful_posts: list[RankingEntry] = Field(default_factory=list, max_length=20)
-    commenters: list[RankingEntry] = Field(default_factory=list, max_length=20)
+    commenters: list[RankingEntry] = Field(default_factory=list, max_length=COMMENTER_PAGE_SIZE)
+    commenters_next_cursor: str | None = None
+    _commenter_pages: dict[str, bytes] = PrivateAttr(default_factory=dict)
     coverage: RankingCoverage = Field(default_factory=RankingCoverage)
     generated_at: str
     scope: str = "These rankings cover saved reviews. Replies come from the first 100 available in each opened Trump thread."
@@ -73,6 +83,37 @@ class Rankings(BaseModel):
         "harmful": "Combined harm (0–100) includes content, factuality risk and presidential reach. Ties use higher factuality risk, then the newest post ID.",
         "commenters": "Each account enters once with its highest-scoring qualifying reply. Ties use higher factuality risk, then the newest reply ID. The Latin terms describe findings in that account’s reviewed replies.",
     })
+
+    def rank_commenters(self, grouped: dict[str, list[RankingEntry]]) -> None:
+        """Keep the first page public and compress the remainder as independent responses."""
+        self.coverage.harmful_commenters = len(grouped)
+        prefix = hashlib.sha256()
+        cursor = None
+        rows = []
+        for rank, (account, entries) in enumerate(grouped.items(), 1):
+            winner = entries[0]
+            rows.append(winner.model_copy(update={
+                "rank": rank,
+                "harmful_comments": len(entries),
+                "commenter_pattern": _commenter_pattern(entries),
+            }))
+            # Changes below the reader's position should not invalidate their cursor.
+            prefix.update(json.dumps([account, winner.item.id, winner.review.harm.score, winner.factuality_points]).encode())
+            if len(rows) < COMMENTER_PAGE_SIZE and rank < len(grouped):
+                continue
+            next_cursor = prefix.hexdigest() if rank < len(grouped) else None
+            if cursor is None:
+                self.commenters = rows
+                self.commenters_next_cursor = next_cursor
+            else:
+                page = RankedCommenters(items=rows, next_cursor=next_cursor)
+                self._commenter_pages[cursor] = zlib.compress(page.model_dump_json().encode(), level=1)
+            cursor = next_cursor
+            rows = []
+
+    def commenter_page(self, cursor: str) -> bytes | None:
+        page = self._commenter_pages.get(cursor)
+        return zlib.decompress(page) if page else None
 
 
 _TARGETED_ABUSE = {
@@ -258,12 +299,5 @@ def saved_rankings(store: ReviewRegistry | None = None) -> Rankings:
     grouped = {}
     for entry in sorted(comments, key=harm_order):
         grouped.setdefault(_author_key(entry.item.account, handle_ids), []).append(entry)
-    result.coverage.harmful_commenters = len(grouped)
-    result.commenters = ranked([
-        entries[0].model_copy(update={
-            "harmful_comments": len(entries),
-            "commenter_pattern": _commenter_pattern(entries),
-        })
-        for entries in list(grouped.values())[:20]
-    ])
+    result.rank_commenters(grouped)
     return result

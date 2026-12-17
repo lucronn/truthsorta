@@ -11,7 +11,7 @@ warms the newest 100 posts and their first 100 comments while reusing saved revi
 
 An independent reader and public FastAPI proxy for `@realDonaldTrump` posts + comments, with harm assessments and cited fact checks. Open the local reader at http://127.0.0.1:5173; see [`web/README.md`](web/README.md) for startup.
 
-Open **Top 20** for saved rankings of untruthful posts, harmful posts, and unique commenters with their highest-harm comment. The [ranking guide](docs/rankings.md) explains the sample, score ordering, `GET /rankings`, and offline metadata backfill. Reviews now separate verbatim `CLAIM:` passages from the reviewed assertion and evidence explanation.
+Open **Hall of Claims** for the top 20 posts by factuality risk or harm. **Commenters** shows each account’s highest-harm reply. Select **Load more commenters** to browse 20 more accounts at a time. The [ranking guide](docs/rankings.md) explains the sample, ordering, API, and offline metadata backfill.
 
 - **Clients never see** Truth username, password, OAuth client secret, or access tokens.
 - Server signs in with the Vite first-party OAuth client (`password` grant) and refreshes on `401` / cron.

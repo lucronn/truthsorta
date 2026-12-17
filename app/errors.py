@@ -14,6 +14,7 @@ MESSAGES = {
     "review_item_unknown": (404, "This item has not been observed in the feed. Reload the feed first."),
     "review_item_mismatch": (409, "The submitted content does not match the observed item."),
     "review_content_changed": (409, "This item's content changed. An explicit source recheck is required."),
+    "rankings_changed": (409, "Rankings changed. Refresh the list to continue."),
     "review_quota_exhausted": (429, "The free review allowance is exhausted. Saved assessments remain available."),
     "review_rate_limited": (429, "The free review provider is rate limited. Saved assessments remain available."),
     "review_openai_quota_exhausted": (429, "OpenAI review allowance is exhausted. Saved assessments remain available."),
