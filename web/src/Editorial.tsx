@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, History, Info, LoaderCircle, X } from 'lucid
 import wordPolicy from '../../app/editorial_word_policy.json' with { type: 'json' };
 import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import { reviewHash } from './readerLinks';
-import { measureLabel, measures, measureValue, shareLabel, weekBounds, weekChange, weekEnd, type Measure } from './recapMetrics';
+import { measureLabel, measures, measureValue, missingMeasure, shareLabel, weekBounds, weekChange, weekEnd, type Measure } from './recapMetrics';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import type { ArchiveCallback, ArchiveStats, ClaimExample, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
 
@@ -287,8 +287,10 @@ function Trends({ archive, weeks, hash, onNavigate }: RecapNavigation & { archiv
     const {start, end, full} = weekBounds(week, archive);
     const period = weekRange(start, end);
     const value = week.stats ? measureValue(week.stats, metric.key) : null;
-    return {week, start, end, full, period, value};
+    const missing = value == null ? missingMeasure(week, metric.key) : null;
+    return {week, start, end, full, period, value, missing};
   });
+  const latest = periods[0];
   // The archive summary can compare the last two complete calendar weeks even midweek.
   const comparison = selected ? index : periods.findIndex(period => period.full);
   const change = weekChange(weeks, comparison, archive, metric.key);
@@ -337,12 +339,11 @@ function Trends({ archive, weeks, hash, onNavigate }: RecapNavigation & { archiv
         {change && <span>{!selected && shortDate.formatRange(new Date(compared.start), new Date(compared.end)) + ' · '}{change}</span>}
       </div>
       <div className="recap-chart" role="group" aria-label={metric.label + ' by week'}>
-        {periods.slice().reverse().map(({week, start, period, value, full}) => {
+        {periods.slice().reverse().map(({week, start, period, value, full, missing}) => {
           const readable = measureLabel(metric.key, value);
           const compact = metric.key !== 'average' && value != null && value >= 1 && value <= 99
             ? Math.round(value).toLocaleString() + '%' : readable;
-          const description = !week.observed ? 'No archived posts' : value == null ? 'No data' : readable;
-          const caption = period + (full ? '' : ' (partial)') + ' · ' + description;
+          const caption = period + (full ? '' : ' (partial)') + ' · ' + (missing ?? readable);
           return <button key={week.starts_on} type="button" className="recap-trend-bar" data-week={week.starts_on}
             aria-label={caption} title={caption} aria-pressed={selected === week} disabled={!week.observed}
             onClick={() => show(metric.key, selected === week ? undefined : week.starts_on)}>
@@ -354,6 +355,9 @@ function Trends({ archive, weeks, hash, onNavigate }: RecapNavigation & { archiv
           </button>;
         })}
       </div>
+      {!selected && latest.week.observed > 0 && latest.missing && <p className="recap-latest-gap">
+        {shortDate.formatRange(new Date(latest.start), new Date(latest.end))} · {latest.missing}
+      </p>}
       {selected && <WeeklyPatterns key={selected.starts_on} week={selected} />}
     </section>
   </ArchiveOverview>;

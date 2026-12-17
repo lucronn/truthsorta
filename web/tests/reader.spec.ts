@@ -529,8 +529,13 @@ test('hover, keyboard, focus and cited sources', async ({ page }, info) => {
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');
   await expect(dialog.locator('.score-details')).not.toHaveAttribute('open');
   await close.press('Shift+Tab');
+  const share = dialog.getByRole('button', {name: /Copy review link|Share review/});
+  await expect(share).toBeFocused();
+  await share.press('Shift+Tab');
   const bibliography = dialog.getByRole('region', {name: 'Sources'});
   await expect(bibliography.locator('a:visible, summary:visible').last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(share).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();
   await expect(dialog.getByRole('link', { name: 'Apollo 11 — NASA' }).first()).toHaveAttribute('href', 'https://www.nasa.gov/mission/apollo-11/');

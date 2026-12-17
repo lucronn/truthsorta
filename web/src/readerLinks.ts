@@ -30,9 +30,10 @@ export function reviewHash(postID: string, commentID?: string, target: ReviewTar
   return `#post-${encodeURIComponent(postID)}${comment}?${query}`;
 }
 
-export function reviewUrl(postID: string, commentID?: string) {
+export function reviewUrl(postID: string, commentID?: string, target: ReviewTarget = 'overview', focusClaim?: number) {
   const url = new URL(window.location.pathname, window.location.origin);
-  url.hash = reviewHash(postID, commentID);
+  url.hash = reviewHash(postID, commentID, target);
+  if (focusClaim != null) url.hash += '&claim=' + (focusClaim + 1);
   return url.href;
 }
 

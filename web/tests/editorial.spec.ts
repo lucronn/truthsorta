@@ -205,6 +205,30 @@ test('archive distinguishes missing evidence, a zero harm score and an empty arc
   await expect(archive).not.toContainText('median');
 });
 
+test('weekly trends distinguish posts from claims and explain a missing week at 200% text size', async ({page}) => {
+  const stats = {...archiveStats, average_harm: 36.9, high_harm_posts: 8, posts_with_unsupported_claims: 2};
+  const latest = {...editorial.weeks[0], reviewed: 0, scored: 0, average_harm: null, stats: {
+    ...stats, observed_posts: 10, reviewed_posts: 0, scored_posts: 0, posts_with_claims: 0, average_harm: null,
+  }};
+  await mockAPI(page);
+  await page.route('**/api/editorial', route => route.fulfill({json: {weeks: [latest], callbacks: {}, archive_stats: stats}}));
+  await page.setViewportSize({width: 320, height: 640});
+  await page.goto('/#weekly-recap');
+  await page.addStyleTag({content: 'html { font-size: 200%; }'});
+  const trends = page.getByRole('region', {name: 'Weekly trends'});
+  await expect(trends.getByText(/Nov 23.*29.*No scored posts/)).toBeVisible();
+  const score = trends.getByRole('button', {name: /Average harm/}).locator('strong');
+  await expect(score).toHaveText('36.9/100');
+  expect(await score.evaluate(el => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))).toBeTruthy();
+  await expect(trends.getByRole('button', {name: /Posts with disputed claims/})).toContainText('38.9%');
+  await trends.getByRole('button', {name: /Posts with unsupported claims/}).click();
+  await expect(trends.getByText(/No assessed claims/)).toBeVisible();
+  await trends.getByRole('button', {name: /Reviewed/}).click();
+  await expect(trends.locator('.recap-trend-bar strong')).toHaveText('0%');
+  await expect(trends.locator('.recap-latest-gap')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
 test('rare verdicts and large counts stay readable with enlarged text on a narrow screen', async ({page}) => {
   const stats: ArchiveStats = {
     ...archiveStats, observed_posts: 16000, reviewed_posts: 12500, scored_posts: 12345, median_harm: 0,

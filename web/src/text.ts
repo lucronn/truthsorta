@@ -8,6 +8,13 @@ const quotes = new Map([policy.apostrophes, policy.quotation_marks].flatMap(char
   [...chars].map(char => [char, '[' + escapeRegex(chars) + ']'] as const),
 ));
 
+const postDateFormat = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+
+export function postDate(value?: string | null): string {
+  const date = Date.parse(value ?? '');
+  return Number.isFinite(date) ? postDateFormat.format(date) : '';
+}
+
 export function cleanText(value: string): string {
   const text = value.replace(invisible, '');
   return text.replace(replacements, (match, index) =>

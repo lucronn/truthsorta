@@ -142,6 +142,48 @@ test('archive search finds an older image by its transcript and retains the acti
   await expect(found).toBeVisible();
 });
 
+test('retrying the next archive page keeps earlier cards and focuses the first new post', async ({page}) => {
+  await mockAPI(page);
+  const rows = posts.map(item => ({item, review: review(item.content_text, item.media_attachments.length)}));
+  const cursors: string[] = [];
+  await page.route('**/api/feed?*', route => route.fulfill({json: {posts: [], next_cursor: null}}));
+  await page.route('**/api/editorial/feed?*', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('max_id');
+    if (!cursor) return route.fulfill({json: {items: [rows[0]], next_cursor: '501'}});
+    cursors.push(cursor);
+    if (cursors.length === 1) return route.fulfill({status: 503, json: {}});
+    return route.fulfill({json: {items: rows.slice(1), next_cursor: null}});
+  });
+  await page.goto('/#home?filter=reviewed');
+  await page.getByRole('button', {name: 'Load more posts'}).click();
+  const retry = page.getByRole('button', {name: 'Retry', exact: true});
+  await expect(retry).toBeVisible();
+  await expect(page.locator('#post-501')).toBeVisible();
+  await retry.click();
+  await expect(page.locator('#post-500')).toBeFocused();
+  await expect(page.getByTestId('post-card')).toHaveCount(3);
+  await expect(retry).toBeHidden();
+  expect(cursors).toEqual(['501', '501']);
+});
+
+test('a direct review link recovers after retry and Escape returns to its archived post', async ({page}) => {
+  await mockAPI(page);
+  const record = {item: posts[0], review: review(posts[0].content_text)};
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: record}));
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({status: 503, json: {}}), {times: 1});
+  await page.goto('/#post-501?review=overview');
+  await page.getByRole('button', {name: 'Retry', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Review & sources'});
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveTitle(/Review/);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveTitle(/Archived post/);
+  const post = page.locator('#post-501');
+  await expect(post).toBeFocused();
+  await expect(post.getByRole('button', {name: 'Review & sources'})).toContainText(/\bReview\b/, {useInnerText: true});
+});
+
 test('two Back steps close a review then restore the precise card, scroll and loaded page', async ({page}) => {
   await mockAPI(page);
   const rows = Array.from({length: 12}, (_, index) => {
@@ -339,6 +381,29 @@ test('a copied comment link opens only the exact archived reply on a fresh visit
   expect(stats.ratingLookups).toHaveLength(0);
   expect(stats.ratingSubmissions).toHaveLength(0);
   expect(stats.reviews).toHaveLength(0);
+});
+
+test('blocked bookmark storage alerts on an archived post only after saving or removing a bookmark', async ({page}) => {
+  await mockAPI(page);
+  const record = {item: posts[0], review: review(posts[0].content_text)};
+  await page.route('**/api/editorial/posts/501', route => route.fulfill({json: record}));
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'truth-reader-bookmarks') throw new DOMException('Storage denied', 'SecurityError');
+      set.call(this, key, value);
+    };
+  });
+  await page.goto('/#post-501');
+  const save = page.getByRole('button', {name: 'Bookmark post'});
+  const alert = page.getByRole('alert');
+  await expect(save).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await save.click();
+  await expect(alert).toContainText(/bookmark/i);
+  await page.getByRole('button', {name: 'Remove bookmark'}).click();
+  await expect(save).toBeVisible();
+  await expect(alert).toContainText(/bookmark/i);
 });
 
 test('a full browser store keeps both original posts and the newest review snapshot', async ({page}) => {

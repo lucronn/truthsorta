@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, BookOpen, ChevronDown, Info, LoaderCircle, RefreshCw } from 'lucide-react';
 import { editorialTags, postTags, type EditorialTag } from './Editorial';
 import { RankedCard } from './RankedCard';
-import { stamp } from './ReviewCard';
+import { postDate } from './text';
 import type { ReviewTarget } from './readerLinks';
 import { APIError, fetchRankedCommenters, fetchRankings, reviewKey, reviews } from './api';
 import { commenterBadges } from './commenterBadges';
@@ -181,7 +181,7 @@ export function RankingsView({ data, onData, entries, callbacks, onDetails, hash
             <dd>{badge.glossary}</dd>
           </div>)}
         </dl>}
-        {coverage?.oldest_post && coverage?.newest_post && <p>Posts observed from {stamp(coverage.oldest_post)} to {stamp(coverage.newest_post)}.</p>}
+        {coverage?.oldest_post && coverage?.newest_post && <p>Posts observed from {postDate(coverage.oldest_post)} to {postDate(coverage.newest_post)}.</p>}
         <p>Updated <time dateTime={data.generated_at}>{new Date(data.generated_at).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}</time></p>
       </details>}
       </div>

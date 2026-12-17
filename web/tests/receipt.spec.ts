@@ -8,7 +8,8 @@ import {announcement, announcementReview, announcementSource} from './fixtures/a
 const paragraphs = Array.from({length: 24}, (_, index) =>
   `Paragraph ${index + 1}  retains its spacing. The archived wording continues with a second sentence and a final detail.`);
 const original = [...paragraphs, 'A long token ' + 'e\u0301'.repeat(130) + ' 👩‍🚀', 'This is the end of the complete original.'].join('\n\n');
-const item = {...posts[0], content_text: original};
+test.use({timezoneId: 'America/New_York', locale: 'en-US'});
+const item = {...posts[0], content_text: original, created_at: '2026-12-13T03:06:10.308Z'};
 
 test('a long original downloads as complete numbered portrait PNGs with sources beside their evidence', async ({page}, info) => {
   const saved = review(original, 0, 'disputed');
@@ -21,6 +22,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   await page.route('**/api/editorial/posts/501', route => route.fulfill({json: {item, review: saved}}));
   await page.addInitScript(captureReceiptPaints);
   await page.goto('/#post-501');
+  await expect(page.locator('.rank-author-meta time')).toHaveText('Dec 12, 2026');
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', {name: 'Share as image'}).click();
   const download = await downloading;
@@ -49,6 +51,7 @@ test('a long original downloads as complete numbered portrait PNGs with sources 
   }
   expect(directory).toBe(end);
   const paints = await page.evaluate(() => (window as RecordedWindow).receiptPaints);
+  expect(paints.some(row => row.text === 'Dec 12, 2026')).toBe(true);
   expect(paints.some(row => row.text === '42/100 · Moderate')).toBe(true);
   expect(paints.some(row => row.text === 'Factuality risk 30/60 · Disputed')).toBe(true);
   const originalRows = paints.filter(row => row.size === 34);

@@ -343,9 +343,13 @@
 
 @container card (width < 40rem) {
   .rank-comment-header { column-gap: 6px; }
-  .card-tools { gap: 0; margin-inline-end: -4px; }
-  .card-tools .tool-caption { display: none; }
-  .card-tools :is(.card-review-action, .receipt-action) > span { padding: 0; }
+  .card-tools { gap: 3px; margin-inline-end: -4px; }
+  .card-tools .receipt-action .tool-caption { display: none; }
+  .card-tools .receipt-action > span { padding: 0; }
+}
+@container card (width < 30rem) {
+  .card-tools .card-review-action :is(svg, .tool-caption) { display: none; }
+  .card-tools .card-review-action > span { padding: 0 9px; }
 }
 @container card (width < 36rem) {
   .card-score, .card-judgement { flex-direction: column; gap: 1px; padding: 4px 2px; }
@@ -376,6 +380,8 @@
 @container card (max-width: 22rem) {
   .rank-comment-header .ranked-author { --avatar-size: 32px; }
   .rank-comment-header .ranked-author :is(h2, h4) { font-size: .875rem; }
+  .card-tools .card-review-action > span { padding-inline: 6px; }
+  .capture-card .ranked-author .rank-author-meta { letter-spacing: -.015em; }
 }
 @container card (max-width: 21rem) {
   .rank-card-footer .post-actions .comment-count { display: none; }
@@ -422,6 +428,8 @@
 }
 
 @container rankings (max-width: 18rem) {
+  .ranking-tabs { grid-template-columns: auto auto auto; }
+  .rankings-view .ranking-tabs button { font-size: min(.8125rem, 5cqi); padding-inline: 2px; }
   .rankings-view .ranking-coverage { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 0; }
   .rankings-view .ranking-coverage > div { grid-row: auto; grid-template-rows: auto; padding: 8px 10px; }
   .ranking-coverage > div + div { border-inline-start: 0; border-top: 1px solid var(--line); }
