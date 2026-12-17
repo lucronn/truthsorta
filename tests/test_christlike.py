@@ -2,7 +2,7 @@ import pytest
 
 from conftest import seed_historical_result
 from app.christlike import christian_alignment
-from app.review import compose_saved_review
+from app.review import compose_saved_review, review_item
 from app.review_assertions import clean_assertion
 from app.review_evidence import anchor_findings, attributable_findings, attributable_text, needs_highlight_recheck
 from app.review_models import FactReview, ReviewRequest
@@ -388,6 +388,125 @@ def posture(act, excerpt, conduct, target=None, *, source="text", claim_index=No
                 evidence_from=source, claim_index=claim_index)
 
 
+@pytest.mark.parametrize("include_precaution", [True, False])
+def test_saved_blame_survives_partial_or_empty_posture_list(include_precaution, monkeypatch):
+    safety = "This operation would be a controlled one rather than a large, spontaneous explosion."
+    blame = "I will hold the incoming Governor responsible for any and all death or destruction."
+    harm = findings("scapegoating", blame, "Rob Sand", "The post assigns Sand blanket blame for hypothetical harm.")
+    act = posture("take_safety_precaution", safety, "The proposal aims to protect people exposed to the danger.")
+    claims = [
+        dispute("The governor can override any court order.", "The order binds the governor."),
+        dispute("The court has already approved the proposal.", "The court has scheduled a hearing."),
+    ]
+    fact = saved_fact(harm=harm, claims=claims, verdict="disputed", rhetorical_postures=[act] if include_precaution else [])
+    body = ReviewRequest(text=f"{safety} {claims[0]['claim']} {claims[1]['claim']} {blame}")
+    monkeypatch.setattr("app.review.fact_review", lambda _: fact)
+    fresh = review_item(body)
+    saved = compose_saved_review(body, fact, persist_grade=False)
+    assert fresh.christlike == saved.christlike
+    assert saved.content_harm.level == "low" and saved.harm.level == "high"
+    assert saved.christlike.verdict == "in_tension"
+    primary, = [s for s in saved.christlike.signals if s.primary]
+    assert primary.scripture.reference == "John 7:24" and primary.excerpt == blame
+    assert "Rob Sand" in primary.application
+    if include_precaution:
+        assert [s.excerpt for s in saved.christlike.signals if s.direction == "supports"] == [safety]
+
+
+def test_business_approval_and_compliance_do_not_outweigh_a_documented_scope_correction():
+    praise = "The board made the correct and proper decision to return the CEO to office."
+    compliance = "The company should continue its internal investigation of compliance with export controls."
+    assertion = "The attorney general confirmed that the government had no evidence of unlawful conduct by the CEO."
+    body = ReviewRequest(text=" ".join([praise, compliance, assertion]))
+    claim = {"claim": assertion, "verdict": "mixed", "source_urls": [SOURCE],
+             "explanation": "The finding concerns two customer investigations. That supports a narrower account of the conclusion, not a comprehensive government review."}
+    fact = saved_fact(verdict="mixed", claims=[claim], rhetorical_postures=[
+        posture("give_credit", praise, "The post praises the board's decision."),
+        posture("take_safety_precaution", compliance, "The post recommends that the company review compliance.")],
+        evidence_quotes=[{"claim_index": 0, "source_url": SOURCE, "quote": "Two customer investigations found no evidence of wrongdoing."}],
+        evidence_audit=[{"url": SOURCE, "retrieved_at": "2026-11-27", "content_sha256": "fixture", "kind": "page"}])
+    comparison = christian_alignment(body, fact)
+    assert comparison.verdict == "in_tension"
+    signal, = comparison.signals
+    assert signal.primary and signal.scripture.reference == "1 Thessalonians 5:21"
+    assert signal.fact_source_url == SOURCE and "two customer investigations" in signal.application
+    unresolved = fact.claims[0].model_copy(update={"explanation": "The record leaves some questions open."})
+    for change in ({"evidence_audit": []}, {"evidence_quotes": []}, {"claims": [unresolved]}, {"context_claim_indices": [0]}):
+        assert not christian_alignment(body, fact.model_copy(update=change)).signals
+    assert not christian_alignment(ReviewRequest(text=f'{praise} {compliance} I disagree with this statement: “{assertion}”'), fact).signals
+
+
+def test_reviewed_insult_and_its_harm_finding_count_once():
+    words = "The director is a clown."
+    harm = findings("harassment", words, "The director", "The post insults the director.")
+    act = posture("name_calling", words, "The post calls the director a clown.", "The director")
+    result = christian_alignment(ReviewRequest(text=words), saved_fact(harm=harm, rhetorical_postures=[act]))
+    signal, = result.signals
+    assert signal.primary and signal.scripture.reference == "Matthew 5:22"
+
+
+def test_campaign_comparison_keeps_the_candidate_separate_from_people_described():
+    excerpt = "Men playing in Women’s Sports, the Transgender Mutilization of your Children"
+    target = "Transgender women and girls in sports, and transgender minors receiving medical care"
+    conduct = "The post describes unspecified medical care for transgender minors as mutilation."
+    act = posture("targeted_contempt", excerpt, conduct, target)
+    fact = saved_fact(rhetorical_postures=[act])
+    body = ReviewRequest(item_id="1", context="Author: @realDonaldTrump. Posted: 2026-12-12.",
+                         text=f"She wants {excerpt}, and wants to take away your Guns. "
+                              "Chauna Banks is Reckless, Radical, and Dangerous!")
+    comparison = compose_saved_review(body, fact, persist_grade=False).christlike
+    signal, = comparison.signals
+    assert signal.primary and signal.scripture.reference == "Ephesians 4:29"
+    assert signal.excerpt == excerpt and signal.conduct in signal.application
+    assert "Chauna Banks" in signal.application and "appears to describe transgender women and girls" in signal.application
+    assert "no eligibility rule or medical treatment" in signal.application
+    assert target not in signal.application and "public humiliation" not in signal.application
+    assert fact.rhetorical_postures[0].conduct == conduct
+
+    older_words = ("Men playing in Women's Sports, and Transgender Mutilization of your Children. "
+                   "Pat Moore is Reckless, Radical, and Dangerous!")
+    harm = findings("harassment", older_words, "Pat Moore", "The warning turns into a personal attack on Moore.")
+    older, = christian_alignment(body.model_copy(update={"text": older_words}), saved_fact(harm=harm)).signals
+    assert "Pat Moore" in older.application and "no eligibility rule" in older.application
+
+    for other in (body.model_copy(update={"item_type": "comment"}),
+                  body.model_copy(update={"text": f"She wants {excerpt}. A separate issue. "
+                                                  "Another Candidate is Reckless, Radical, and Dangerous!"})):
+        fallback, = christian_alignment(other, fact).signals
+        assert fallback.conduct == conduct and "Candidate" not in fallback.application
+        assert target not in fallback.application
+
+    rejected = body.model_copy(update={"text": f"I reject the statement “{body.text}”"})
+    assert not christian_alignment(rejected, fact).signals
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_speech_comparison_does_not_restate_the_target_or_make_it_the_object_of_criticism(reviewed):
+    target = "The reporter and her family"
+    words = "The reporter is a clown and so is her family."
+    reason = "The writer ridicules the reporter and her family."
+    act = posture("targeted_contempt", words, reason, target)
+    harm = findings("harassment", words, target, reason)
+    fact = saved_fact(harm=harm, rhetorical_postures=[act] if reviewed else None)
+    signal, = christian_alignment(ReviewRequest(text=words, item_type="comment"), fact).signals
+    assert signal.scripture.reference == "Ephesians 4:29"
+    assert signal.application.casefold().count(target.casefold()) == 1
+    assert "build others up" in signal.application
+
+
+def test_positive_act_is_retained_without_endorsing_serious_unresolved_claims():
+    thanks = "Thank you to the volunteers for delivering meals after the flood."
+    claim = "Our program reached every household in the county."
+    fact = saved_fact(verdict="unverifiable", claims=[{"claim": claim, "verdict": "unverifiable",
+        "explanation": "The record has no county-wide count.", "source_urls": []}],
+        rhetorical_postures=[posture("give_credit", thanks, "Thanks the volunteers for delivering meals.")])
+    body = ReviewRequest(text=f"{thanks} {claim}")
+    assert christian_alignment(body, fact, harm_level="low").verdict == "aligns"
+    comparison = christian_alignment(body, fact, harm_level="high")
+    assert comparison.verdict == "unclear" and comparison.evidence_note
+    assert [(s.direction, s.excerpt) for s in comparison.signals] == [("supports", thanks)]
+
+
 @pytest.mark.parametrize(("act", "excerpt", "conduct", "reference"), [
     ("deny_welcome", "The new neighbors cannot stay here.", "The writer calls for turning the new neighbors away.", "Matthew 25:35"),
     ("collective_blame", "One resident did it, so every neighbor bears the blame.", "The writer assigns one resident's guilt to every neighbor.", "Ezekiel 18:20"),
@@ -450,6 +569,10 @@ def test_saved_acts_keep_dominance_mixed_direction_and_express_violence():
     comparison = christian_alignment(body, saved_fact(rhetorical_postures=acts))
     assert comparison.verdict == "mixed"
     assert [(s.excerpt, s.primary) for s in comparison.signals] == [(appeal, True), (boast, False)]
+    for level in ("high", "critical"):
+        serious = christian_alignment(body, saved_fact(rhetorical_postures=acts), harm_level=level)
+        assert serious.verdict == "in_tension"
+        assert [(s.excerpt, s.primary) for s in serious.signals] == [(appeal, False), (boast, True)]
     threat = "Attack anyone who comes to the shelter."
     harm = findings("incitement", threat, "Shelter visitors", "The writer directs readers to attack shelter visitors.")
     comparison = christian_alignment(ReviewRequest(text=f"{body.text} {threat}"), saved_fact(harm=harm, rhetorical_postures=acts))

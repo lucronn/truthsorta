@@ -9,12 +9,12 @@ from .budget import wait_for_result, work_budget
 from .christlike import christian_alignment
 from .cache import ResultCache, cache_key
 from .errors import CacheError, ServiceError
-from .harm import score_text_heuristic
+from .harm import rated_score, score_text_heuristic
 from .comment_selection import routine_reply
 from .harm_composition import composed_harm, speaker_context
 from .images import image_identities
 from .models import HARM_ORDINAL, HarmScore
-from .review_assertions import display_fact_review, post_has_claim
+from .review_assertions import display_fact_review, post_has_claim, select_material_claims
 from .review_corrections import correct_review_attribution, presidential_verdict
 from .review_evidence import anchor_findings, clean_review_input, has_scored_evidence, needs_highlight_recheck
 from .review_guidance import MISLEADING_CONTEXT_CHECK, PRESIDENTIAL_ACCOUNTABILITY, RHETORICAL_ANALYSIS
@@ -110,7 +110,7 @@ exclusion, dehumanization, harassment and false or misleading claims. Do not
 infer identity, intent or affiliation from a name, appearance or lone symbol.
 """
 
-_REVIEW_RULES = """
+_CONTENT_RULES = """
 For each finding give an exact excerpt from the item or a concrete visible cue,
 target, explanation, status, confidence and supporting URLs. Identified coded
 hate and dog whistles require retrieved contextual evidence. Possible readings
@@ -122,6 +122,10 @@ carry no harm.
 For threats, incitement or targeted abuse, quote a unique passage that contains
 the harmful action and the author's stance. Include nearby wording if it
 distinguishes endorsement from condemnation. Describe image evidence visibly.
+In conduct and explanations, distinguish the person being criticized from
+people demeaned by the wording. Name each once in natural prose. Attribute
+alleged positions to the speaker, mark inferences, and never supply an
+unstated policy or treatment. Keep target lists out of the explanation.
 
 Check up to eight consequential claims, prioritizing public stakes and claims
 used to target others. Check factual premises implied by loaded questions,
@@ -132,15 +136,32 @@ author's statement is not corroboration. Misinformation requires a cited
 disputed or mixed claim and claim_indices. Disinformation also requires cited
 evidence of intent. Disclose unexamined claims or material limits.
 
-Score observable content severity: 0 for benign or uncertain; 10–24 targeted
-insults; 25–44 harassment, dehumanization or coded targeting; 45–69 severe hate,
-intimidation, doxxing or mobilized harassment; 70–100 credible violence or
-incitement. Positive scores require identified findings. Factuality is scored
-separately. Score accompanying targeting or abuse on its own evidence. Set
+Score observable content before reach or factuality. Weigh the act, specificity
+of the target, immediacy, mobilization and credible evidence. Use 0 for benign
+or uncertain, 10–24 for insults, 25–44 for targeted harassment, 45–69 for
+intimidation, doxxing or organized abuse. Treat racist abuse and violence as
+critical, including racist imagery. Distinguish stereotyping, dehumanization,
+credible threats and direct calls for physical harm within the critical range.
+Reserve 100 for an endorsed call for physical violence reinforced by a distinct
+visual cue. The application grades evidence independently of the raw number.
+
+Use severity_evidence=null for routine, ambiguous, quoted, reported or rejected
+conduct. For identified racism use kind racist_abuse, for violence violent_act,
+and for an endorsed call to cause physical injury or death use violent_call and
+category incitement. Policy demands or references to violence alone do not qualify.
+Set supports_call_index=null unless a distinct assessed visual reinforces that
+specific violent call. Then record a separate image finding with the visible
+racist depiction, violent act or other reinforcing cue in excerpt, explain the
+connection, and set supports_call_index to the call finding's zero-based index.
+Use kind supporting_visual for other cues. Never count text repeated in a screenshot,
+unrelated photos, a mere attachment or another speaker's words as corroboration.
+Positive scores require identified findings. Factuality is scored separately. Set
 images_assessed true iff images were supplied. Images alone do not authenticate
 identity, location, date or circumstances. Return schema JSON only, with concise
 summary and explanations and explicit coverage limits.
-""" + RHETORICAL_ANALYSIS + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
+"""
+
+_REVIEW_RULES = _CONTENT_RULES + RHETORICAL_ANALYSIS + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
 
 
 _SYSTEM = _REVIEW_TASK + _TEXT_HARM_RULES + _REVIEW_RULES
@@ -148,7 +169,7 @@ _SYSTEM = _REVIEW_TASK + _TEXT_HARM_RULES + _REVIEW_RULES
 # Use a compact visual rubric so the free vision routes retain output budget.
 _VISUAL_HARM_RULES = """HARM RUBRIC: Read captions and images together. Check threats, incitement, group
 blame, coded hate, exclusion, harassment and distorted statistics. A racial or
-gender caricature with degrading captions can warrant high harm (45–69) without
+gender caricature with degrading captions can constitute targeted abuse without
 a threat. Describe the cues and target in an image finding. Check context-dependent symbols
 against sources and consider counterspeech or benign uses. Affiliation alone
 does not establish hate. Distinguish visible claims from descriptions and from
@@ -158,14 +179,32 @@ to its visible speaker.
 """
 _VISION_SYSTEM = _REVIEW_TASK + _VISUAL_HARM_RULES + _REVIEW_RULES
 
+# Preserve space for the visual evidence and reply on smaller provider budgets.
+_COMPACT_VISION_SYSTEM = _REVIEW_TASK + _VISUAL_HARM_RULES + _CONTENT_RULES + """
+Check implicit premises, coded hostility, indirect violence, scapegoating,
+campaigns, distortion, intimidation and conspiratorial framing. Distinguish
+the author's position from reporting, rebuttal and satire. Use source-backed
+context and explain concrete harm. For rhetorical_postures lead with the
+dominant attributable act and link each to the exact cue. Use [] when unclear.
+Include material clashes alongside genuine care. Praise alone is not gratitude.
+For safety, name the action and who it protects. Check the scope of cited findings.
+""" + MISLEADING_CONTEXT_CHECK + PRESIDENTIAL_ACCOUNTABILITY
+
 
 def review_key(body: ReviewRequest) -> str:
     cfg = get_settings()
+    # This lookup predates the item registry. Reconstruct its historical
+    # schema so a new evidence field cannot turn a saved review into a miss.
+    schema = ReviewContent.model_json_schema()
+    definitions = schema["$defs"]
+    definitions.pop("SeverityEvidence")
+    definitions["HarmFinding"]["properties"].pop("severity_evidence")
+    definitions["HarmFinding"]["required"].remove("severity_evidence")
     return cache_key("sourced-review", {
         "version": RUBRIC_VERSION, "provider": cfg.provider, "endpoint": cfg.agent_base,
         "model": cfg.model, "reasoning": cfg.reasoning,
         "prompt": hashlib.sha256(_LEGACY_SYSTEM.encode()).hexdigest(),  # Locate pre-registry reviews.
-        "schema": ReviewContent.model_json_schema(), "max_output_tokens": 6000,
+        "schema": schema, "max_output_tokens": 6000,
         "search_context": "medium", "max_tool_calls": 6,
     }, {"text": body.text, "context": body.context, "images": image_identities(body.image_urls),
         "related_comments": [c.model_dump() for c in body.related_comments], "media_present": body.media_present, "item_type": body.item_type})
@@ -243,6 +282,13 @@ def fact_review(body: ReviewRequest) -> FactReview:
                 _release(store, [claim])
 
 
+def _graded_content(content: HarmScore, fact: FactReview, points: int) -> tuple[HarmScore, FactReview]:
+    """Keep the two reader representations consistent without editing the signed evidence."""
+    rated = rated_score(content, points)
+    detail = fact.content_harm.model_copy(update={"score": points, "level": rated.level})
+    return rated, fact.model_copy(update={"content_harm": detail})
+
+
 def review_item(body: ReviewRequest) -> ItemReview:
     with work_budget():
         body = ReviewRegistry().canonical(body)
@@ -250,6 +296,7 @@ def review_item(body: ReviewRequest) -> ItemReview:
         routine = body.item_type == "comment" and routine_reply(body.text, has_media=bool(body.image_urls) or body.media_present)
         try:
             result.fact_check = anchor_findings(body, correct_review_attribution(body, fact_review(body)))
+            result.fact_check = select_material_claims(body, result.fact_check, get_settings().cache_path)
             result.highlight_recheck_required = needs_highlight_recheck(body, result.fact_check)
             result.fact_check_status = result.fact_check.fact_check_status
             if routine:
@@ -257,7 +304,6 @@ def review_item(body: ReviewRequest) -> ItemReview:
                 result.disposition = "skipped"
                 result.disposition_reason = "Routine acknowledgment or slogan without substantive content; no model work performed."
                 return result
-            result.christlike = christian_alignment(body, result.fact_check)
             content = result.fact_check.content_harm
             result.content_harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                                            categories=content.categories, rationale=content.rationale,
@@ -271,10 +317,13 @@ def review_item(body: ReviewRequest) -> ItemReview:
             if not body.image_urls and not body.regrade_only:
                 result.content_harm = score_text_heuristic(body.text).model_copy(update={"fallback_reason": exc.code})
         if result.content_harm:
-            composed = composed_harm(result.content_harm, result.fact_check, speaker_context(body, result.fact_check))
+            composed = composed_harm(result.content_harm, result.fact_check, speaker_context(body, result.fact_check), body=body)
             result.harm = composed.harm
             result.harm_composition = composed.composition
         if result.fact_check and result.harm:
+            result.content_harm, result.fact_check = _graded_content(
+                result.content_harm, result.fact_check, result.harm_composition.content_score)
+            result.christlike = christian_alignment(body, result.fact_check, harm_level=result.harm.level)
             result.has_scored_evidence = has_scored_evidence(body, result.fact_check, result.harm_composition)
             show = result.harm.score > 0 and result.has_scored_evidence
             result.disposition = "show" if show else "hide"
@@ -337,21 +386,25 @@ def compose_saved_review(body: ReviewRequest, fact: FactReview, *, persist_grade
     if fact.provider == "local" and body.item_type == "comment":
         return ItemReview(harm_scope="text", disposition="skipped", fact_check_status="no_verifiable_claim",
                           disposition_reason="Cached routine phrase exclusion; no model work performed.")
+    database = grade_store.path if grade_store is not None else archive_path or get_settings().cache_path
+    fact = select_material_claims(body, fact, database)
     content = fact.content_harm
     harm = HarmScore(level=content.level, score=content.score, ordinal=HARM_ORDINAL[content.level],
                      categories=content.categories, rationale=content.rationale,
                      engine="heuristic" if fact.provider == "local" else "agent", model=fact.model, cached=True)
-    speaker = speaker_context(body, fact, cache_path=grade_store.path if grade_store is not None else archive_path)
+    speaker = speaker_context(body, fact, cache_path=database)
     if persist_grade or grade_store is not None:
-        composed = composed_harm(harm, fact, speaker, store=grade_store, read_only=not persist_grade)
+        composed = composed_harm(harm, fact, speaker, body=body, store=grade_store, read_only=not persist_grade)
     else:
         from .harm_composition import compose_harm
-        composed = compose_harm(harm, fact, speaker)
+        composed = compose_harm(harm, fact, speaker, body=body)
         composed.harm.cached = composed.composition.cached = True
         composed.composition.graded_at = None  # Derived on read; no persisted regrade took place.
+    harm, fact = _graded_content(harm, fact, composed.composition.content_score)
     grounded = has_scored_evidence(body, fact, composed.composition)
     show = composed.harm.score > 0 and grounded
-    return ItemReview(christlike=christian_alignment(body, fact), harm=composed.harm, content_harm=harm,
+    comparison = christian_alignment(body, fact, harm_level=composed.harm.level)
+    return ItemReview(christlike=comparison, harm=composed.harm, content_harm=harm,
                       has_scored_evidence=grounded,
                       highlight_recheck_required=needs_highlight_recheck(body, fact),
                       has_post_claim=post_has_claim(body, fact) if body.item_type == "post" else None,

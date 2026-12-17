@@ -1,7 +1,57 @@
 import { test, expect } from '@playwright/test';
-import { claimExplanation, claimRiskLabel, claimTallies } from '../src/claimResearch';
-import { completedReview, factualityRating } from '../src/reviewStatus';
+import { cardVerdict, claimExplanation, claimRiskLabel, claimTallies } from '../src/claimResearch';
+import { completedReview, factBrief, factualityRating, factualityRisk } from '../src/reviewStatus';
 import { mockAPI, posts, review } from './fixtures';
+
+test('background details cannot confer a supported rating or supply evidence for Sorta true', () => {
+  const saved = review(posts[0].content_text);
+  const fact = saved.fact_check!;
+  fact.context_claim_indices = [0];
+  expect(cardVerdict(fact)).toEqual({label: 'No substantive claim', verdict: 'no_verifiable_claim'});
+  expect(factualityRisk(saved)).toBeUndefined();
+  expect(claimTallies(fact)).toEqual([]);
+  expect(factBrief(fact).shown).toEqual([]);
+  fact.claims.push({...fact.claims[0], claim: 'The budget doubled.', verdict: 'mixed', source_urls: []});
+  expect(cardVerdict(fact).verdict).toBe('unverifiable');
+  expect(factBrief(fact).gaps).toEqual([{index: 1, searched: false}]);
+  fact.claims[1].source_urls = fact.claims[0].source_urls;
+  expect(cardVerdict(fact).label).toBe('Sorta true');
+  fact.claims[1].verdict = 'disputed';
+  expect(cardVerdict(fact).verdict).toBe('disputed');
+});
+
+test('the active risk and its research retain the original claim number after filtering context', async ({page, isMobile}) => {
+  const item = {...posts[0], id: '655', content_text: 'The family arrived today. The state paid for their trip.'};
+  const saved = review(item.content_text);
+  const fact = saved.fact_check!;
+  fact.context_claim_indices = [0];
+  fact.claims[0].claim = 'The family arrived today.';
+  fact.claims[0].explanation = 'The itinerary gives the arrival date.';
+  fact.claims.push({claim: 'The state paid for their trip.', explanation: 'The ledger lists no reimbursement.', verdict: 'unverifiable', source_urls: []});
+  fact.claim_research = [{claim_index: 1, query: 'state travel ledger', status: 'inconclusive', sources_reviewed: 2}];
+  Object.assign(saved.harm_composition!, {claim_risks: [{claim_index: 1, editorial_label: 'unsupported', points: 10}],
+    factuality_risk: 10, factuality_adjustment: 10, claim_indices: [1]});
+  expect(claimTallies(fact, saved)).toEqual([{label: 'unsupported', verdict: 'unverifiable', indices: [1]}]);
+  await mockAPI(page);
+  await page.route('**/api/editorial/posts/655', route => route.fulfill({json: {item, review: saved}}));
+  await page.goto('/#post-655');
+  const button = page.locator('#post-655 .card-fact-trigger');
+  await expect(button).toHaveAccessibleName(/^Factuality: Unsupported · 10\/30 risk\./);
+  if (isMobile) await button.tap();
+  else {
+    await button.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Unsupported · 10/30 risk');
+    await button.click();
+  }
+  const dialog = page.getByRole('dialog');
+  const article = dialog.getByTestId('actual-truth');
+  await expect(article.locator('.article-verdict')).toHaveText('Unsupported · 10/30 risk');
+  await expect(article.getByRole('article', {name: 'Claim 2'})).toContainText('The ledger lists no reimbursement.');
+  await expect(article).not.toContainText('The itinerary gives the arrival date.');
+  await dialog.getByText('Review details', {exact: true}).click();
+  await expect(dialog.locator('.review-appendix')).toContainText('The itinerary gives the arrival date.');
+  await expect(dialog.getByRole('region', {name: 'Sources'}).getByRole('link', {name: 'Apollo 11 — NASA'})).toBeVisible();
+});
 
 test('each unsupported claim gets a risk score even when research is still open', () => {
   const result = review(posts[0].content_text, 0, 'unverifiable');
@@ -30,7 +80,7 @@ test('both score buttons show claim counts only in the preview and full review',
   result.harm_composition!.claim_risks = [3, 4, 5, 6].map(claim_index => ({
     claim_index, points: claim_index === 6 ? 5 : 20, editorial_label: claim_index === 6 ? 'unsupported' : 'lie',
   }));
-  const tally = '2 disputed · 1 mixed · 3 lies (editorial) · 1 unsupported · 1 supported';
+  const tally = '2 disputed · 1 mixed · 3 lies · 1 unsupported · 1 supported';
   await mockAPI(page, {savedReads: true, savedReviews: {'501': result}});
   await page.goto('/');
   const card = page.locator('#post-501');
@@ -84,7 +134,7 @@ test('a single editorial rating appears once in the article and preserves the re
   await page.goto('/#post-' + item.id + '?review=overview');
   const dialog = page.getByRole('dialog', {name: 'Review & sources'});
   const article = dialog.locator('.review-article');
-  await expect(article.getByText('Lie (editorial) · 20/30 risk', {exact: true})).toHaveCount(1);
+  await expect(article.getByText('Lie · 20/30 risk', {exact: true})).toHaveCount(1);
   await expect(article).toContainText('48/100 · High harm');
   await expect(article).toContainText('The county records give no opening date.');
   await expect(dialog.locator('.review-appendix')).not.toHaveAttribute('open');

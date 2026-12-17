@@ -25,18 +25,23 @@ function leadingChristianObservation(signals: ChristianAlignmentAssessment['sign
     || clashes.find(signal => signal.behavior !== 'An assertion contradicted by evidence') || clashes[0] || signals[0];
 }
 
+function cardObservation({verdict, signals}: ChristianAlignmentAssessment) {
+  const matching = signals.filter(signal =>
+    verdict === 'mixed' || signal.direction === (verdict === 'aligns' ? 'supports' : 'clashes'));
+  return leadingChristianObservation(matching.filter(signal => scriptureExcerpt(signal.scripture.reference)));
+}
+
 export function cardTeaching(review: Review) {
   const assessment = review.christlike;
   if (!assessment) return;
-  const {verdict, signals} = assessment;
-  const judgement = christianJudgment(verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
+  const judgement = christianJudgment(assessment.verdict, review.content_harm?.level ?? review.fact_check?.content_harm.level);
   if (!judgement) return;
-  const matching = signals.filter(signal =>
-    verdict === 'mixed' || signal.direction === (verdict === 'aligns' ? 'supports' : 'clashes'));
-  const lead = leadingChristianObservation(matching.filter(signal => scriptureExcerpt(signal.scripture.reference)));
-  const verse = lead && scriptureExcerpt(lead.scripture.reference);
-  if (verse) return {verse, judgement};
+  const observation = cardObservation(assessment);
+  const verse = observation && scriptureExcerpt(observation.scripture.reference);
+  if (verse) return {verse, judgement, observation};
 }
+
+export type Teaching = NonNullable<ReturnType<typeof cardTeaching>>;
 
 export function Judgement({label}: {label: string}) {
   return <span className="bible-judgement" role="group" aria-label="Biblical judgement">
@@ -97,7 +102,7 @@ export function ChristianAlignment({ assessment, contentLevel }: {
 }) {
   const verdict = assessment?.verdict;
   if (!assessment || !verdict) return null;
-  const lead = leadingChristianObservation(assessment.signals);
+  const lead = cardObservation(assessment) ?? leadingChristianObservation(assessment.signals);
   const observations = lead ? [lead, ...assessment.signals.filter(signal => signal !== lead).sort(
     (a, b) => Number(a.direction === 'supports') - Number(b.direction === 'supports'),
   )] : [];

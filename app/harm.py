@@ -100,6 +100,31 @@ _LEVEL_THRESHOLDS: tuple[tuple[int, HarmLevel, HarmLevelName], ...] = (
 )
 
 
+def standard_points(raw: int) -> int:
+    """Full weight through 55, then one point per four and finally per 28."""
+    if raw <= 55:
+        return raw
+    if raw <= 135:
+        return 55 + (raw - 55 + 2) // 4
+    return min(79, 75 + (raw - 135 + 14) // 28)
+
+
+def text_only_points(raw: int, categories: list[str]) -> int:
+    """Text triage lacks the independent visual evidence required for 100."""
+    violence = bool({"direct_violence", "incitement", "credible_threat_language"}.intersection(categories))
+    hate = "hate_slur" in categories
+    if violence or hate:
+        return 80 + min(100, raw) // 10 + 2 * int(violence and hate) + int("incitement" in categories)
+    return standard_points(raw)
+
+
+def rated_score(content: HarmScore, score: int) -> HarmScore:
+    for threshold, ordinal, level in _LEVEL_THRESHOLDS:
+        if score >= threshold:
+            return content.model_copy(update={"score": score, "level": level, "ordinal": int(ordinal)})
+    raise ValueError("Harm cannot be negative")
+
+
 def agent_scoring_enabled() -> bool:
     from .settings import get_settings
 
@@ -136,7 +161,7 @@ def score_text_heuristic(text: str) -> HarmScore:
             categories.append(group.category)
             score += group.weight
 
-    score = min(100, score)
+    score = text_only_points(score, categories)
     level_name: HarmLevelName = "none"
     ordinal = 0
     for threshold, level, name in _LEVEL_THRESHOLDS:
@@ -149,7 +174,7 @@ def score_text_heuristic(text: str) -> HarmScore:
         rationale = "No heuristic harm signals matched."
     else:
         rationale = (
-            f"Matched categories {categories}; raw score {score} → {level_name}."
+            f"Matched categories {categories}. Text assessment {score} ({level_name})."
         )
 
     return HarmScore(

@@ -108,6 +108,14 @@ export function ClaimNotes({fact, review, index, item, passage, wording, sharedQ
   const research = fact.claim_research?.find(check => check.claim_index === index);
   const risk = claimRisk(review, index);
   const report = sourcedReport(fact, index, item, risk);
+  if (fact.context_claim_indices?.includes(index)) {
+    return <div className="article-claim-notes" data-context-claim={index} tabIndex={-1}>
+      <h4>Background · Claim {index + 1}</h4>
+      <p>{claim.claim}</p>
+      {report && normalized(report) !== normalized(claim.claim) && <p>{report}</p>}
+      <SearchDetails research={research} />
+    </div>;
+  }
   const longer = briefFinding(report) !== report;
   if (!paraphrase && !longer && !research?.query && !research?.scope) return null;
   const heading = [fact.claims.length > 1 && 'Claim ' + (index + 1), risk && research && articleVerdict(fact, index)].filter(Boolean).join(' · ');

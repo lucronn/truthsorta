@@ -17,7 +17,7 @@ export interface ContextRebuttal { status: 'disputed_context' | 'baseline_docume
 export interface ClaimScope { claim_index: number; metric: string | null; group: string | null; timeframe: string | null; premise: string; baseline_query: string | null; counter_query: string | null }
 export interface ClaimResearch { claim_index: number; query: string; status: 'concluded' | 'inconclusive' | 'incomplete'; sources_reviewed: number; scope?: ClaimScope | null; rebuttal?: ContextRebuttal | null }
 export interface ScreenshotTranscript { image_index: number; speaker: string | null; text: string; uncertain: boolean }
-export interface FactReview { screenshot_transcripts?: ScreenshotTranscript[]; claim_research?: ClaimResearch[]; summary: string; verdict: ReviewVerdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
+export interface FactReview { context_claim_indices?: number[]; screenshot_transcripts?: ScreenshotTranscript[]; claim_research?: ClaimResearch[]; summary: string; verdict: ReviewVerdict; explanation: string; claims: { claim: string; verdict: Verdict; explanation: string; source_urls: string[] }[]; sources: Source[]; checked_at: string; cached: boolean; model: string; sources_checked: boolean; verification_method: string; images_included: number; content_harm: DetailedHarm; provider?: string | null; fact_check_status?: 'checked' | 'no_verifiable_claim' | 'insufficient_evidence' | null; evidence_quotes?: { claim_index: number; source_url: string; quote: string }[]; evidence_audit?: {url: string; retrieved_at: string; content_sha256: string; kind: 'page' | 'human_fact_check'}[] }
 export interface SpeakerContext { role: 'us_president' | 'ordinary_or_unknown'; basis: string; role_source: string | null; potential_reach: string; uplift: number }
 export interface FactualityFactors { verdict_points: number; materiality: 'incidental' | 'ordinary' | 'public'; stakes_points: number; evidence_points: number; linked_harm_points: number }
 export interface ClaimContribution { claim_index: number; verdict: 'disputed' | 'mixed' | 'unverifiable'; base_points: number; weight: number; weighted_points: number; factors?: FactualityFactors | null }
@@ -46,7 +46,17 @@ export interface ReviewInput { item_id?: string; post_id?: string; text: string;
 export interface ReviewEntry { operation?: 'review' | 'refresh' | 'regrade'; status: 'queued' | 'checking' | 'done' | 'error'; result?: Review; error?: string; phase?: string; retryAfter?: number }
 export interface CommenterPattern { kind: 'claim_driven' | 'lower_harm_replies' | 'targeted_abuse' | 'recurring_harm'; count: number }
 export interface RankingEntry { rank: number; item: Post; parent: Post | null; review: Review; factuality_points: number; disputed_claims: number; mixed_claims: number; unverified_claims: number; harmful_comments: number; avatar_available: boolean; commenter_pattern?: CommenterPattern | null }
-export interface Rankings { untruthful_posts: RankingEntry[]; harmful_posts: RankingEntry[]; commenters: RankingEntry[]; coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null }; generated_at: string; scope: string; methodology: { untruthful: string; harmful: string; commenters: string } }
+export interface RankedCommenters { items: RankingEntry[]; next_cursor: string | null }
+export interface Rankings {
+  untruthful_posts: RankingEntry[];
+  harmful_posts: RankingEntry[];
+  commenters: RankingEntry[];
+  commenters_next_cursor?: string | null;
+  coverage: { posts_observed: number; posts_reviewed: number; comments_observed: number; comments_reviewed: number; excluded_reviews: number; harmful_commenters: number; oldest_post: string | null; newest_post: string | null };
+  generated_at: string;
+  scope: string;
+  methodology: { untruthful: string; harmful: string; commenters: string };
+}
 export interface RankingContext {
   entry: RankingEntry;
   category: keyof Rankings['methodology'];
@@ -61,12 +71,24 @@ export interface ArchiveCallback { post_id: string; posted_at: string; relation:
 export interface ExamplePost { posted_at: string; excerpt: string; reviewed: boolean }
 export interface ClaimExample { claim: string; claim_index: number; points: number | null }
 export interface PatternCount { label: string; count: number; post_count?: number | null; example_ids?: string[] }
-export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[]; samples?: Record<string, string[]> }
-export interface WordUsage { text_posts: number; terms: PatternCount[]; example_ids?: string[] }
+export interface RecapWeek {
+  starts_on: string;
+  observed: number;
+  reviewed: number;
+  scored?: number;
+  average_harm: number | null;
+  themes: PatternCount[];
+  uppercase_words: PatternCount[];
+  samples?: Record<string, string[]>;
+  stats?: ArchiveStats;
+}
+export interface WordUsage { text_posts: number; terms: PatternCount[]; by_posts?: PatternCount[]; example_ids?: string[] }
 export interface ArchiveStats {
   observed_posts: number;
   reviewed_posts: number;
   scored_posts: number;
+  average_harm?: number | null;
+  high_harm_posts?: number;
   median_harm: number | null;
   harm_levels: Record<Level, number>;
   posts_with_claims: number;
@@ -83,6 +105,12 @@ export interface ArchiveStats {
 }
 export interface EditorialSnapshot { weeks: RecapWeek[]; callbacks: Record<string, ArchiveCallback>; word_usage?: WordUsage | null; archive_stats?: ArchiveStats | null; examples?: Record<string, ExamplePost> }
 export interface ArchivedPost { item: Post; review: Review }
+export interface CommenterProfile {
+  account: Account;
+  total: number;
+  items: (ArchivedPost & {parent: Post})[];
+  next_cursor: string | null;
+}
 
 export type ArchiveFilter = 'claims' | 'reviewed' | 'high_harm';
 export interface ArchivedFeed { items: ArchivedPost[]; next_cursor: string | null }

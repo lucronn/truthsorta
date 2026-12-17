@@ -98,6 +98,14 @@ test('the card header holds the review actions and verdict above a two-line pass
     const bounds = await tools.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
     expect(bounds.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
     expect(bounds[0].top).toBeCloseTo(bounds[1].top);
+    const faces = await tools.locator('button > span').evaluateAll(labels => labels.map(label => label.getBoundingClientRect()));
+    expect(faces[0].height).toBeCloseTo(faces[1].height);
+    const avatar = (await post.locator('.ranked-author .avatar').boundingBox())!;
+    expect(avatar.y + avatar.height / 2).toBeCloseTo(bounds[0].top + bounds[0].height / 2, 0);
+    const ratings = (await post.locator('.card-ratings').boundingBox())!;
+    expect(ratings.y).toBeGreaterThan(bounds[0].bottom);
+    const author = (await post.locator('.ranked-author').boundingBox())!;
+    expect(ratings.x).toBeCloseTo(author.x);
     const citation = (await verse.getByRole('link').boundingBox())!;
     const quote = (await verse.locator('q').boundingBox())!;
     expect(quote.y).toBeGreaterThanOrEqual(citation.y + citation.height);
@@ -144,13 +152,15 @@ test('the OS theme reaches the feed, open replies and review controls without a 
       score.locator('.rank-score-value'), post.locator('.rank-factuality-risk'), reply.getByTestId('harm-meter'), reply.locator('.fact-badge'), search]) {
       await expectContrast(text);
     }
-    await expect(mark).toHaveCSS('text-decoration-line', 'underline');
+    await expect(mark).toHaveCSS('text-decoration-line', 'none');
     await expect(mark).toHaveCSS('font-weight', '500');
     const passage = post.getByTestId('passage-pill').first();
-    await mark.focus();
-    expect((await colors(mark)).background, 'focused passage tint').not.toEqual(surfaces[scheme]);
+    const tint = (await colors(mark)).background;
+    expect(tint, 'visible resting highlight').not.toEqual(surfaces[scheme]);
     await expectContrast(mark);
-    await expectContrast(mark, 3, 'text-decoration-color');
+    await mark.focus();
+    expect((await colors(mark)).background, 'focused passage tint').not.toEqual(tint);
+    await expectContrast(mark);
     await expectContrast(passage, 3, 'border-inline-start-color');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 

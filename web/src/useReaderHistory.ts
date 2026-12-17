@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { readerRoute } from './readerLinks';
 
 type Position = {y: number; card?: string; focusID?: string; control?: number};
 const cardControls = 'button,input,a[href],select,summary,[role="button"][tabindex]';
@@ -34,7 +35,8 @@ export function useReaderHistory(main: RefObject<HTMLElement | null>) {
       history.replaceState({...history.state, readerPosition: undefined, readerBackground: undefined}, '', hash);
     } else {
       history.replaceState({...history.state, readerPosition: position(opener || document.activeElement)}, '');
-      history.pushState({readerVisits: history.state?.readerVisits, readerBackground: move === 'review' ? before || '#home' : undefined}, '', hash);
+      history.pushState({readerVisits: history.state?.readerVisits, readerBackground: move === 'review' ? before || '#home' : undefined,
+        readerCanGoBack: true}, '', hash);
     }
     currentHash.current = hash;
     setVisit({hash, background: history.state?.readerBackground, move: move === 'section' ? 'review' : move});
@@ -53,8 +55,14 @@ export function useReaderHistory(main: RefObject<HTMLElement | null>) {
     const clicked = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
-      if (!link || link.target || !knownHash.test(link.hash)) return;
+      if (!link || link.target) return;
+      const profile = readerRoute(link.hash).authorKey;
+      if (!profile && !knownHash.test(link.hash)) return;
       event.preventDefault();
+      if (profile && link.hash === history.state?.readerBackground) {
+        history.back();
+        return;
+      }
       if (link.hash === window.location.hash) {
         main.current?.focus({preventScroll: true});
         window.scrollTo(0, 0);

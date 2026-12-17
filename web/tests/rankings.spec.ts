@@ -17,6 +17,16 @@ function fixture(): Rankings {
     methodology: {untruthful: 'Disputed, mixed and unsupported claims rank by factuality risk.', harmful: 'Combined harm includes content, factuality and authority.', commenters: 'One entry per account, using the highest-harm saved comment. Not a character assessment.'}};
 }
 
+function rankedCommenters(total: number) {
+  const rankings = fixture();
+  const rows = Array.from({length: total}, (_, index) => {
+    const item = fixtureComment(index);
+    return {...rankings.commenters[0], rank: index + 1, item, review: review(item.content_text)};
+  });
+  rankings.coverage.harmful_commenters = total;
+  return {first: {...rankings, commenters: rows.slice(0, 20), commenters_next_cursor: 'a'.repeat(64)}, rows};
+}
+
 async function openArchivedReview(page: Page, {item, review}: RankingEntry) {
   await page.route(`**/api/editorial/posts/${item.id}`, route => route.fulfill({json: {item, review}}));
   await page.goto(`/#post-${item.id}`);
@@ -284,12 +294,141 @@ test('top20 is read only and supports categories, avatars and review details', a
   await expect(page.getByRole('tab', {name: 'Harmful posts'})).toHaveAttribute('aria-selected', 'true');
 });
 
+test('Hall appends ranked commenters across pages, keeps them across tabs and resets on refresh', async ({page}) => {
+  const stats = await mockAPI(page);
+  const {first, rows} = rankedCommenters(41);
+  const afterForty = 'b'.repeat(64);
+  const cursors: (string | null)[] = [];
+  await page.route(/\/api\/rankings(?:\?.*)?$/, route => route.fulfill({json: first}));
+  await page.route(/\/api\/rankings\/commenters(?:\?.*)?$/, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    cursors.push(cursor);
+    const json = cursor === first.commenters_next_cursor
+      ? {items: rows.slice(20, 40), next_cursor: afterForty}
+      : {items: rows.slice(40), next_cursor: null};
+    return route.fulfill({json});
+  });
+
+  await page.goto('/#hall-of-claims?tab=commenters');
+  const cards = page.getByTestId('ranked-card');
+  const more = page.getByRole('button', {name: 'Load more commenters'});
+  await expect(cards).toHaveCount(20);
+  await more.press('Enter');
+  await expect(cards).toHaveCount(40);
+  await expect(cards.nth(20)).toHaveAccessibleName('Rank 21, comment by @reader21');
+  await expect(cards.nth(20)).toBeFocused();
+  await expect(cards.nth(20)).toBeInViewport();
+  await page.getByRole('tab', {name: 'Harmful posts'}).click();
+  await expect(more).toBeHidden();
+  await page.getByRole('tab', {name: 'Commenters'}).click();
+  await expect(cards).toHaveCount(40);
+  await more.click();
+  await expect(cards.locator('.rank-number')).toHaveText(rows.map(row => '#' + row.rank));
+  await expect(more).toBeHidden();
+  await cards.last().getByRole('button', {name: 'Review & sources'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Review details', {exact: true}).click();
+  await expect(dialog.getByRole('region', {name: 'Why it ranked'})).toContainText('#41');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', {name: 'Refresh saved rankings'}).click();
+  await expect(cards).toHaveCount(20);
+  await expect(more).toBeVisible();
+  expect(cursors).toEqual([first.commenters_next_cursor, afterForty]);
+  expect(stats.batchCalls).toBe(0);
+  expect(stats.reviews).toHaveLength(0);
+});
+
+test('Back from a commenter profile restores the original position past rank 20', async ({page}) => {
+  await mockAPI(page);
+  const {first, rows} = rankedCommenters(21);
+  const row = rows[20];
+  await page.route('**/api/rankings', route => route.fulfill({json: first}));
+  await page.route('**/api/rankings/commenters?*', route => route.fulfill({json: {items: [row], next_cursor: null}}));
+  await page.route('**/api/editorial/commenters/*', route => route.fulfill({
+    json: {account: row.item.account, items: [row], total: 1, next_cursor: null},
+  }));
+  await page.goto('/#hall-of-claims?tab=commenters');
+  await page.getByRole('button', {name: 'Load more commenters'}).click();
+  const profile = page.getByRole('link', {name: '@reader21', exact: true});
+  await profile.click();
+  await expect(page.getByTestId('comment')).toContainText(row.item.content_text);
+  await page.getByRole('button', {name: 'Back', exact: true}).click();
+  await expect(profile).toBeFocused();
+  await expect(profile).toBeInViewport();
+});
+
+test('Hall retains the first page on a failed continuation and refreshes an expired ranking', async ({page}) => {
+  await mockAPI(page);
+  const {first, rows} = rankedCommenters(21);
+  const newCursor = 'c'.repeat(64);
+  const cursors: (string | null)[] = [];
+  await page.route(/\/api\/rankings(?:\?.*)?$/, route => {
+    const refreshed = new URL(route.request().url()).searchParams.get('refresh');
+    return route.fulfill({json: refreshed ? {...first, commenters_next_cursor: newCursor} : first});
+  });
+  await page.route(/\/api\/rankings\/commenters(?:\?.*)?$/, route => {
+    cursors.push(new URL(route.request().url()).searchParams.get('cursor'));
+    if (cursors.length === 1) return route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}});
+    if (cursors.length === 2) return route.fulfill({status: 409, json: {detail: {code: 'rankings_changed'}}});
+    return route.fulfill({json: {items: rows.slice(20), next_cursor: null}});
+  });
+  await page.goto('/#hall-of-claims?tab=commenters');
+  const cards = page.getByTestId('ranked-card');
+  const more = page.getByRole('button', {name: 'Load more commenters'});
+  await more.click();
+  const retry = page.getByRole('button', {name: 'Try again'});
+  await expect(retry).toBeVisible();
+  await expect(cards).toHaveCount(20);
+  await retry.click();
+  const refresh = page.getByRole('button', {name: 'Refresh rankings', exact: true});
+  await expect(refresh).toBeVisible();
+  await expect(cards).toHaveCount(20);
+  await refresh.click();
+  await more.click();
+  await expect(cards).toHaveCount(21);
+  expect(cursors).toEqual([first.commenters_next_cursor, first.commenters_next_cursor, newCursor]);
+});
+
+test('Hall names and avatars open the local profile by account ID and return to that rank', async ({page, isMobile}) => {
+  const stats = await mockAPI(page);
+  const rankings = fixture();
+  const row = rankings.commenters[0];
+  const account = {...row.item.account, acct: 'new_handle', display_name: 'New name'};
+  await page.route('**/api/rankings', route => route.fulfill({json: rankings}));
+  await page.route('**/api/editorial/commenters/*', route => {
+    expect(decodeURIComponent(new URL(route.request().url()).pathname)).toBe('/api/editorial/commenters/id:42');
+    return route.fulfill({json: {account, items: [row], total: 1, next_cursor: null}});
+  });
+  await page.goto('/#hall-of-claims?tab=commenters');
+  const card = page.getByTestId('ranked-card');
+  const avatar = card.getByRole('link', {name: 'Commenter profile'});
+  if (!isMobile) {
+    await card.getByTestId('harm-meter').hover();
+    await expect(page.getByRole('tooltip')).toBeVisible();
+  }
+  for (const name of ['Fixture Reader', '@fixture_reader', 'Commenter profile']) {
+    await expect(card.getByRole('link', {name, exact: true})).toHaveAttribute('href', '#commenter/id:42');
+  }
+  await avatar.click();
+  await expect(page).toHaveURL(/#commenter\/id:42$/);
+  await expect(page.getByRole('heading', {name: 'New name'})).toBeVisible();
+  await expect(page.getByText('1 flagged reply')).toBeVisible();
+  await expect(page.getByRole('link', {name: '@new_handle on Truth Social'})).toHaveAttribute('href', 'https://truthsocial.com/@new_handle');
+  await expect(page.getByTestId('comment')).toContainText(row.item.content_text);
+  await page.getByRole('button', {name: 'Back', exact: true}).click();
+  await expect(page.getByRole('tab', {name: 'Commenters', exact: true})).toHaveAttribute('aria-selected', 'true');
+  await expect(avatar).toBeFocused();
+  expect(stats.batchCalls).toBe(0);
+  expect(stats.reviews).toHaveLength(0);
+});
+
 test('top20 navigation and empty/error states stay explicit', async ({page}) => {
   const stats = await mockAPI(page);
   let fail = true;
   await page.route(/\/api\/rankings(?:\?.*)?$/, route => fail ? route.fulfill({status: 503, json: {detail: {code: 'cache_unavailable'}}}) : route.fulfill({json: {...fixture(), untruthful_posts: [], harmful_posts: [], commenters: []}}));
   await page.goto('/');
-  await expect(page.getByText('2 reviewed posts')).toBeVisible();
+  await expect(page.getByTestId('post-card')).toHaveCount(2);
+  await expect(page.locator('.feed-header')).not.toContainText('2 reviewed posts');
   const before = stats.reviews.length;
   await page.getByRole('link', {name: 'Hall of Claims', exact: true}).filter({visible: true}).click();
   await expect(page.getByRole('alert')).toContainText('Rankings unavailable');
@@ -562,8 +701,16 @@ test('compact ranked comment has one cited judgement and opens its grounded targ
   const compact = await card.boundingBox();
   expect(compact!.height / compact!.width).toBeLessThan(2);
   await card.screenshot({path: info.outputPath('compact-ranked-node.png'), style: '.feed-header, .bottom-nav { visibility: hidden !important; }'});
-  await card.getByRole('button', {name: 'Review & sources'}).click();
+  const judgement = card.getByRole('button', {name: /Biblical judgement: HELL/});
+  await judgement.getByText('HELL', {exact: true}).click();
   const dialog = page.getByRole('dialog');
+  await expect(page).toHaveURL(/#post-501\/comment-800\?review=judgement$/);
+  await expect(dialog.locator('.christian-alignment[open] .christian-scripture strong').first()).toBeInViewport();
+  await expect(dialog.getByText('The comment calls for expulsion of undocumented immigrants.', {exact: true})).toBeVisible();
+  await page.goBack();
+  await expect(judgement).toBeFocused();
+  await card.getByRole('button', {name: 'Review & sources'}).click();
+  await expect(dialog.locator('.review-appendix')).toHaveJSProperty('open', false);
   await dialog.getByText('Review details', {exact: true}).click();
   const targets = dialog.getByRole('region', {name: 'Targets', exact: true});
   await expect(targets).toContainText('undocumented immigrants');
@@ -650,7 +797,7 @@ test('Pravda includes scored unsupported claims, and About explains the presiden
   const about = page.getByRole('dialog', {name: 'About the scores'});
   await about.getByText('Score calculation', {exact: true}).press('Enter');
   await expect(about).toContainText('Unsupported factual claims carry 5–30 points. They start at 5, or 10 after an inconclusive source check.');
-  await expect(about).toContainText('TruthSorta labels a president’s own factual assertion “Lie (editorial)” when a completed source check finds no support.');
+  await expect(about).toContainText('TruthSorta labels a president’s own factual assertion “Lie” when a completed source check finds no support.');
   await expect(about).toContainText('The claim starts at 20 points.');
   await expect(about).toContainText('what the speaker knew or intended requires separate evidence');
 });

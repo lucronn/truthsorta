@@ -343,7 +343,7 @@ def test_presidential_follow_up_requires_direct_evidence(free_provider, monkeypa
     assert review.fact_review(body).cached and len(searches) == 2
 
 
-def test_image_only_degrading_meme_has_high_harm_without_factual_claims(free_provider):
+def test_image_only_racist_meme_is_critical_but_needs_a_violent_call_for_100(free_provider):
     from test_images import PNG_URL
 
     calls, searches, data, plan = free_provider
@@ -363,7 +363,7 @@ def test_image_only_degrading_meme_has_high_harm_without_factual_claims(free_pro
     result = review.review_item(body)
 
     assert result.error_code is None and result.disposition == "show"
-    assert result.harm.score == 60 and result.harm.level == "high"
+    assert 80 <= result.harm.score < 100 and result.harm.level == "critical"
     assert result.fact_check_status == "no_verifiable_claim"
     assert result.fact_check.content_harm.findings[0].target == "Black women"
     assert result.fact_check.content_harm.findings[0].evidence_from == "image"

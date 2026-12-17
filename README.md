@@ -11,7 +11,7 @@ warms the newest 100 posts and their first 100 comments while reusing saved revi
 
 An independent reader and public FastAPI proxy for `@realDonaldTrump` posts + comments, with harm assessments and cited fact checks. Open the local reader at http://127.0.0.1:5173; see [`web/README.md`](web/README.md) for startup.
 
-Open **Top 20** for saved rankings of untruthful posts, harmful posts, and unique commenters with their highest-harm comment. The [ranking guide](docs/rankings.md) explains the sample, score ordering, `GET /rankings`, and offline metadata backfill. Reviews now separate verbatim `CLAIM:` passages from the reviewed assertion and evidence explanation.
+Open **Hall of Claims** for the top 20 posts by factuality risk or harm. **Commenters** shows each account’s highest-harm reply. Select **Load more commenters** to browse 20 more accounts at a time. The [ranking guide](docs/rankings.md) explains the sample, ordering, API, and offline metadata backfill.
 
 - **Clients never see** Truth username, password, OAuth client secret, or access tokens.
 - Server signs in with the Vite first-party OAuth client (`password` grant) and refreshes on `401` / cron.
@@ -33,6 +33,7 @@ Open **Top 20** for saved rankings of untruthful posts, harmful posts, and uniqu
 | GET | `/reviews/{id}` | Read a saved assessment |
 | GET | `/editorial` | All-archive harm and factuality statistics, eight weeks of word counts, and earlier-claim links for Trump's posts |
 | GET | `/editorial/feed` | Paginate saved Trump reviews by checkable claims or high harm |
+| GET | `/editorial/commenters/{author_key}` | Archived harmful replies by `id:123` or `acct:handle`, newest first. Accepts `limit` (1–20) and a numeric `cursor`. |
 | GET | `/editorial/posts/{id}` | Read a reviewed Trump post and its evidence from the saved archive |
 | GET/POST | `/editorial/posts/{id}/second-analysis` | Read or prepare an independent critique of a saved post |
 | GET/POST | `/editorial/posts/{id}/comments/{reply_id}/second-analysis` | Read or prepare a critique of the published reply in that thread |
@@ -389,7 +390,21 @@ comprehensive investigation of a network. `scripts/eval-contextual-harm.py` prov
 an opt-in semantic evaluation; mocked validation tests do not establish model
 precision or recall.
 
-The **impact-v5** regrade uses saved evidence without model, search, or image
+The reader counts a detail when correcting it would change the main assertion,
+its consequences or a documented harm finding. For example, an endorsement
+may name two candidates and allege a vote on taxes. The vote counts. The
+candidate list stays in Review details. This test applies across verdicts.
+
+For saved evidence, `fact_check.context_claim_indices` identifies background
+details by their original zero-based positions. Keep those positions when
+following citations. The optional file beside the cache, e.g.
+`agent-cache.claim-context.json`, maps `app.claim_context.context_key(body,
+assertions)` to lists of background indices. Build the ordered assertions
+with `clean_assertion` and review relevance before revealing the verdicts.
+An edited post or reordered claims require a fresh decision. Claims tied to
+identified harm or a sourced contextual correction stay in the assessment.
+
+The **impact-v6** regrade uses saved evidence without model, search, or image
 analysis calls. Cited disputes start at 20 points and mixed claims at 10. Public
 stakes add five, matched passages from distinct source hosts add up to four, and an identified
 claim-linked harm finding can add three. One claim contributes at most 30,
@@ -397,12 +412,11 @@ with incidental errors capped at five. Exact duplicates count once. The
 strongest contribution comes first, with each successive one at half the
 preceding weight. The final total rounds once and stays within 60.
 
-Each unsupported assertion has its own `claim_risks` entry, even when an
+Each substantive unsupported assertion has its own `claim_risks` entry, even when an
 identical assertion already contributed to the total. It starts at 5 points,
 or 10 after an inconclusive check of one or more sources. An attributed
 presidential assertion still unsupported after completed research starts at 20
-and carries the TruthSorta rating **Lie (editorial)**. This is an editorial
-judgement about the record. The source verdict stays `unverifiable` and
+and carries the TruthSorta rating **Lie**. The source verdict stays `unverifiable` and
 `evidence_status` stays `gaps`. Intent requires separate evidence.
 
 When the recovery ledger is present alongside the cache, the stronger rating
@@ -415,15 +429,27 @@ receive no citation bonus.
 A post attributed to @realDonaldTrump during a presidential term receives a
 **50% influence adjustment** on content plus factuality risk. The grade uses
 the supplied author and timestamp and excludes future dates. Comments use
-the reply author's context. The combined score is capped at 100.
+the reply author's context. Ordinary scores count in full through 55. Each four
+additional points contribute one through 135, then each 28 contribute one,
+up to 79. Mobilization adds five raw points and multiple forms of targeted
+harm add three. The reader shows each component's applied share.
+
+Identified racist abuse, targeted hate and violence occupy 80–99. The grade
+weighs severity, specificity, confidence, incitement, mobilization, immediacy,
+lethality, collective targeting, harmful imagery and overlapping hate and violence. In this band, factuality
+and reach add up to four points together. A 100 requires a high-confidence
+call for physical violence and a distinct assessed visual finding linked to
+that call. A screenshot repeating the same words counts once. A legacy image
+assessment can qualify if it explicitly documents the call, the separate
+depiction and their connection. Text-only triage scores stay below 100.
 
 Run the offline regrade against the archive containing `item_reviews`.
 The verifier checks persisted grades against a fresh calculation, including
 research decisions and any revisions that changed during the scan.
 
 ```sh
-.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3 --apply
-.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3
+.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3 --all-reviewed --apply
+.venv/bin/python scripts/rescore-archive.py --database data/agent-cache.sqlite3 --all-reviewed
 ```
 
 These numerical weights are transparent **application policy**, not calibrated
@@ -474,7 +500,7 @@ zero setting. The worker favors missing reviews before optional research.
 
 The earlier contextual-harm-v2 extraction rubric uses a source-review identity including item scope, full input,
 context, images, peers, model, prompt and schema. Existing low-level content/brief
-caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review; impact-v5 regrading uses a separate derived cache key. Source reviews and composed
+caches are unchanged and old source reviews remain on disk. Only a missing contextual-harm-v2 extraction needs an initial review. The impact-v6 grade uses a separate derived cache key. Source reviews and composed
 scores persist without routine expiry or repeat model calls, including across
 restarts and concurrent requests. There is no bulk refresh or cache deletion.
 Explicit `use_cache=false` rechecks sources; failed rechecks preserve the previous

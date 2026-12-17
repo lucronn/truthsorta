@@ -84,6 +84,7 @@ export function annotatePassages(
   if (cursor < text.length) passages.push(plain(cursor, text.length));
   const intersects = (p: Passage, range: [number, number]) => p.text.trim() && p.start < range[1] && p.end > range[0];
   fact.claims.forEach((claim, index) => {
+    if (fact.context_claim_indices?.includes(index)) return;
     const match = screenshot ? screenshotClaimQuote(claim.claim, fact.screenshot_transcripts || []) : undefined;
     const quote = screenshot ? (match?.transcript === screenshot ? match.quote : undefined) : savedClaimQuote(fact, index, text);
     const risk = claim.verdict === 'unverifiable' ? unsupportedRisk(composition, index) : undefined;

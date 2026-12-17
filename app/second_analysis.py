@@ -273,7 +273,8 @@ def _limitations(body: ReviewRequest, catalog: dict[str, _Passage]) -> list[str]
 def _approved_review(review: ItemReview, fact: FactReview):
     # Preserve prior conclusions and their scope. Evidence passages have their
     # own catalog, which excludes dangling citations and background material.
-    data = fact.model_dump(include={"summary", "verdict", "explanation", "fact_check_status", "rhetorical_postures"})
+    data = fact.model_dump(include={"summary", "verdict", "explanation", "fact_check_status", "rhetorical_postures",
+                                    "context_claim_indices"})
     data["claims"] = [dict(claim_index=i, claim=c.claim, verdict=c.verdict, explanation=c.explanation)
                       for i, c in enumerate(fact.claims)]
     data["research"] = [dict(claim_index=n.claim_index, status=n.status, sources_reviewed=n.sources_reviewed,

@@ -34,7 +34,7 @@ test('each contextual reading quotes the credited WEB verse and links to that ve
   expect(scripturePassage('James 2:8–9')?.verses.map(verse => verse.number)).toEqual([8, 9]);
 });
 
-test('a mixed card follows the reviewed dominant act and a neutral card keeps its explanation in the full review', async ({page}) => {
+test('a mixed card opens its primary comparison directly and a neutral card keeps its explanation in the full review', async ({page, isMobile}) => {
   const mixed = review(posts[0].content_text);
   const neutral = review(posts[1].content_text);
   mixed.christlike = {verdict: 'mixed', rubric_version: 'christian-alignment-v7', signals: [
@@ -56,10 +56,30 @@ test('a mixed card follows the reviewed dominant act and a neutral card keeps it
   await expect(teaching.locator('q')).toHaveText('He who has two coats, let him give to him who has none.');
   await expect(teaching.getByRole('link')).toHaveCount(1);
   await expect(teaching.getByRole('link', {name: 'Luke 3:11'})).toHaveAttribute('href', 'https://ebible.org/eng-web/LUK03.htm#V11');
+  const judgement = first.getByRole('button', {name: /Biblical judgement: MIXED/});
+  const box = await judgement.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+  if (isMobile) {
+    await judgement.tap({position: {x: 5, y: 8}});
+  } else {
+    await judgement.hover();
+    await expect(page.getByRole('tooltip')).toContainText('The writer asks for coats for the families.');
+    await judgement.press('Enter');
+  }
+  const dialog = page.getByRole('dialog');
+  await expect(page).toHaveURL(/#post-501\?review=judgement$/);
+  await expect(dialog).toHaveCount(1);
+  const comparison = dialog.locator('.review-appendix[open] .christian-alignment[open]');
+  await expect(comparison.locator('summary')).toBeFocused();
+  await expect(comparison.locator('.christian-scripture strong').first()).toHaveText('Luke 3:11');
+  await expect(comparison.locator('.christian-verse-text').first()).toBeInViewport();
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(judgement).toBeFocused();
   await expect(second.getByTestId('ranked-teaching')).toHaveCount(0);
   await expect(second.locator('.bible-judgement')).toHaveCount(0);
   await second.getByRole('button', {name: 'Review & sources'}).click();
-  const dialog = page.getByRole('dialog');
   await expect(dialog.getByTestId('christian-alignment')).toBeHidden();
   await dialog.locator('.review-appendix > summary').click();
   await expect(dialog.getByTestId('christian-alignment')).toContainText('No clear comparison');
@@ -100,6 +120,10 @@ test('only a verified verse can appear on a card, including a compatible saved f
   await expectCardJudgement(fallbackCard, 'AMEN');
   await expect(supported).not.toContainText(observation.application);
   await expect(supported).not.toContainText(observation.scripture.teaching);
+  await fallbackCard.getByRole('button', {name: /Biblical judgement: AMEN/}).click();
+  await expect(page.locator('dialog .christian-alignment[open] .christian-scripture strong').first()).toHaveText('1 Thessalonians 5:21');
+  await page.getByRole('button', {name: 'Close review'}).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await unsupported.getByRole('button', {name: 'Review & sources'}).click();
   const dialog = page.getByRole('dialog');
   await dialog.locator('.review-appendix > summary').click();

@@ -4,10 +4,11 @@ import { quoteAlreadyShown, ReviewContext } from './ActualTruth';
 import { ArrowLeft, BookOpen, Info, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { reviews, safeUrl } from './api';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
-import { ChristianAlignment, Judgement } from './ChristianAlignment';
-import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, publicExplanation, type FactualityRating } from './claimResearch';
+import { ChristianAlignment, Judgement, type Teaching } from './ChristianAlignment';
+import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, materialClaimIndices, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
-import type { PassageKey, ReviewTarget } from './readerLinks';
+import { accountHandle, commenterHash, reviewUrl, type PassageKey, type ReviewTarget } from './readerLinks';
+import { ReviewLink } from './ReviewLink';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
@@ -15,7 +16,7 @@ import { Engagement, RankingDetails, ReviewAttachments, ReviewTargets } from './
 import { SecondAnalysis } from './SecondAnalysis';
 import { SourceList, SourceProvider } from './ReviewSources';
 import { scripturePassage } from './scriptureExcerpts';
-import { cleanText } from './text';
+import { cleanText, postDate } from './text';
 import { displayHarm, factBrief, groundedFindings, factualityRating, factualityRisk, reviewReading } from './reviewStatus';
 import './review-detail.css';
 import { factualityColor, factualityRiskStrength, harmLevelForScore, severityInk, severityLabel, severityLevel } from './severity';
@@ -48,7 +49,8 @@ export function Meter({ harm, large = false }: { harm?: Harm | null; large?: boo
 
 function FactBadge({entry, label, verdict}: FactualityRating & {entry?: ReviewEntry}) {
   const review = entry?.result;
-  const risk = review?.fact_check?.claims.length === 1 && claimRisk(review, 0);
+  const indices = materialClaimIndices(review?.fact_check);
+  const risk = indices.length === 1 && claimRisk(review, indices[0]);
   const color = risk ? factualityColor(verdict, risk.points) : factualityColor(verdict, factualityRisk(review), 60);
   return <span className={`fact-badge verdict-${verdict}`} style={{color}}>{label}</span>;
 }
@@ -96,7 +98,8 @@ function HarmBreakdown({ harm, entry, scored }: { harm: Harm; entry?: ReviewEntr
   </div>;
 }
 
-function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, onEnter, onLeave }: {
+function HoverPreview({ id, rect, harm, limited, entry, rating, teaching, limitMessage, onEnter, onLeave }: {
+  teaching?: Teaching;
   rating?: ReturnType<typeof factualityRating>; id: string; rect: DOMRect; harm?: Harm | null; limited: boolean; entry?: ReviewEntry; limitMessage?: string; onEnter: () => void; onLeave: () => void;
 }) {
   const risk = factualityRisk(entry?.result);
@@ -104,34 +107,45 @@ function HoverPreview({ id, rect, harm, limited, entry, rating, limitMessage, on
   const [position, setPosition] = useState({ left: 12, top: 12 });
   useLayoutEffect(() => {
     const { width, height } = ref.current!.getBoundingClientRect();
-    const preferred = rect.top >= height + 12 ? rect.top - height : rect.bottom;
+    // Keep the author links and review controls above the score strip accessible.
+    const preferred = rect.bottom + height + 12 <= window.innerHeight ? rect.bottom : rect.top - height;
     setPosition({
       left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
       top: Math.max(12, Math.min(preferred, window.innerHeight - height - 12)),
     });
-  }, [rect, limitMessage, entry]);
+  }, [rect, limitMessage, entry, teaching]);
   return createPortal(<div ref={ref} id={id} className="hover-preview" role="tooltip" style={position}
     onPointerEnter={onEnter} onPointerLeave={onLeave}>
-    <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
-      {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
-    </div>
-    {risk != null && <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>Factuality risk</strong>
-      <b style={{color: riskInk(risk)}}>{risk}/60</b>
-    </div>}
-    {rating && <FactualityLabel entry={entry} rating={rating} />}
-    {limitMessage && <p className="preview-limit">{limitMessage}</p>}
+    {teaching ? <>
+      <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>{teaching.verse.label}</strong>
+        <Judgement label={teaching.judgement.label} />
+      </div>
+      <p className="preview-limit">{teaching.observation.application || teaching.observation.behavior}</p>
+    </> : <>
+      <div className="preview-top"><ShieldCheck aria-hidden="true" size={18} /><strong>{harm ? (limited ? 'Partial review' : 'Harm score') : 'Assessment limits'}</strong>
+        {harm && <b style={{color: severityInk(harm.level)}}>{harm.score}/100 · {severityLabel[harm.level]}</b>}
+      </div>
+      {risk != null && <div className="preview-top"><BookOpen aria-hidden="true" size={18} /><strong>Factuality risk</strong>
+        <b style={{color: riskInk(risk)}}>{risk}/60</b>
+      </div>}
+      {rating && <FactualityLabel entry={entry} rating={rating} />}
+      {limitMessage && <p className="preview-limit">{limitMessage}</p>}
+    </>}
   </div>, document.body);
 }
 
-export function CardScore({ item, review, judgement, onOpen }: {
-  item: Post; review: Review; judgement?: string;
+type PreviewKind = 'score' | 'judgement' | 'limits';
+
+export function CardScore({ item, review, teaching, onOpen }: {
+  item: Post; review: Review; teaching?: Teaching;
   onOpen: (target: ReviewTarget) => void;
 }) {
   const entry = useMemo<ReviewEntry>(() => ({status: 'done', result: review}), [review]);
-  const [hover, setHover] = useState<{rect: DOMRect; limits: boolean} | null>(null);
-  const scoreId = useId();
+  const [hover, setHover] = useState<{rect: DOMRect; kind: PreviewKind} | null>(null);
+  const previewId = useId();
   const limitsId = useId();
-  const tooltipId = hover?.limits ? limitsId : scoreId;
+  const showingLimits = hover?.kind === 'limits';
+  const tooltipId = showingLimits ? limitsId : previewId;
   const group = useRef<HTMLDivElement>(null);
   const pinned = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -172,11 +186,11 @@ export function CardScore({ item, review, judgement, onOpen }: {
       window.removeEventListener('resize', hide);
     };
   }, [hover, hide, tooltipId]);
-  function preview(limits: boolean) {
+  function preview(kind: PreviewKind, anchor: HTMLElement) {
     clearTimeout(timer.current);
     if (pinned.current) return;
     timer.current = setTimeout(() => {
-      if (group.current && !document.querySelector('dialog[open]')) setHover({rect: group.current.getBoundingClientRect(), limits});
+      if (anchor.isConnected && !document.querySelector('dialog[open]')) setHover({rect: anchor.getBoundingClientRect(), kind});
     }, 250);
   }
   function leave() {
@@ -185,13 +199,25 @@ export function CardScore({ item, review, judgement, onOpen }: {
       if (!pinned.current && !group.current?.matches(':hover, :focus-within') && !document.getElementById(tooltipId)?.matches(':hover')) hide();
     }, 180);
   }
-  const scoreButton = {
-    'aria-haspopup': 'dialog' as const,
-    'aria-describedby': hover && !hover.limits ? scoreId : undefined,
-    onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === 'mouse') preview(false); },
-    onFocus: (event: React.FocusEvent) => { if (event.target.matches(':focus-visible')) preview(false); },
-    onClick: modalTrigger(() => { hide(); onOpen('overview'); }),
-  };
+  function previewEvents(kind: PreviewKind) {
+    return {
+      onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType === 'mouse') preview(kind, event.currentTarget);
+      },
+      onFocus: (event: React.FocusEvent<HTMLButtonElement>) => {
+        if (event.currentTarget.matches(':focus-visible')) preview(kind, event.currentTarget);
+      },
+    };
+  }
+  function ratingButton(kind: 'score' | 'judgement') {
+    return {
+      ...previewEvents(kind),
+      'aria-haspopup': 'dialog' as const,
+      'aria-describedby': hover?.kind === kind ? previewId : undefined,
+      onClick: modalTrigger(() => { hide(); onOpen(kind === 'judgement' ? 'judgement' : 'overview'); }),
+    };
+  }
+  const scoreButton = ratingButton('score');
   return <>
     <div ref={group} className="card-ratings" role="group" aria-label="Harm and factuality ratings" onPointerLeave={leave} onBlur={leave}>
       <button type="button" className={`card-score rank-score rank-level-${harm?.level || 'pending'}`} data-testid="harm-meter"
@@ -210,24 +236,26 @@ export function CardScore({ item, review, judgement, onOpen }: {
           <span className="score-caption">Factuality risk</span>
         </> : <FactBadge entry={entry} {...rating} label={rating.isTally ? 'Mixed findings' : rating.label} />}
       </button>}
-      {judgement && <span className="card-judgement" title="Biblical judgement">
-        <BookOpen size={17} aria-hidden="true" />
-        <Judgement label={judgement} />
-      </span>}
-      {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
-          aria-expanded={!!hover?.limits} aria-controls={limitsId} aria-describedby={limitsId}
-          onPointerEnter={event => { if (event.pointerType === 'mouse') preview(true); }}
-          onFocus={event => { if (event.target.matches(':focus-visible')) preview(true); }}
-          onClick={() => {
+      {(teaching || limited) && <div className="card-rating-notes">
+        {teaching && <button type="button" className="card-judgement"
+          aria-label={`Biblical judgement: ${teaching.judgement.label}. Open scripture and comparison`} {...ratingButton('judgement')}>
+          <BookOpen size={18} aria-hidden="true" />
+          <Judgement label={teaching.judgement.label} />
+        </button>}
+        {limited && <button type="button" className="score-limit-help" aria-label={harm ? 'Explain partial review' : 'Explain assessment limits'}
+          aria-expanded={showingLimits} aria-controls={limitsId} aria-describedby={limitsId}
+          {...previewEvents('limits')}
+          onClick={event => {
             if (pinned.current) { hide(); return; }
             clearTimeout(timer.current);
             pinned.current = true;
-            if (group.current) setHover({rect: group.current.getBoundingClientRect(), limits: true});
+            setHover({rect: event.currentTarget.getBoundingClientRect(), kind: 'limits'});
           }}><Info size={17} aria-hidden="true" /></button>}
+      </div>}
     </div>
-    {limited && !hover?.limits && <span id={limitsId} hidden>{limitMessage}</span>}
+    {limited && !showingLimits && <span id={limitsId} hidden>{limitMessage}</span>}
     {hover && <HoverPreview id={tooltipId} rect={hover.rect} harm={harm} limited={limited} entry={entry} rating={rating}
-      limitMessage={hover.limits ? limitMessage : undefined}
+      teaching={hover.kind === 'judgement' ? teaching : undefined} limitMessage={showingLimits ? limitMessage : undefined}
       onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}
   </>;
 }
@@ -237,9 +265,10 @@ function FactualityLabel({ entry, rating }: { entry?: ReviewEntry; rating: Retur
   return <span className="factuality-label"><span className="card-fact-label">Factuality: </span><FactBadge entry={entry} {...rating} label={label} /></span>;
 }
 
-export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, focusClaim, onTarget, onClose}: {
+export function ReviewDialog({item, parent, entry, rankingContext, callback, passage, focusClaim, focusJudgement, onTarget, onClose}: {
   item: Post; parent?: Post; entry?: ReviewEntry; rankingContext?: RankingContext; callback?: ArchiveCallback;
-  passage?: PassageKey; focusClaim?: number; onTarget: (target: ReviewTarget) => void; onClose: () => void;
+  passage?: PassageKey; focusClaim?: number; focusJudgement?: boolean;
+  onTarget: (target: ReviewTarget) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -257,18 +286,21 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   const scoreRationale = scored && harm ? publicExplanation(review?.content_harm?.rationale || harm.rationale)
     : note?.kind !== 'limitation' && note?.text !== reading.scoreLimit ? note?.text : undefined;
   const attributed = new Set(groundedFindings(item, review));
-  const claimCount = fact?.claims.length ?? 0;
+  const indices = selected?.passage.claims.map(c => c.index) ?? materialClaimIndices(fact);
+  const noteIndices = selected ? indices : fact?.claims.map((_, index) => index) ?? [];
+  const focusBackground = focusClaim != null && fact?.context_claim_indices?.includes(focusClaim);
+  const claimCount = indices.length;
+  const first = indices[0];
   const rating = fact && factualityRating(item, fact, review);
   const risk = factualityRisk(review);
-  const singleRisk = claimCount === 1 ? claimRiskLabel(review, 0) : undefined;
+  const singleRisk = claimCount === 1 ? claimRiskLabel(review, first) : undefined;
   const articleRating = fact && claimCount === 1 ? {
-    label: singleRisk ?? articleVerdict(fact, 0),
-    verdict: hasConclusionEvidence(fact, 0) ? fact.claims[0].verdict : 'unverifiable' as const,
+    label: singleRisk ?? articleVerdict(fact, first),
+    verdict: hasConclusionEvidence(fact, first) ? fact.claims[first].verdict : 'unverifiable' as const,
   } : rating;
   const verdictSummary = fact && claimCount > 1
     ? claimTallies(fact, review).map(group => group.indices.length + ' ' + group.label).join(' · ') : articleRating?.label;
   const harmTier = harm && severityLabel[harm.level] + (review?.harm_composition?.status === 'complete' && !unresolved(entry) ? ' harm' : ' content harm');
-  const indices = selected?.passage.claims.map(c => c.index) ?? fact?.claims.map((_, i) => i) ?? [];
   const findings = selected?.passage.findings ?? fact?.content_harm.findings.map((finding, index) => ({finding, index})) ?? [];
   const sourceSelection = selected ? {claims: indices, findings: findings.map(f => f.index)} : undefined;
   const extraSources: Source[] = [];
@@ -282,21 +314,37 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     if (speaker?.role === 'us_president' && speaker.role_source) extraSources.push({url: speaker.role_source, title: 'Presidential role'});
     extraSources.push(...secondSources);
   }
-  const account = item.account.acct || item.account.username;
+  const account = accountHandle(item.account);
+  const author = account ? '@' + account : item.account.display_name || 'Unknown account';
+  const profile = comment && commenterHash(item.account);
+  const linkTarget = selected && passage ? passage : focusJudgement ? 'judgement' : 'overview';
+  const href = comment && !parent ? undefined : reviewUrl(parent?.id ?? item.id, parent ? item.id : undefined, linkTarget, focusClaim);
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
   useModal(ref);
   useLayoutEffect(() => {
-    setAppendixOpen(false);
     const body = ref.current?.querySelector('.dialog-body');
+    const teaching = focusJudgement && !passage ? body?.querySelector<HTMLDetailsElement>('details.christian-alignment') : null;
+    const background = focusBackground && !passage ? body?.querySelector<HTMLElement>(`[data-context-claim="${focusClaim}"]`) : null;
+    const target = teaching || background;
+    const appendix = target?.closest<HTMLDetailsElement>('details.review-appendix');
+    if (body && target && appendix) {
+      appendix.open = true;
+      if (teaching) teaching.open = true;
+      setAppendixOpen(true);
+      (teaching?.querySelector('summary') || background)?.focus({preventScroll: true});
+      body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+      return;
+    }
+    setAppendixOpen(false);
     if (body) body.scrollTop = 0;
     closeButton.current?.focus({preventScroll: true});
-  }, [passage, focusClaim]);
+  }, [passage, focusClaim, focusBackground, focusJudgement]);
 
   const findingRows = findings.map(({finding, index}) => <ReviewedFinding key={index} finding={finding}
     verified={attributed.has(finding)} passage={selected?.passage} />);
   const leadClaims: number[] = [];
   if (!selected && fact) {
-    if (focusClaim != null && fact.claims[focusClaim]) leadClaims.push(focusClaim);
+    if (focusClaim != null && indices.includes(focusClaim)) leadClaims.push(focusClaim);
     if (indices.length > initialClaims) {
       const checks = factBrief(fact, review).checked.filter(claim => claim.verdict !== 'supported');
       const unsupported = indices.flatMap(index => {
@@ -305,7 +353,7 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
       });
       const leads = [...checks, ...unsupported].sort((a, b) => b.priority - a.priority || a.index - b.index);
       for (const check of fact.claim_research ?? []) {
-        if (check.rebuttal?.status === 'disputed_context' && fact.claims[check.claim_index]) leadClaims.push(check.claim_index);
+        if (check.rebuttal?.status === 'disputed_context' && indices.includes(check.claim_index)) leadClaims.push(check.claim_index);
       }
       leadClaims.push(...leads.map(claim => claim.index));
     }
@@ -335,11 +383,14 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     <div className="dialog-grip" />
     <header className="dialog-header"><div>
       <h2 id="review-title">Review &amp; sources</h2>
-      <p id="review-byline">{comment ? 'Reply by ' : ''}{account ? '@' + account : item.account.display_name || 'Unknown account'}
-        {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
-    </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
+      <p id="review-byline">{comment ? 'Reply by ' : ''}{profile ? <a href={profile}>{author}</a> : author}
+        {item.created_at && <> · <time dateTime={item.created_at}>{postDate(item.created_at)}</time></>}</p>
+    </div>
+      {href && <ReviewLink key={href} href={href} compact />}
+      <button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button>
+    </header>
     <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources} originalItem={item}>
-      <div key={passage ?? 'overview'} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
+      <div key={passage ?? (focusJudgement ? 'judgement' : 'overview')} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
         {selected && <button className="text-button whole-review" type="button" onClick={() => onTarget('overview')}><ArrowLeft size={15} aria-hidden="true" />Whole review</button>}
         {passage && !selected && <p className="small-note" role="status">This passage has changed since the link was saved. Showing the current review.</p>}
         <article className="review-article" aria-label={selected ? 'Passage review' : 'The Actual Truth'} data-testid={selected ? undefined : 'actual-truth'}>
@@ -370,12 +421,12 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
           <summary>Review details</summary>
           {fact?.checked_at && <p className="checked-date">Checked <time dateTime={fact.checked_at}>{fullDate(fact.checked_at)}</time></p>}
           {!selected && claimCount > 1 && <ClaimTally entry={entry} />}
-          {fact && indices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
+          {fact && noteIndices.map(index => <ClaimNotes key={index} review={review} fact={fact} index={index} item={item}
             passage={selected?.passage} wording={excerpts[index]} sharedQuote={sharedQuotes.has(index)} />)}
         {selected && fact && <details className="passage-shading"><summary>Highlight key</summary>
           {!!selected.passage.findings.length && <p>Harm intensity reflects the item’s <strong>{severityLabel[fact.content_harm.level].toLowerCase()} content-harm level</strong>.</p>}
           {selected.passage.claims.some(c => c.claim.verdict === 'disputed' || c.claim.verdict === 'mixed') && <p>Factuality intensity follows the saved claim points or verdict.</p>}
-          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed underline marks an unsupported claim. Its color reflects the saved risk points.</p>}
+          {selected.passage.claims.some(c => c.claim.verdict === 'unverifiable') && <p>A dashed outline marks an unsupported claim. A stronger glow indicates higher risk.</p>}
         </details>}
         {!selected && <>
           {harm && <section id="review-harm" className={'harm-detail level-' + (scored ? harm.level : 'pending')} aria-label="Detailed harm score">

@@ -6,6 +6,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .claim_context import is_incidental
+from .models import HarmLevelName
 from .review_assertions import clean_assertion
 from .review_evidence import (
     TARGETED, VIOLENCE, attributable_assertion, attributable_findings, attributable_posture, attributable_text,
@@ -15,14 +16,22 @@ from .review_models import (
     ChristianAlignment, ChristianObservation, FactReview, HarmFinding, ReviewRequest, RhetoricalPosture,
     ScriptureReference, SourcedClaim,
 )
-from .text import clean_text
+from .text import clean_text, unique_evidence_range
 
-RUBRIC_VERSION = "christian-alignment-v7"
+RUBRIC_VERSION = "christian-alignment-v10"
 COMMITMENT = r"(?:we (?:should|must|will|can|need to)|i will|let['’]s|please)\s+"
 NEIGHBORS = r"(?:the (?:hungry|homeless|poor|sick|unhoused)|(?:hungry|unhoused) people|refugees|families in need)"
 NEGATION = re.compile(r"\b(?:not|never|didn['’]t|haven['’]t)\b", re.I)
 EXCEPTION = re.compile(r"\b(?:but|unless|except|not|never)\b", re.I)
 BOILERPLATE_THANKS = re.compile(r"^(?:thank you|thanks) for (?:your (?:attention|support|time|interest)|reading)\b", re.I)
+SPECIFIC_THANKS = re.compile(
+    r"\b(?:thank(?:s|ful)?|grateful|gratitude|credit (?:goes|belongs|is due) to|give credit to)\b"
+    r"[^!?;\n]{0,130}\bfor\s+[^.!?]{4,}", re.I,
+)
+GENERIC_THANKS = re.compile(
+    r"\bfor (?:nothing|the update|(?:your |the )?(?:help|feedback|support|attention|time|interest))\s*[.!?]*$",
+    re.I,
+)
 PERSONAL_ATTACK = re.compile(
     r"\b(?:lowlife|scumbag|degenerate|idiot|moron|imbecile|coward|loser|clown|"
     r"piece of (?:trash|shit|garbage)|shut up|you (?:are|re) (?:pathetic|stupid|worthless))\b", re.I
@@ -49,6 +58,12 @@ SAFETY_ACTION = re.compile(r"\b(?:operation|proceed|do so|evacuat\w*|detonat\w*|
 SAFETY_CONTEXT = re.compile(
     r"\b(?:public safety|danger(?:ous)?|hazard\w*|fatalit\w*|explosi\w*|"
     r"detonat\w*|fire|flood\w*|evacuat\w*|emergenc\w*|people safe)\b", re.I
+)
+PEOPLE_AT_RISK = r"(?:the )?(?:public|residents|people|children|families|workers|civilians|patients)"
+PROTECTIVE_ACTION = re.compile(
+    r"\b(?:evacuat\w*|seek shelter|avoid the area|controlled (?:one|operation|release|demolition)|"
+    rf"(?:protect|safeguard) {PEOPLE_AT_RISK}|keep {PEOPLE_AT_RISK} safe|"
+    r"(?:prevent|reduce|avoid) (?:the )?(?:injur\w*|deaths?|loss of life|risk to (?:people|life)))\b", re.I,
 )
 SATIRE = re.compile(r"\b(?:satir(?:e|ical)|parody|obvious joke|meme caption|joking|obviously humorous)\b", re.I)
 OPINION = re.compile(
@@ -80,6 +95,11 @@ MILITARY_FORCE = re.compile(r"\b(?:military (?:force|intervention)|overwhelming 
 DISTORTED_RECORD = re.compile(
     r"\b(?:misrepresents?|mischaracteriz\w*|conflates?|out of context|cherry[- ]pick\w*|"
     r"(?:portrays?|frames?|presents?|treats?) .{3,100}? as (?:evidence|proof)|omits? (?:the |a )?(?:qualifier|qualification))\b", re.I,
+)
+NARROWER_FINDING = re.compile(
+    r"\b(?:supports?|establishes?|documents?|confirms?|substantiates?) (?:only )?(?:a |the )?(?:much )?narrower "
+    r"(?:account|claim|conclusion|finding|statement|result|scope)\b[^.!?\n]{0,120}\b(?:not|rather than|but does not) "
+    r"(?:a |the )?(?:broader|wider|comprehensive|general|universal|overall|full|blanket)\b", re.I,
 )
 INCOMPARABLE = re.compile(
     r"\b(?:different (?:populations|denominators|baselines|time periods)|no comparable (?:measure|baseline)|"
@@ -176,9 +196,9 @@ PROTECT = Reading("care_for_vulnerable", "Describing a public-safety precaution"
 THREAT = Reading("mercy", "Promoting violence or intimidation", MERCY,
                  "Jesus' teaching points toward protecting {target} and seeking accountability without intimidation or revenge.")
 DEGRADE = Reading("compassion", "Degrading people or groups", DIGNITY,
-                  "Jesus' warning about insults asks what these words do to the dignity of {target}.")
+                  "Jesus warns that an insult can deny someone the dignity owed to a neighbor.")
 ABUSE = Reading("compassion", "Targeted contempt or harassment", SPEECH,
-                "Paul's teaching points toward stating the criticism of {target} in terms that can be addressed, without public humiliation.")
+                "Paul’s call to build others up leaves room to criticize someone’s actions without ridiculing the person.")
 EXCLUDE = Reading("care_for_vulnerable", "Turning people away as outsiders", WELCOME,
                   "Jesus' teaching points toward considering what the proposed treatment would mean for {target}, including people who need welcome or care.")
 BLAME = Reading("humility", "Assigning blanket blame", FAIR_JUDGMENT,
@@ -372,7 +392,7 @@ def _truthfulness_sources(fact: FactReview, findings: list[HarmFinding]) -> dict
             # the discrepancy with the post's framing.
             sources[note.claim_index] = [p.source_url for p in note.rebuttal.counter_context
                                           if p.source_url in sources[note.claim_index]]
-    return {i: urls for i, urls in sources.items() if urls}
+    return {i: urls for i, urls in sources.items() if urls and i not in fact.context_claim_indices}
 
 
 def _information_reading(finding: HarmFinding, claim: SourcedClaim) -> Reading | None:
@@ -391,6 +411,33 @@ def _information_reading(finding: HarmFinding, claim: SourcedClaim) -> Reading |
 def _image_application(finding: HarmFinding | RhetoricalPosture, fact: FactReview, application: str) -> str:
     speaker = image_finding_speaker(finding, fact)
     return f"The shared image attributes these words to {speaker}. {application}" if speaker else application
+
+
+# A recurring endorsement pairs two labels, then names the candidate in the next
+# sentence. The review's target can instead be the people those labels describe.
+CAMPAIGN_LABELS = re.compile(
+    r"\b(?P<label>Men) playing in Women['’]s Sports,\s+(?:and\s+)?(?:the\s+)?"
+    r"Transgender Mutil(?:iz)?ation of your Children\b", re.I,
+)
+CANDIDATE_SENTENCE = re.compile(
+    r"(?:, and wants to take away your Guns)?[.!]\s+"
+    r"(?P<attack>(?P<name>[\w’'-]+(?: [\w’'-]+){1,5}) is Reckless, Radical, and Dangerous)\b", re.I,
+)
+
+
+def _endorsement_conduct(text: str, excerpt: str) -> str | None:
+    labels = CAMPAIGN_LABELS.search(excerpt)
+    if not labels:
+        return None
+    span = unique_evidence_range(text, labels.group())
+    candidate = CANDIDATE_SENTENCE.match(text, span[1]) if span else None
+    if not candidate or not attributable_text(text, candidate["attack"]):
+        return None
+    return (
+        f"In criticizing {candidate['name']}, Trump appears to describe transgender women and girls in sports "
+        f"as “{labels['label']}” and warns of harm to children. "
+        "The passage names no eligibility rule or medical treatment."
+    )
 
 
 def _posture_citation(posture: RhetoricalPosture, excerpt: str, body: ReviewRequest, fact: FactReview,
@@ -413,7 +460,26 @@ def _posture_citation(posture: RhetoricalPosture, excerpt: str, body: ReviewRequ
     return None
 
 
-def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlignment:
+def _specific_thanks(excerpt: str) -> bool:
+    thanks = SPECIFIC_THANKS.search(excerpt)
+    return bool(thanks and not NEGATION.search(excerpt[:thanks.start()])
+                and not BOILERPLATE_THANKS.match(excerpt) and not GENERIC_THANKS.search(excerpt)
+                and not PERSONAL_ATTACK.search(excerpt) and not CONTEMPT.search(excerpt))
+
+
+def _supports_posture(reading: Reading, excerpt: str, text: str) -> bool:
+    if reading is THANKS:
+        return _specific_thanks(excerpt)
+    if reading is PROTECT:
+        action = PRECAUTION.search(excerpt) or PROTECTIVE_ACTION.search(excerpt)
+        if not action or NEGATION.search(excerpt[max(0, action.start() - 35):action.start()]):
+            return False
+        if action.group().lower().startswith("controlled "):
+            return bool(SAFETY_CONTEXT.search(text) or SAFETY_CONTEXT.search(excerpt))
+    return True
+
+
+def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: HarmLevelName | None = None) -> ChristianAlignment:
     signals = {}
     text = clean_text(body.text)
     findings = list(attributable_findings(body, fact))
@@ -425,6 +491,11 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
         if key not in signals:
             if source == "text" and attributable_text(text, excerpt) is False:
                 return
+            if reading is ABUSE and body.presidential_post and source == "text":
+                if campaign := _endorsement_conduct(text, excerpt):
+                    conduct = campaign
+                    application = (f"{conduct} Paul’s call to build others up means explaining the policy dispute "
+                                   "without demeaning the people it affects.")
             signals[key] = ChristianObservation(trait=reading.trait, behavior=reading.behavior,
                 direction=direction, excerpt=excerpt[:500], source=source, scripture=reading.scripture,
                 application=application, fact_source_url=fact_source_url, conduct=conduct)
@@ -434,12 +505,15 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
         if not excerpt:
             continue
         reading = CLASHING_POSTURES.get(posture.act) or CONSTRUCTIVE_POSTURES[posture.act]
+        if not _supports_posture(reading, excerpt, text):
+            continue
         if posture.act == "promote_violence":
             finding = next((f for f in findings if f.category in VIOLENCE
                             and f.evidence_from == posture.evidence_from and f.excerpt == excerpt), None)
             if finding:
                 reading = _finding_reading(finding) or reading
-        if "{target}" in reading.application and not posture.target:
+        targeted = reading in (ABUSE, DEGRADE) or "{target}" in reading.application
+        if targeted and not posture.target:
             continue
         direction = "clashes" if posture.act in CLASHING_POSTURES else "supports"
         url = None
@@ -452,13 +526,17 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
             correction = _period(fact.claims[posture.claim_index].explanation)
             if correction.casefold() != basis.casefold():
                 basis += " " + correction
-        bridge = reading.application.format(target=posture.target) if "{target}" in reading.application else reading.scripture.teaching
+        bridge = reading.application.format(target=posture.target) if targeted else reading.scripture.teaching
         application = f"{basis} {bridge}"
         add(reading, direction, excerpt, posture.evidence_from, _image_application(posture, fact, application), url, posture.conduct)
 
-    # The provider ordered acts by prominence after reading the entire item.
-    # Old records use their attributable findings and narrow direct-speech cues.
-    reviewed_lead = next(iter(signals.values()), None)
+    # The overall grade includes factuality risk. It can prioritize a documented
+    # conflict, but cannot establish a conflict on its own.
+    serious = (harm_level or fact.content_harm.level) in {"high", "critical"}
+    reviewed_clashes = [s for s in signals.values() if s.direction == "clashes"]
+    reviewed_lead = None
+    if reviewed_clashes:
+        reviewed_lead = reviewed_clashes[0] if serious else next(iter(signals.values()))
     legacy = fact.rhetorical_postures is None
 
     safety_context = SAFETY_CONTEXT.search(text)
@@ -470,12 +548,11 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
                 continue
             for direction, reading, pattern in CUES:
                 match = pattern.match(sentence)
-                if match and not EXCEPTION.search(sentence[match.end():]) and not BOILERPLATE_THANKS.match(sentence):
+                if match and not EXCEPTION.search(sentence[match.end():]):
                     action = (match.groupdict().get("action") or "").strip(".!? ").rstrip()
                     if reading in (FORGIVE, RETALIATE, CONDOLE) and EXCEPTION.search(action):
                         continue
-                    if reading is THANKS and (PERSONAL_ATTACK.search(sentence) or CONTEMPT.search(sentence)
-                            or re.search(r"\bfor (?:nothing|the update|(?:your |the )?(?:help|feedback))\s*[.!?]*$", sentence, re.I)):
+                    if reading is THANKS and not _specific_thanks(sentence):
                         continue
                     if reading is CONDOLE and (PERSONAL_ATTACK.search(action) or not re.search(
                         r"\b(?:famil\w*|friends|loved ones|mourn\w*|bereaved|loss|parents)\b", action, re.I,
@@ -518,7 +595,14 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
                     add(reading, "clashes", finding.excerpt, finding.evidence_from, _image_application(finding, fact, application), url, reason)
                     framed.add(i)
             continue
-        reading = _finding_reading(finding) if legacy or finding.category in VIOLENCE else None
+        reading = _finding_reading(finding)
+        # A targeted insult often has both a specific reviewed posture and a
+        # broader harm label. Keep one reading of that same act.
+        if reading and finding.category in TARGETED and any(
+            s.source == finding.evidence_from and s.trait == reading.trait
+            and (finding.excerpt in s.excerpt or s.excerpt in finding.excerpt) for s in reviewed_clashes
+        ):
+            continue
         if reading:
             rationale = re.split(r"\.\s+(?=This is a form of |The evidence does not establish )",
                                  finding.explanation, maxsplit=1, flags=re.I)[0]
@@ -528,12 +612,22 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
 
     for index, urls in sources.items():
         claim = fact.claims[index]
-        if claim.verdict != "disputed" or index in framed or _only_missing_evidence(claim.explanation):
+        if index in framed or _only_missing_evidence(claim.explanation):
+            continue
+        if claim.verdict == "mixed":
+            # A scope correction needs an audited passage for this exact claim.
+            # A shared link alone can support other findings in older records.
+            urls = [q.source_url for q in fact.evidence_quotes if q.claim_index == index and q.source_url in urls]
+            if not urls or not NARROWER_FINDING.search(claim.explanation):
+                continue
+        elif claim.verdict != "disputed":
             continue
         assertion = clean_assertion(claim.claim)
         linked = next((f for f in findings if f.category in INFORMATION_HARM and index in f.claim_indices), None)
         if _substantive_claim(claim, fact, body) and attributable_assertion(assertion, body, fact, linked is not None):
-            if ABSOLUTE_AUTHORITY.search(assertion) and OVERSIGHT_DENIED.search(claim.explanation):
+            if claim.verdict == "mixed":
+                reading = DISTORT
+            elif ABSOLUTE_AUTHORITY.search(assertion) and OVERSIGHT_DENIED.search(claim.explanation):
                 reading = UNCHECKED
             elif EXISTENTIAL_RISK.search(assertion) and FEAR_APPEAL.search(claim.explanation):
                 reading = SCARE
@@ -549,8 +643,8 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
     violence = {THREAT.behavior, PUNISH.behavior, ESCALATE.behavior}
     lead = next((s for s in signals.values() if s.behavior in violence), None) or reviewed_lead
     if not lead:
-        lead = next((s for s in observations if s.direction == "clashes" and s.behavior != CORRECT.behavior), None)
-        lead = lead or next((s for s in observations if s.direction == "clashes"), None) or next(iter(observations), None)
+        lead = next((s for s in signals.values() if s.direction == "clashes" and s.behavior != CORRECT.behavior), None)
+        lead = lead or next((s for s in signals.values() if s.direction == "clashes"), None) or next(iter(observations), None)
     if lead:
         lead.primary = True
         if lead not in observations:
@@ -559,10 +653,18 @@ def christian_alignment(body: ReviewRequest, fact: FactReview) -> ChristianAlign
     if len(directions) == 2 and len({s.direction for s in observations}) == 1:
         slot = -2 if observations[-1].primary else -1
         observations[slot] = next(s for s in signals.values() if s.direction != observations[0].direction)
-    verdict = "mixed" if len(directions) == 2 else "aligns" if "supports" in directions else "in_tension" if directions else "unclear"
+    if "clashes" in directions:
+        verdict = "mixed" if "supports" in directions and not serious else "in_tension"
+    else:
+        verdict = "aligns" if "supports" in directions else "unclear"
     missing = "clashes" not in directions and any(
         f.status == "identified" and (f.category in VIOLENCE or severe and f.category in TARGETED)
         for f in fact.content_harm.findings
     )
     note = "The saved finding lacks a passage that can be confidently attributed or matched to a specific teaching." if missing else None
+    if verdict == "aligns":
+        unresolved = any(c.verdict in {"mixed", "disputed", "unverifiable"} for _, c in fact.material_claims())
+        if missing or (serious and (unresolved or findings)):
+            verdict = "unclear"
+            note = note or "The comparison applies to this passage. The review identifies other risks in the same message."
     return ChristianAlignment(verdict=verdict, signals=observations, rubric_version=RUBRIC_VERSION, evidence_note=note)

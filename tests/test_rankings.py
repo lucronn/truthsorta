@@ -92,6 +92,74 @@ def test_top20_stable_ties_and_legacy_identity_dedup():
     assert len(result.harmful_posts) == len(result.untruthful_posts) == 20
     assert [e.item.id for e in result.harmful_posts] == [str(i) for i in range(59, 39, -1)]
     assert len(result.commenters) == 1 and result.commenters[0].harmful_comments == 2
+    assert result.commenters_next_cursor is None
+
+
+def test_ranked_commenters_page_through_tied_accounts_without_rebuilding(monkeypatch):
+    store = ReviewRegistry()
+    parent = item(1)
+    save(store, parent)
+    for number in range(100, 141):
+        save(store, item(number, f"user{number}", account_id=str(number)), parent)
+    save(store, item(200, "USER120"), parent, score=10, verdict="supported", metadata=False)
+
+    api = TestClient(main.create_app())
+    first = api.get("/rankings").json()
+    assert len(first["commenters"]) == 20
+    assert first["coverage"]["harmful_commenters"] == 41
+    assert "_commenter_pages" not in first
+    monkeypatch.setattr(main, "saved_rankings", lambda: pytest.fail("A page rebuilt the archive"))
+    path = "/rankings/commenters"
+    params = {"cursor": first["commenters_next_cursor"]}
+    second = api.get(path, params=params).json()
+    assert api.get(path, params=params).json() == second
+    assert len(second["items"]) == 20
+    assert second["items"][0]["harmful_comments"] == 2
+    assert second["items"][0]["parent"]["id"] == parent.id
+    assert second["items"][0]["item"]["raw"] is None
+    last = api.get(path, params={"cursor": second["next_cursor"]}).json()
+    assert len(last["items"]) == 1 and last["next_cursor"] is None
+    rows = first["commenters"] + second["items"] + last["items"]
+    assert [row["rank"] for row in rows] == list(range(1, 42))
+    assert [row["item"]["id"] for row in rows] == [str(i) for i in range(140, 99, -1)]
+    assert api.get(path).status_code == 422
+    assert api.get(path, params={"cursor": "bogus"}).status_code == 422
+
+
+def test_ranked_commenter_cursors_survive_refresh_and_detect_reordering(monkeypatch):
+    store = ReviewRegistry()
+    parent = item(1)
+    save(store, parent)
+    for number in range(100, 121):
+        save(store, item(number, f"user{number}"), parent)
+
+    async def build():
+        return saved_rankings(store)
+
+    hall = RankingSnapshot(build)
+    monkeypatch.setattr(main, "RankingSnapshot", lambda _: hall)
+    api = TestClient(main.create_app())
+
+    def refresh():
+        hall.updated_at -= 10
+        return api.get("/rankings?refresh=true").json()["commenters_next_cursor"]
+
+    initial = refresh()
+    save(store, item(99, "last"), parent)
+    assert refresh() == initial
+    path = "/rankings/commenters"
+    params = {"cursor": initial}
+    page = api.get(path, params=params).json()
+    assert [row["item"]["id"] for row in page["items"]] == ["100", "99"]
+
+    save(store, item(121, "first"), parent, score=85)
+    reordered = refresh()
+    assert reordered != initial
+    assert api.get(path, params=params).json() == page
+    assert refresh() == reordered
+    stale = api.get(path, params=params)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "rankings_changed"
+    assert api.get(path, params={"cursor": reordered}).json()["items"][0]["item"]["id"] == "101"
 
 
 def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
@@ -99,17 +167,17 @@ def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
     save(store, item(100), score=55)
     save(store, item(101), score=40)
     rows = saved_rankings(store).harmful_posts
-    assert [(row.item.id, row.review.harm.score) for row in rows] == [("100", 100), ("101", 90)]
+    assert [(row.item.id, row.review.harm.score) for row in rows] == [("100", 70), ("101", 64)]
     assert [row.review.content_harm.score for row in rows] == [55, 40]
     assert all(row.review.fact_check.cached for row in rows)
 
 
-def test_saturated_harm_scores_use_risk_then_highest_numeric_id():
+def test_model_maxima_without_visual_evidence_use_risk_then_highest_numeric_id():
     store = ReviewRegistry()
     for post_id, verdict in [(18, "disputed"), (19, "disputed"), (100, "supported")]:
         save(store, item(post_id), score=100, verdict=verdict)
     rows = saved_rankings(store).harmful_posts
-    assert [row.review.harm.score for row in rows] == [100, 100, 100]
+    assert [row.review.harm.score for row in rows] == [77, 77, 76]
     assert [row.item.id for row in rows] == ["19", "18", "100"]
     assert rows[0].factuality_points == rows[1].factuality_points > rows[2].factuality_points
 
@@ -143,7 +211,7 @@ def test_commenter_badges_use_saved_patterns_without_changing_highest_reply_orde
 
     rows = saved_rankings(store).commenters
     assert [row.item.id for row in rows] == ["100", "90", "400", "300", "200"]
-    assert [row.review.harm.score for row in rows] == [70, 60, 60, 60, 60]
+    assert [row.review.harm.score for row in rows] == [59, 56, 56, 56, 56]
     assert [row.harmful_comments for row in rows] == [3, 1, 5, 3, 4]
     assert [(row.commenter_pattern.kind, row.commenter_pattern.count) for row in rows if row.commenter_pattern] == [
         ("targeted_abuse", 3), ("recurring_harm", 3), ("claim_driven", 2), ("lower_harm_replies", 3),
@@ -225,12 +293,18 @@ def test_rankings_endpoint_and_relay(monkeypatch):
     calls = []
     def handler(request):
         calls.append(request)
+        if request.url.path == "/rankings/commenters":
+            return httpx.Response(200, json={"items": [], "next_cursor": None})
         return httpx.Response(200, json=empty.json())
     install_relay(monkeypatch, handler)
     from app.settings import get_settings
     get_settings.cache_clear()
-    assert TestClient(main.create_app()).get("/rankings").json()["harmful_posts"] == []
+    relay = TestClient(main.create_app())
+    assert relay.get("/rankings").json()["harmful_posts"] == []
     assert len(calls) == 1 and calls[0].url.path == "/rankings"
+    params = {"cursor": "f" * 64}
+    assert relay.get("/rankings/commenters", params=params).json() == {"items": [], "next_cursor": None}
+    assert calls[1].url.params["cursor"] == params["cursor"]
 
 
 def test_editorial_quote_correction_preserves_raw_review_and_changes_rankings(monkeypatch):
@@ -255,7 +329,7 @@ def test_editorial_quote_correction_preserves_raw_review_and_changes_rankings(mo
 
     revised = body.model_copy(update={"text": "Revised text for a separate review."})
     result = compose_saved_review(revised, raw, persist_grade=False)
-    assert result.content_harm.score == 75 and result.harm.score == 85 and not result.has_scored_evidence
+    assert result.content_harm.score == 60 and result.harm.score == 63 and not result.has_scored_evidence
     assert result.disposition == "hide"
 
 
@@ -278,7 +352,7 @@ def test_quoted_allegation_and_authored_threat_use_distinct_saved_scores():
     with store._connection() as db:
         before = list(db.execute("SELECT * FROM results ORDER BY key"))
     archive = saved_archive_post(quoted.id, store).review
-    assert archive.publishable and archive.harm.score >= 75
+    assert archive.publishable and archive.harm.score < 80
     assert archive.has_scored_evidence is False and not archive.christlike.signals
     assert saved_archive_post(threat.id, store).review.has_scored_evidence is True
     assert [row.item.id for row in saved_editorial_feed("high_harm", 5, store=store).items] == [threat.id]

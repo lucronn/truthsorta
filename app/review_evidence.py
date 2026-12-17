@@ -107,7 +107,7 @@ def has_scored_evidence(body, fact, composition) -> bool:
             return False
         return not fact.content_harm.findings and all(
             claim.verdict in {"opinion", "satire"} or claim.verdict == "supported" and not sources.isdisjoint(claim.source_urls)
-            for claim in fact.claims
+            for _, claim in fact.material_claims()
         )
     findings = list(attributable_findings(body, fact))
     if fact.content_harm.score > 0:
@@ -239,19 +239,25 @@ def attributable_posture(posture: RhetoricalPosture, body: ReviewRequest, fact: 
 
 def attributable_findings(body: ReviewRequest, fact: FactReview):
     """Identified findings grounded in the item and attributable to its wording or shared image."""
+    for _, finding in attributable_finding_rows(body, fact):
+        yield finding
+
+
+def attributable_finding_rows(body: ReviewRequest, fact: FactReview):
+    """Keep the original indexes so references between findings survive filtering."""
     original = clean_text(body.text)
     shared_image = _assessed_shared_image(body, fact, original)
     quoted = _quotations(original)
-    for finding in fact.content_harm.findings:
+    for index, finding in enumerate(fact.content_harm.findings):
         if finding.status != "identified":
             continue
         if finding.evidence_from == "image":
             if shared_image:
-                yield finding
+                yield index, finding
             continue
         spans = _attributed_spans(original, finding.excerpt, quoted)
         if spans:
-            yield finding.model_copy(update={"excerpt": original[slice(*spans[0])]})
+            yield index, finding.model_copy(update={"excerpt": original[slice(*spans[0])]})
 
 
 def attributable_assertion(assertion: str, body: ReviewRequest, fact: FactReview, linked: bool) -> bool:

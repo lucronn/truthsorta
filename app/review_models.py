@@ -85,6 +85,12 @@ class RhetoricalPosture(BaseModel):
 Postures = Annotated[list[RhetoricalPosture], Field(max_length=3)]
 
 
+class SeverityEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["racist_abuse", "violent_act", "violent_call", "supporting_visual"]
+    supports_call_index: int | None = Field(ge=0, le=7)
+
+
 class HarmFinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     category: ReviewHarmCategory
@@ -98,6 +104,16 @@ class HarmFinding(BaseModel):
     claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(max_length=8)
     intent_evidence: str | None = Field(max_length=500)
     campaign_scope: Literal["mobilization_call", "observed_repetition", "documented_campaign"] | None
+    # Omit absent evidence from signed content. The provider schema still
+    # requires an explicit decision (including JSON null) on every finding.
+    severity_evidence: SeverityEvidence | None = Field(exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def historical_finding(cls, value):
+        if isinstance(value, dict) and "severity_evidence" not in value:
+            return {**value, "severity_evidence": None}
+        return value
 
 
 class DetailedHarm(BaseModel):
@@ -248,6 +264,9 @@ class VisualReviewContent(ReviewContent):
 
 class FactReview(ReviewContent):
     verdict: Literal[Verdict, "no_verifiable_claim"]
+    # Only set on a graded copy. Legacy source signatures omit the empty field.
+    context_claim_indices: list[Annotated[int, Field(ge=0, le=7)]] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda indices: not indices)
     model: str
     checked_at: str
     cached: bool = False
@@ -290,9 +309,12 @@ class FactReview(ReviewContent):
                 raise ValueError("Contextual evidence must link to a saved source passage")
         return self
 
+    def material_claims(self):
+        return ((i, claim) for i, claim in enumerate(self.claims) if i not in self.context_claim_indices)
+
     def pending_research(self) -> dict[int, str]:
         inconclusive = {note.claim_index for note in self.claim_research if note.status == "inconclusive"}
-        return {i: claim.claim for i, claim in enumerate(self.claims)
+        return {i: claim.claim for i, claim in self.material_claims()
                 if claim.verdict == "unverifiable" and i not in inconclusive}
 
 
@@ -350,6 +372,7 @@ class HarmComposition(BaseModel):
     evidence_status: Literal["complete", "gaps", "unavailable"] = "complete"
     evidence_note: str = ""
     severity_ceiling: int = Field(default=100, ge=0, le=100)
+    severity_basis: Literal["standard", "critical", "visually_reinforced"] | None = None
     ceiling_applied: bool = False
     graded_at: str | None = None
     combined_score: int = Field(ge=0, le=100)
@@ -362,7 +385,13 @@ class HarmComposition(BaseModel):
     def consistent_scores(self):
         if self.severity_ceiling < self.content_score:
             raise ValueError("Ceiling cannot reduce the content score")
-        if self.combined_score != min(self.severity_ceiling, self.content_score + self.factuality_risk + self.authority_risk):
+        if self.severity_basis:
+            ceiling = {"standard": 79, "critical": 99, "visually_reinforced": 100}[self.severity_basis]
+            if self.severity_ceiling != ceiling or self.combined_score > ceiling:
+                raise ValueError("Score exceeds the supported severity band")
+            if (self.combined_score == 100) != (self.severity_basis == "visually_reinforced"):
+                raise ValueError("Maximum harm requires a visually reinforced call to violence")
+        elif self.combined_score != min(self.severity_ceiling, self.content_score + self.factuality_risk + self.authority_risk):
             raise ValueError("Inconsistent combined harm")
         if self.factuality_adjustment + self.authority_adjustment != self.combined_score - self.content_score:
             raise ValueError("Inconsistent factuality adjustment")

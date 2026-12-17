@@ -15,14 +15,16 @@ from .cache import ResultCache, cache_key
 from .claim_context import PUBLIC_STAKES, is_incidental
 from .claim_risk import editorial_lie_indices
 from .errors import CacheError
-from .harm import _LEVEL_THRESHOLDS
+from .harm import _LEVEL_THRESHOLDS, rated_score
+from .harm_severity import severity
+from .review_evidence import TARGETED, VIOLENCE
 from .models import HarmScore
 from .review_models import (
     ClaimContribution, ClaimRisk, ComposedHarm, FactReview, FactualityFactors, HarmComposition, ReviewRequest, SpeakerContext,
 )
 from .settings import get_settings
 
-POLICY_VERSION = "impact-v5"
+POLICY_VERSION = "impact-v6"
 MAX_COMBINED_HARM = 100
 FACTUALITY_POINTS = {"disputed": 20, "mixed": 10}
 UNSUPPORTED_POINTS = {"unresearched": 5, "researched": 10, "lie": 20}
@@ -107,7 +109,7 @@ def _factuality_contributions(fact: FactReview, speaker: SpeakerContext) -> tupl
                      if finding.status == "identified" and finding.confidence != "low" and finding.category in LINKED_HARM
                      for index in finding.claim_indices}
     unique = {}
-    for index, claim in enumerate(fact.claims):
+    for index, claim in fact.material_claims():
         tier = None
         if claim.verdict == "unverifiable":
             tier = "researched" if index in researched else "unresearched"
@@ -151,14 +153,15 @@ def _factuality_contributions(fact: FactReview, speaker: SpeakerContext) -> tupl
     ) for rank, (points, index, verdict, factors) in enumerate(ordered)], risks
 
 
-def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None) -> ComposedHarm:
+def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None, *,
+                 body: ReviewRequest | None = None) -> ComposedHarm:
     speaker = speaker or SpeakerContext()
     risk, basis, contributions = 0, "no_adjustment" if fact else "unavailable", []
     uncertain, partial, claim_risks = [], False, []
     if fact:
-        uncertain = [i for i, claim in enumerate(fact.claims) if claim.verdict == "unverifiable"]
+        uncertain = [i for i, claim in fact.material_claims() if claim.verdict == "unverifiable"]
         partial = any(PARTIAL_COVERAGE.search(note) for note in fact.content_harm.limitations) and not _source_access_resolved(fact)
-        if any(c.verdict in {"supported", "disputed", "mixed"} for c in fact.claims) and not (fact.sources_checked and fact.verification_method == "web_sources"):
+        if any(c.verdict in {"supported", "disputed", "mixed"} for _, c in fact.material_claims()) and not (fact.sources_checked and fact.verification_method == "web_sources"):
             partial = True
         contributions, claim_risks = _factuality_contributions(fact, speaker)
         risk = _round(sum(c.weighted_points for c in contributions))
@@ -168,55 +171,48 @@ def compose_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerCo
     # Influence can amplify identified risk, never manufacture it from zero or
     # from an unavailable source review. It does not assert a measured audience.
     authority = _round((content.score + risk) * speaker.uplift) if fact else 0
-    requested_total = content.score + risk + authority
-    total = min(MAX_COMBINED_HARM, requested_total)
-    applied = min(risk, total - content.score)
-    authority_applied = total - content.score - applied
-    limited = total < requested_total
+    band = severity(content.score, fact, body)
+    content_score = band.with_risk(0) if fact else band.content
+    after_facts = band.with_risk(risk) if fact else content_score
+    total = band.with_risk(risk + authority) if fact else content_score
+    applied = after_facts - content_score
+    authority_applied = total - after_facts
+    limited = total == band.ceiling and content_score + risk + authority > total
     if fact is None:
         explanation = "Fact check unavailable. This is the content score only; no regrade has been completed."
-    elif contributions:
-        explanation = f"Factuality risk adds {applied} points."
-        if len(contributions) > 1:
-            explanation += " Each additional distinct claim counts half as much as the previous one."
     else:
-        explanation = "No factuality adjustment."
-    if authority:
-        explanation += f" Presidential reach adds {authority_applied} points."
-    if limited:
-        explanation += f" The components total {requested_total} before the 100-point limit."
+        explanation = band.explanation
+        if band.basis != "visually_reinforced" and (risk > applied or authority > authority_applied or content_score < content.score):
+            explanation += " Additional points carry less weight at higher scores."
+        explanation = explanation.strip() or ("Factuality risk counts in full." if risk else "Content alone determines this score.")
     evidence_status = "unavailable" if fact is None else "gaps" if uncertain or partial or (fact.verdict == "unverifiable" and not fact.claims) else "complete"
     evidence_note = ("Saved evidence is unavailable." if fact is None else
                      ("The saved review reports incomplete coverage. " if partial else "") +
                      ("Unsupported claims receive editorial risk points. Intent remains unknown." if uncertain else "")
                      if evidence_status == "gaps" else
                      "Uses the saved claims and citations only; original source dates and limitations still apply.")
-    level, ordinal = content.level, content.ordinal
-    if total > content.score:
-        for threshold, candidate, name in _LEVEL_THRESHOLDS:
-            if total >= threshold:
-                if candidate > ordinal:
-                    level, ordinal = name, int(candidate)
-                break
     composition = HarmComposition(
         policy_version=POLICY_VERSION, status="complete" if fact else "unavailable",
-        content_score=content.score, factuality_risk=risk, factuality_adjustment=applied,
+        content_score=content_score, factuality_risk=risk, factuality_adjustment=applied,
         authority_risk=authority, authority_adjustment=authority_applied, speaker=speaker,
         contributions=contributions, claim_risks=claim_risks, uncertain_claim_indices=uncertain, evidence_status=evidence_status,
-        evidence_note=evidence_note, severity_ceiling=MAX_COMBINED_HARM, ceiling_applied=limited,
+        evidence_note=evidence_note, severity_ceiling=band.ceiling, severity_basis=band.basis, ceiling_applied=limited,
         combined_score=total, basis=basis, claim_indices=[c.claim_index for c in contributions], explanation=explanation,
         graded_at=datetime.now(timezone.utc).isoformat(),
     )
-    harm = content.model_copy(deep=True, update={
-        "score": total, "level": level, "ordinal": ordinal, "cached": False,
+    harm = rated_score(content, total).model_copy(deep=True, update={
+        "cached": False,
         "rationale": f"{content.rationale} {explanation}",
     })
     return ComposedHarm(harm=harm, composition=composition)
 
 
-def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContext | None = None) -> str:
+def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContext | None = None, *,
+                    body: ReviewRequest | None = None) -> str:
     return cache_key("composed-harm", {
         "policy": POLICY_VERSION, "points": FACTUALITY_POINTS, "unsupported": UNSUPPORTED_POINTS,
+        **({"violence_criteria": 2} if any(f.category in VIOLENCE for f in fact.content_harm.findings) else {}),
+        **({"targeted_criteria": 2} if any(f.category in TARGETED for f in fact.content_harm.findings) else {}),
         "decay": 0.5, "authority_uplift": AUTHORITY_UPLIFT,
         "public_stakes_points": PUBLIC_STAKES_POINTS, "audited_passage_points": AUDITED_PASSAGE_POINTS,
         "linked_harm_points": LINKED_HARM_POINTS, "minor_cap": MINOR_CLAIM_CAP, "claim_cap": CLAIM_CAP,
@@ -227,16 +223,17 @@ def composition_key(content: HarmScore, fact: FactReview, speaker: SpeakerContex
         "content": content.model_dump(exclude={"cached"}),
         "fact": fact.model_dump(exclude={"cached", "latency_ms"}),
         "speaker": (speaker or SpeakerContext()).model_dump(),
+        "attribution": [body.text, len(body.image_urls)] if body else None,
     })
 
 
 def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerContext | None = None, *,
-                  store: ResultCache | None = None, read_only: bool = False) -> ComposedHarm:
+                  body: ReviewRequest | None = None, store: ResultCache | None = None, read_only: bool = False) -> ComposedHarm:
     if fact is None or content.fallback_reason:
-        return compose_harm(content, fact, speaker)
+        return compose_harm(content, fact, speaker, body=body)
     cfg = get_settings()
     store = store or ResultCache(cfg.cache_path, lease_seconds=cfg.lease_seconds)
-    key = composition_key(content, fact, speaker)
+    key = composition_key(content, fact, speaker, body=body)
     while True:
         previous = store.read_many([key], ComposedHarm, "composed-harm").get(key)
         if previous:
@@ -244,7 +241,7 @@ def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerC
             result.harm.cached = result.composition.cached = True
             return result
         if read_only:
-            result = compose_harm(content, fact, speaker)
+            result = compose_harm(content, fact, speaker, body=body)
             result.harm.cached = result.composition.cached = True
             result.composition.graded_at = None
             return result
@@ -257,7 +254,7 @@ def composed_harm(content: HarmScore, fact: FactReview | None, speaker: SpeakerC
         if claim.state == "backoff":
             raise CacheError("cache_busy")
         try:
-            result = compose_harm(content, fact, speaker)
+            result = compose_harm(content, fact, speaker, body=body)
             if not store.complete(claim, result, "composed-harm"):
                 raise CacheError("cache_busy")
             return result

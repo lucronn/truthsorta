@@ -151,16 +151,26 @@ test('a shared reply passage survives reload and switches scope in the same repo
   result.fact_check!.content_harm.findings = [finding(insult, 'harassment')];
   await page.route('**/api/editorial/posts/501/comments/947', route => route.fulfill({json: {item, parent: posts[0], review: result}}));
   const path = '/#post-501/comment-947';
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', {value: async ({url}: ShareData) => {
+      document.body.dataset.sharedReview = url;
+    }});
+  });
   await page.goto(path + '?review=overview&passage=text-0');
   await page.reload();
   const report = page.getByRole('dialog', {name: 'Review & sources'});
   await expect(report).toHaveAccessibleDescription(/Reply by @fixture_reader/);
   await expect(report.locator('.selected-passage')).toHaveText('CLAIM: ' + bridge);
+  const share = report.getByRole('button', {name: 'Share review'});
+  await share.click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-review', page.url());
   await expect(report.getByRole('link', {name: 'Bridge cost record'})).toHaveCount(1);
   await expect(report.locator('.passage-finding')).toHaveCount(0);
   const shell = await report.elementHandle();
   await report.getByRole('button', {name: 'Whole review'}).click();
   await expect(page).toHaveURL(/comment-947\?review=overview$/);
+  await share.click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-review', page.url());
   await report.locator('.review-appendix > summary').click();
   await report.locator('.original-item > summary').click();
   await report.getByRole('button', {name: new RegExp(insult)}).press('Enter');
@@ -270,15 +280,15 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   await expect(firstControl).toHaveAttribute('aria-haspopup', 'dialog');
   await expect(first).toHaveAttribute('data-kinds','misinfo');
   await expect(second).toHaveAttribute('data-kinds','harassment');
-  const underline = (el: Element) => getComputedStyle(el).textDecorationColor;
-  await expect(firstControl).toHaveCSS('text-decoration-line', 'underline');
-  expect(await firstControl.evaluate(underline)).toBe(await second.getByRole('button').evaluate(underline));
+  const tint = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).backgroundColor;
+  expect(await first.evaluate(tint)).toBe(await second.evaluate(tint));
   const bar = (el: Element) => getComputedStyle(el.closest('.passage-pill')!).borderInlineStartColor;
   expect(await first.evaluate(bar)).not.toBe(await second.evaluate(bar));
   for (const mark of await card.getByTestId('passage-pill').all()) {
-    await expect(mark).toHaveCSS('display', 'inline');
-    await expect(mark).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(mark).toHaveCSS('box-shadow', /inset/);
+    await expect(mark).toHaveCSS('display', 'inline-block');
+    await expect(mark).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(mark).not.toHaveCSS('box-shadow', /none|inset/);
+    expect(await mark.evaluate(el => parseFloat(getComputedStyle(el).borderRadius))).toBeGreaterThanOrEqual(12);
   }
   await expect(card.locator('.annotation-key')).toHaveCount(0);
   if (info.project.name === 'desktop') {
@@ -321,7 +331,11 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   const close = dialog.getByRole('button',{name:'Close review'});
   await expect(close).toBeFocused();
   await close.press('Shift+Tab');
+  const share = dialog.getByRole('button', {name: /Copy review link|Share review/});
+  await expect(share).toBeFocused();
+  await share.press('Shift+Tab');
   await expect(dialog.getByRole('region', {name: 'Sources', exact: true}).getByRole('link', {name: 'Bridge cost record'})).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(share).toBeFocused();
   await page.keyboard.press('Tab'); await expect(close).toBeFocused();
   await page.screenshot({path:info.outputPath('scoped-passage-details.png')});
   await page.keyboard.press('Escape');
@@ -364,13 +378,36 @@ test('an overlapping harm finding keeps the unsupported claim grade and its evid
   await expect(dialog.locator('.passage-finding')).toContainText('harassment');
 });
 
+test('adjacent scored claims have separate outlines and progressively stronger glow', async ({page}) => {
+  await setupRanking(page, bridge + ' ' + overlap, (fact, composition) => {
+    fact.claims = [fact.claims[0], fact.claims[2]];
+    fact.claim_research = [];
+    fact.content_harm.findings = [];
+    composition.contributions = [
+      {claim_index: 1, verdict: 'disputed', base_points: 25, weight: 1, weighted_points: 25},
+      {claim_index: 0, verdict: 'disputed', base_points: 5, weight: .5, weighted_points: 2.5},
+    ];
+  });
+  const pills = page.getByTestId('ranked-card').getByTestId('passage-pill');
+  await expect(pills).toHaveCount(2);
+  const [low, high] = await pills.evaluateAll(nodes => nodes.map(el => {
+    const style = getComputedStyle(el);
+    const lengths = style.boxShadow.match(/[\d.]+px/g);
+    return {blur: parseFloat(lengths?.[2] ?? ''), rect: el.getBoundingClientRect(), fragments: el.getClientRects().length};
+  }));
+  expect(high.blur).toBeGreaterThan(low.blur);
+  expect(low.fragments).toBe(1);
+  expect(high.fragments).toBe(1);
+  expect(low.rect.right < high.rect.left || low.rect.bottom < high.rect.top).toBe(true);
+});
+
 test('uncertain and overlapping passages keep distinct labels, colors, sources and severity basis', async ({page}, info) => {
   await setupRanking(page);
   const card = page.getByTestId('ranked-card');
   const uncertain = card.getByTestId('passage-highlight').filter({hasText:unresolved});
   await expect(uncertain).toHaveAttribute('data-kinds','uncertain');
   await expect(uncertain).toHaveClass(/uncertain-passage/);
-  await expect(uncertain.getByRole('button')).toHaveCSS('text-decoration-style', 'dashed');
+  await expect(card.getByTestId('passage-pill').filter({hasText:unresolved})).toHaveCSS('border-top-style', 'dashed');
   await uncertain.click();
   const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});
   await expect(dialog.locator('.passage-claim .claim-verdict')).toHaveText('Insufficient public data');
@@ -450,8 +487,7 @@ test('four keyboard and touch ratings leave the editorial score and the feed fil
   await enableReaderFeatures(page, {showCommunityRatings: true});
   await mockAPI(page, {savedReads: true});
   await page.goto('/');
-  const filters = page.getByRole('group', {name: 'Feed filters'});
-  const selectedFilter = filters.getByRole('button', {name: 'With claims'});
+  const activeTab = page.getByRole('tab', {selected: true});
   const card = page.getByTestId('post-card').first();
   await expect(card).toBeVisible();
   const ratings = card.getByRole('group', {name: 'Community harm rating'});
@@ -460,7 +496,7 @@ test('four keyboard and touch ratings leave the editorial score and the feed fil
   await choice.press('Space');
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
   await expect(choice).toBeFocused();
-  await expect(selectedFilter).toHaveAttribute('aria-pressed', 'true');
+  await expect(activeTab).toHaveAccessibleDescription('Filter: With claims');
   await expect(card.getByTestId('harm-meter')).toBeVisible();
   await expect(card.getByTestId('actual-truth')).toHaveCount(0);
   const comments = card.getByRole('button', {name: 'Show first 100 comments'});
@@ -533,7 +569,7 @@ test('feed, bookmarks, regular comments and ranked commenters use the same passa
   await expect(card.locator('.thread-heading h3 span')).toHaveText('100');
   const comment=card.getByTestId('comment').first();
   const text=await comment.locator('.original-text').textContent();
-  const author=await comment.locator('.ranked-author a').textContent();
+  const author=await comment.locator('.rank-author-meta a').textContent();
   const before={batch:stats.batchCalls,reviews:stats.reviews.length};
   await comment.getByTestId('passage-highlight').first().click();
   const dialog=page.getByRole('dialog',{name:'Review & sources',exact:true});

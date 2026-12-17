@@ -43,7 +43,7 @@ from .review import review_item, saved_review
 from .review_registry import ReviewRegistry, observed_input
 from .review_queue import ReviewQueue, ReviewWorkers, ReviewIDs, ReviewBatchState
 from .review_models import ItemReview, ReviewRequest
-from .rankings import Rankings, saved_rankings
+from .rankings import AuthorKey, CommenterProfile, RankedCommenters, Rankings, saved_commenter_profile, saved_rankings
 from .ranking_snapshot import RankingSnapshot
 from .second_analysis_store import AnalysisState, SecondAnalysisWorker, analysis_state
 from .session import get_access_token, session_status
@@ -352,6 +352,12 @@ def create_app() -> FastAPI:
             return await _relay(request)
         return await hall.read(refresh=refresh)
 
+    @app.get("/rankings/commenters", response_model=RankedCommenters, tags=["Rankings and statistics"])
+    async def ranked_commenters(request: Request, cursor: str = Query(pattern=r"^[0-9a-f]{64}$")):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return Response(await hall.commenter_page(cursor), media_type="application/json")
+
     @app.get("/editorial", response_model=Editorial, tags=["Rankings and statistics"])
     async def editorial(request: Request):
         if get_settings().relay_base:
@@ -371,6 +377,14 @@ def create_app() -> FastAPI:
         if get_settings().relay_base:
             return await _relay(request)
         return await _local(saved_editorial_feed, filter, limit, max_id or cursor, q=q, media=media, scored=scored)
+
+    @app.get("/editorial/commenters/{author_key}", response_model=CommenterProfile,
+             tags=["Feed and saved reviews"], summary="Read an account's reviewed harmful replies")
+    async def commenter_profile(request: Request, author_key: AuthorKey, limit: int = Query(20, ge=1, le=20),
+                                cursor: StatusID | None = None):
+        if get_settings().relay_base:
+            return await _relay(request)
+        return await _local(saved_commenter_profile, author_key, limit, cursor)
 
     @app.get("/editorial/posts/{post_id}", response_model=SavedPost, tags=["Feed and saved reviews"])
     async def archive_post(request: Request, post_id: StatusID):

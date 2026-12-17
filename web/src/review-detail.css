@@ -1,20 +1,31 @@
 .review-dialog[open] {
-  --review-gutter: clamp(1rem, 4.5vw, 1.75rem);
+  --review-gutter: clamp(16px, 4.5vw, 28px);
   overflow-wrap: anywhere;
   /* Keep the title and close control in view as the article scrolls. */
   overflow: clip;
 }
 .review-dialog .dialog-header {
-  padding-inline: var(--review-gutter);
-  gap: .75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding-inline: var(--review-gutter) calc(var(--review-gutter) - 8px);
+  gap: .5rem 0;
   border-block-end: 1px solid var(--line);
 }
+.review-dialog .dialog-header .icon-button { width: 44px; height: 44px; grid-row: 1; grid-column: 3; }
+.review-dialog .dialog-header .review-link { grid-column: 2; position: relative; color: var(--link); }
+.review-link span:not(:empty) {
+  position: absolute; inset: calc(100% - 4px) auto auto 50%; transform: translateX(-50%);
+  padding: .375rem .625rem; font-size: var(--text-meta); white-space: nowrap;
+  border-radius: 6px; background: var(--ink); color: var(--surface);
+}
+.dialog-header .manual-review-link { grid-column: 1 / -1; min-width: 0; font-size: var(--text-meta); }
+.review-dialog .dialog-header > div { min-width: 0; }
 .review-dialog .dialog-body {
-  padding: .5rem var(--review-gutter) 1.25rem;
+  padding: .5rem var(--review-gutter) max(1.25rem, env(safe-area-inset-bottom));
   line-height: 1.5;
 }
 
-.review-dialog #review-byline { margin: .25rem 0 0; color: var(--muted); font-size: var(--text-meta); line-height: 1.4; }
+.review-dialog #review-byline { margin: .25rem 0 0; color: var(--muted); font-size: var(--text-meta); line-height: 1.4; text-wrap: pretty; }
 .review-dialog #review-byline time { display: inline-block; max-width: 100%; }
 .review-dialog .whole-review { display: inline-flex; align-items: center; gap: .375rem; font-size: var(--text-small); }
 .review-dialog .dialog-body > .review-sources { margin-block: 0; }
@@ -34,6 +45,13 @@
   line-height: var(--leading-label);
   font-variant-numeric: tabular-nums;
 }
+@media (max-width: 30rem) {
+  .review-article .article-ratings {
+    font-size: var(--text-meta);
+    gap: .375rem .75rem;
+    margin-block: .375rem .75rem;
+  }
+}
 .article-ratings .fact-badge,
 .review-appendix .claim-tally > span { background: transparent; border: 0; padding: 0; white-space: normal; font-size: inherit; }
 .review-appendix .claim-tally { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin: .75rem 0; }
@@ -48,7 +66,8 @@
   color: var(--ink);
 }
 .review-dialog .review-article :is(.claim, .article-context) + .claim,
-.review-dialog .review-article .passage-finding { margin-block-start: 1.25rem; }
+.review-dialog .review-article .passage-finding { margin-block-start: 1rem; }
+.review-dialog .review-article .claim:has(.long-claim) + .claim { margin-block-start: .5rem; }
 .review-dialog .review-article .claim-verdict { border: 0; padding: 0; background: none; letter-spacing: normal; font: inherit; font-weight: 600; }
 .review-dialog .finding-heading h4 { text-transform: none; }
 .review-dialog .finding-heading h4::first-letter { text-transform: uppercase; }
@@ -71,6 +90,9 @@
 }
 .review-article .contextual-rebuttal h4 { font-size: inherit; }
 .review-article :is(div.claim-original, .selected-evidence) { margin: 0; }
+.review-article .claim > p:has(+ .claim-original .long-claim) { margin-block-end: 0; }
+.review-dialog .review-article :is(.long-claim, .more-claims) > summary { color: var(--link); }
+.review-article :is(.long-claim, .more-claims) > summary:hover { text-decoration: underline; text-underline-offset: .2em; }
 .review-dialog .review-article :is(.claim-quote, .selected-passage, .article-quote, .passage-finding blockquote) {
   max-height: none;
   overflow: visible;

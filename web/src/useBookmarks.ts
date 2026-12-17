@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { APIError, fetchArchivedPost, reviewKey, reviews } from './api';
-import { completedReview } from './reviewStatus';
+import { completedReview, impactVersion } from './reviewStatus';
 import type { Post, Review, ReviewEntry } from './types';
 
 interface Bookmark { item: Post; review?: Review; savedAt?: number }
@@ -18,7 +18,8 @@ function readBookmarks(): Bookmarks {
       if (!item?.id || !item.account || typeof item.content_text !== 'string' || !Array.isArray(item.media_attachments)) continue;
       const review = 'review' in row ? row.review as Review : undefined;
       const savedAt = 'savedAt' in row && typeof row.savedAt === 'number' ? row.savedAt : undefined;
-      saved[item.id] = {item, savedAt, review: completedReview(review) ? review : undefined};
+      const oldMaximum = review?.harm?.score === 100 && impactVersion(review) < 6;
+      saved[item.id] = {item, savedAt, review: !oldMaximum && completedReview(review) ? review : undefined};
     }
     return saved;
   } catch { return {}; }
@@ -51,8 +52,11 @@ export function useBookmarks(visible: boolean, entries: Map<string, ReviewEntry>
   const [storage, setStorage] = useState<ReturnType<typeof storeBookmarks>>('complete');
   const pending = useRef(new Set<string>());
   const wasVisible = useRef(false);
+  const previousSaved = useRef(saved);
 
   useEffect(() => {
+    if (saved === previousSaved.current) return;
+    previousSaved.current = saved;
     setStorage(storeBookmarks(saved));
   }, [saved]);
 
@@ -68,7 +72,10 @@ export function useBookmarks(visible: boolean, entries: Map<string, ReviewEntry>
         return;
       }
       reviews.seed(current.item, undefined, current.review);
-      setSaved(previous => previous[item.id] ? {...previous, [item.id]: {...previous[item.id], ...current}} : previous);
+      const accepted = reviews.snapshot().get(reviewKey(current.item))?.result ?? current.review;
+      setSaved(previous => previous[item.id] ? {
+        ...previous, [item.id]: {...previous[item.id], item: current.item, review: accepted},
+      } : previous);
       setChecks(previous => ({...previous, [item.id]: 'current'}));
     } catch (error) {
       const state = error instanceof APIError && error.status === 404 ? 'missing' : 'unavailable';

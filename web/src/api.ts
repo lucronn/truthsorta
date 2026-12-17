@@ -1,7 +1,7 @@
-import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter } from './types';
+import type { Feed, Post, Review, ReviewEntry, ReviewInput, Thread, Rankings, RankedCommenters, EditorialSnapshot, ArchivedPost, ArchivedFeed, ArchiveFilter, CommenterProfile } from './types';
 import { routineReply } from './commentFilter';
 import { cleanText, safeUrl } from './text';
-import { completedReview } from './reviewStatus';
+import { completedReview, impactVersion } from './reviewStatus';
 
 const defaultAPIBase = import.meta.env.DEV ? '/api' : '/';
 const base = (import.meta.env.VITE_API_BASE_URL || defaultAPIBase).replace(/\/$/, '');
@@ -41,6 +41,8 @@ export async function request<T>(path: string, body?: unknown): Promise<T> {
 export const fetchFeed = (cursor?: string) => request<Feed>(`/feed?limit=10${cursor ? `&max_id=${encodeURIComponent(cursor)}` : ''}`);
 export const fetchThread = (id: string) => request<Thread>(`/posts/${encodeURIComponent(id)}/review-candidates`);
 export const fetchRankings = (refresh = false) => request<Rankings>(refresh ? '/rankings?refresh=true' : '/rankings');
+export const fetchRankedCommenters = (cursor: string) =>
+  request<RankedCommenters>('/rankings/commenters?cursor=' + encodeURIComponent(cursor));
 export const fetchEditorial = () => request<EditorialSnapshot>('/editorial');
 export function fetchArchivedFeed(filter: ArchiveFilter, query: string, media: boolean, cursor?: string) {
   const params = new URLSearchParams({filter});
@@ -54,6 +56,12 @@ export const fetchArchivedPost = (id: string) => request<ArchivedPost>(`/editori
 export const fetchArchivedComment = (postID: string, commentID: string) =>
   request<ArchivedPost & {parent: Post}>(`/editorial/posts/${encodeURIComponent(postID)}/comments/${encodeURIComponent(commentID)}`);
 
+export function fetchCommenterProfile(authorKey: string, cursor?: string) {
+  const params = new URLSearchParams({limit: '20'});
+  if (cursor) params.set('cursor', cursor);
+  return request<CommenterProfile>(`/editorial/commenters/${encodeURIComponent(authorKey)}?${params}`);
+}
+
 export function reviewInput(item: Post, parent?: Post): ReviewInput {
   const context = cleanText(`${item.account.acct ? `Author: @${item.account.acct}. ` : ''}${item.created_at ? `Posted: ${item.created_at}. ` : ''}${parent ? `Parent post: ${parent.content_text}` : ''}`);
   return {
@@ -66,6 +74,10 @@ export function reviewInput(item: Post, parent?: Post): ReviewInput {
   };
 }
 export const reviewKey = (item: Post, parent?: Post) => JSON.stringify(reviewInput(item, parent));
+
+function alignmentVersion(review: Review) {
+  return Number(/^christian-alignment-v(\d+)$/.exec(review.christlike?.rubric_version ?? '')?.[1] ?? 0);
+}
 
 class ReviewQueue {
   private entries = new Map<string, ReviewEntry>();
@@ -101,9 +113,27 @@ class ReviewQueue {
       if (previousCheck > incomingCheck) return;
       // Regrades reuse the original evidence, so their source-check dates are identical.
       if (previousCheck === incomingCheck) {
+        // An archive read can recompute the new policy before a grade is persisted.
+        const previousPolicy = impactVersion(existing.result);
+        const incomingPolicy = impactVersion(result);
         const previousGrade = Date.parse(existing.result.harm_composition?.graded_at ?? '') || previousCheck;
         const incomingGrade = Date.parse(result.harm_composition?.graded_at ?? '') || incomingCheck;
-        if (previousGrade > incomingGrade) return;
+        // A bookmark may predate the context pass over the same saved review.
+        const hadContext = !!existing.result.fact_check.context_claim_indices?.length;
+        const hasContext = !!result.fact_check.context_claim_indices?.length;
+        if (previousPolicy > incomingPolicy) return;
+        if (previousPolicy === incomingPolicy) {
+          // Scripture can be recomputed from the same evidence independently of the harm grade.
+          const keepGrade = hadContext !== hasContext ? hadContext : previousGrade > incomingGrade;
+          const previousAlignment = alignmentVersion(existing.result);
+          const incomingAlignment = alignmentVersion(result);
+          if (keepGrade) {
+            if (previousAlignment >= incomingAlignment) return;
+            result = {...existing.result, christlike: result.christlike};
+          } else if (previousAlignment > incomingAlignment) {
+            result = {...result, christlike: existing.result.christlike};
+          }
+        }
       }
     }
     this.update(key, { status: 'done', result });
