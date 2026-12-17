@@ -2,6 +2,11 @@ import type { Page } from '@playwright/test';
 import * as readerFeatures from '../src/readerFeatures';
 import type { CommunityLevel, Harm, Post, Review, Verdict } from '../src/types';
 
+export async function selectFeedFilter(page: Page, name: 'With claims' | 'All reviewed' | 'High harm') {
+  await page.getByRole('tab', {selected: true}).click();
+  await page.getByRole('menu', {name: 'Feed filters'}).getByRole('menuitemradio', {name, exact: true}).click();
+}
+
 // Exercise temporarily hidden controls in their own tests, without a runtime switch in the app.
 export async function enableReaderFeatures(page: Page, overrides: Partial<Record<keyof typeof readerFeatures, boolean>>) {
   const features = {...readerFeatures, ...overrides};
