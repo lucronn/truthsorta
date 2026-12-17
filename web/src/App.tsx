@@ -332,7 +332,8 @@ export default function App() {
           onDetails={showReview} hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
         {authorKey && <CommenterPage key={authorKey} authorKey={authorKey} entries={entries}
           onOpen={(item, parent, section) => showReview(item, parent, undefined, section)} />}
-        {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)} />}
+        {page === 'recap' && <WeeklyRecap data={editorial} error={editorialError} onRetry={() => loadEditorial(true)}
+          hash={baseHash} onNavigate={hash => navigate(hash, 'controls')} />}
         {postID && <section aria-label={commentID ? 'Saved reply from the archive' : 'Saved post from the archive'}>
           {archived === undefined ? <div className="thread-loading" role="status"><LoaderCircle aria-hidden="true" size={18} className="spin" />Opening the archive…</div> :
             archived && completedReview(archived.review) ? archived.parent ? <>

@@ -1,8 +1,9 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight, History, Info, LoaderCircle, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, History, Info, LoaderCircle, X } from 'lucide-react';
 import wordPolicy from '../../app/editorial_word_policy.json' with { type: 'json' };
 import { factualityColor, harmLevelForScore, severityInk, severityLabel } from './severity';
 import { reviewHash } from './readerLinks';
+import { measureLabel, measures, measureValue, shareLabel, weekBounds, weekChange, weekEnd, type Measure } from './recapMetrics';
 import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import type { ArchiveCallback, ArchiveStats, ClaimExample, EditorialSnapshot, ExamplePost, Level, PatternCount, Post, RecapWeek, WordUsage } from './types';
 
@@ -27,12 +28,6 @@ export function postTags(post: Post, callback?: ArchiveCallback): EditorialTag[]
 const dates = new Intl.DateTimeFormat(undefined, {
   month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
 });
-
-function weekEnd(startsOn: string) {
-  const end = new Date(startsOn);
-  end.setUTCDate(end.getUTCDate() + 6);
-  return end;
-}
 
 function weekRange(startsOn: string, through?: string | null) {
   return dates.formatRange(new Date(startsOn), through ? new Date(through) : weekEnd(startsOn));
@@ -97,15 +92,30 @@ function PatternList({ title, entries, unit }: { title?: string; entries: Patter
 }
 
 function TopTerms({ usage }: { usage: WordUsage }) {
-  const maximum = usage.terms[0]?.count || 1;
-  const terms = usage.terms.map(({label, count, post_count, example_ids}) => <li key={label}>
-    <Metric className="recap-term-row" title={`${label} · ${counted(count, 'mention')}`} ids={example_ids}>
-      <strong>{label}</strong><span>{counted(count, 'mention')}{post_count != null && ` · ${counted(post_count, 'post')}`}</span>
-      <span className="recap-term-bar" aria-hidden="true"><i style={{width: `${(count / maximum) * 100}%`}} /></span>
-    </Metric>
-  </li>);
+  const [byPosts, setByPosts] = useState(false);
+  const postsRanking = usage.by_posts ?? [];
+  const orderByPosts = byPosts && postsRanking.length > 0;
+  const ranking = orderByPosts ? postsRanking : usage.terms;
+  const magnitude = (term: PatternCount) => orderByPosts ? term.post_count ?? 0 : term.count;
+  const maximum = ranking.length ? magnitude(ranking[0]) : 1;
+  const terms = ranking.map(term => {
+    const mentions = counted(term.count, 'mention');
+    const posts = term.post_count == null ? '' : counted(term.post_count, 'post');
+    return <li key={term.label}>
+      <Metric className="recap-term-row" title={term.label + ' · ' + (orderByPosts ? posts : mentions)} ids={term.example_ids}>
+        <strong>{term.label}</strong><span>{orderByPosts ? posts + ' · ' + mentions : mentions + (posts && ' · ' + posts)}</span>
+        <span className="recap-term-bar" aria-hidden="true"><i style={{width: magnitude(term) / maximum * 100 + '%'}} /></span>
+      </Metric>
+    </li>;
+  });
   return <section className="recap-words" aria-labelledby="top-terms-heading">
-    <h2 id="top-terms-heading">Political names and terms</h2>
+    <header className="recap-archive-heading">
+      <h2 id="top-terms-heading">Political names and terms</h2>
+      {!!usage.by_posts?.length && <div className="recap-term-sort" role="group" aria-label="Rank words by">
+        <button type="button" aria-pressed={!orderByPosts} onClick={() => setByPosts(false)}>Mentions</button>
+        <button type="button" aria-pressed={orderByPosts} onClick={() => setByPosts(true)}>Posts</button>
+      </div>}
+    </header>
     <p>Eight weeks · <Metric title="Text posts in the eight-week sample" ids={usage.example_ids}>{counted(usage.text_posts, 'archived post')} with text</Metric></p>
     {terms.length ? <ol className="recap-term-list">{terms.slice(0, 3)}</ol> : <p>No recurring terms in this sample.</p>}
     {terms.length > 3 && <details className="recap-more-terms"><summary>{terms.length - 3} more {terms.length === 4 ? 'term' : 'terms'}</summary>
@@ -117,13 +127,6 @@ function TopTerms({ usage }: { usage: WordUsage }) {
 const claimVerdicts = [
   ['supported', 'Supported'], ['mixed', 'Mixed'], ['disputed', 'Disputed'],
 ] as const;
-const percent = new Intl.NumberFormat(undefined, {style: 'percent', maximumFractionDigits: 1});
-
-function shareLabel(fraction: number) {
-  if (fraction > 0 && fraction < 0.001) return `<${percent.format(0.001)}`;
-  if (fraction < 1 && fraction > 0.999) return `>${percent.format(0.999)}`;
-  return percent.format(fraction);
-}
 
 type DistributionRow = PatternCount & Pick<Sample, 'claims' | 'context'> & {color?: string};
 
@@ -171,7 +174,7 @@ function claimDistribution(stats: ArchiveStats): DistributionRow[] {
   return counts;
 }
 
-function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
+function ArchiveOverview({ stats, children }: { stats: ArchiveStats; children?: ReactNode }) {
   const sample = stats.samples || {};
   const verdictCounts = claimDistribution(stats);
   const flagged = stats.posts_with_flagged_claims;
@@ -182,12 +185,14 @@ function ArchiveOverview({ stats }: { stats: ArchiveStats }) {
   const postRange = stats.oldest_post && stats.newest_post &&
     dates.formatRange(new Date(stats.oldest_post), new Date(stats.newest_post));
   return <section className="recap-archive" aria-labelledby="recap-archive-heading">
-    <header className="recap-archive-heading">
-      <h2 id="recap-archive-heading">Trump’s post archive</h2>
-      {postRange && <span>{postRange}</span>}
-    </header>
-    {stats.observed_posts === 0 ? <p>No dated posts in the archive yet.</p> :
-      <p><Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()}</Metric> of <Metric ids={sample.observed} title="Dated archive posts">{counted(stats.observed_posts, 'dated post')}</Metric> reviewed.</p>}
+    {children ?? <>
+      <header className="recap-archive-heading">
+        <h2 id="recap-archive-heading">Trump’s post archive</h2>
+        {postRange && <span>{postRange}</span>}
+      </header>
+      {stats.observed_posts === 0 ? <p>No dated posts in the archive yet.</p> :
+        <p><Metric ids={sample.reviewed} title="Reviewed posts">{stats.reviewed_posts.toLocaleString()}</Metric> of <Metric ids={sample.observed} title="Dated archive posts">{counted(stats.observed_posts, 'dated post')}</Metric> reviewed.</p>}
+    </>}
     {stats.reviewed_posts > 0 && <div className="recap-archive-panels">
       <section aria-labelledby="archive-harm-heading">
         <h3 id="archive-harm-heading">Harm scores</h3>
@@ -223,23 +228,157 @@ function AverageHarm({ score, period, ids }: { score: number; period: string; id
   </div>;
 }
 
-export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot | null; error: boolean; onRetry: () => void }) {
+function MeasureSample({ stats, metric }: { stats: ArchiveStats; metric: Measure }) {
+  const samples = stats.samples ?? {};
+  const assessed = stats.posts_with_claims;
+  const scored = stats.scored_posts;
+  if (!stats.observed_posts) return <>No posts archived this week</>;
+  if (metric === 'reviewed') return <Metric ids={samples.reviewed} title="Reviewed posts">
+    {stats.reviewed_posts.toLocaleString()} of {counted(stats.observed_posts, 'archived post')} reviewed
+  </Metric>;
+  if (!stats.reviewed_posts) return <Metric ids={samples.observed} title="Archived posts">
+    {counted(stats.observed_posts, 'archived post')} · No completed reviews
+  </Metric>;
+  if (metric === 'average' || metric === 'high') {
+    if (!scored) return <>No scored posts in this period</>;
+    if (metric === 'high') return <Metric ids={samples.high_harm} title="High or critical harm" review>
+      {stats.high_harm_posts?.toLocaleString()} of {counted(scored, 'scored post')} rated high or critical
+    </Metric>;
+    const tier = stats.average_harm != null && severityLabel[harmLevelForScore(stats.average_harm)];
+    return <Metric ids={samples.scored} title="Scored posts" review>
+      {tier} harm · {counted(scored, 'scored post')}
+    </Metric>;
+  }
+  if (!assessed) return <>No assessed claims in this period</>;
+  const disputed = metric === 'disputed';
+  const affected = disputed ? stats.posts_with_disputed_claims : stats.posts_with_unsupported_claims;
+  const examples = stats.claim_examples;
+  const claims = disputed ? examples?.disputed : {...examples?.editorial_lie, ...examples?.unsupported};
+  return <Metric ids={disputed ? samples.disputed : samples.unverifiable} claims={claims} review
+    title={disputed ? 'Posts with disputed claims' : 'Posts with unsupported claims'}
+    context={disputed ? undefined : 'Includes claims rated “Lie”. A post counts once, even when several claims lack support.'}>
+    {affected?.toLocaleString()} of {counted(assessed, 'post')} with claims · {disputed ? 'Disputed' : 'Unsupported, including “Lie”'}
+  </Metric>;
+}
+
+type RecapNavigation = {hash: string; onNavigate: (hash: string) => void};
+const shortDate = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', timeZone: 'UTC'});
+
+function WeeklyPatterns({ week }: { week: RecapWeek }) {
+  const themes = week.themes.length > 0;
+  const caps = week.uppercase_words.length > 0;
+  if (!themes && !caps) return null;
+  return <details className="recap-disclosure">
+    <summary>{themes && caps ? 'Weekly patterns' : themes ? 'Themes' : 'Uppercase words'}</summary>
+    <div className="recap-pattern-grid">
+      <PatternList title={themes && caps ? 'Themes' : undefined} entries={week.themes} unit="post" />
+      <PatternList title={themes && caps ? 'Uppercase words' : undefined} entries={week.uppercase_words} unit="mention" />
+    </div>
+  </details>;
+}
+
+function Trends({ archive, weeks, hash, onNavigate }: RecapNavigation & { archive: ArchiveStats; weeks: RecapWeek[] }) {
+  const params = new URLSearchParams(hash.split('?')[1]);
+  const metric = measures.find(entry => entry.key === params.get('metric')) ?? measures[0];
+  const index = weeks.findIndex(week => week.starts_on === params.get('week') && week.observed);
+  const selected = weeks[index];
+  const stats = selected?.stats ?? archive;
+  const periods = weeks.map(week => {
+    const {start, end, full} = weekBounds(week, archive);
+    const period = weekRange(start, end);
+    const value = week.stats ? measureValue(week.stats, metric.key) : null;
+    return {week, start, end, full, period, value};
+  });
+  // The archive summary can compare the last two complete calendar weeks even midweek.
+  const comparison = selected ? index : periods.findIndex(period => period.full);
+  const change = weekChange(weeks, comparison, archive, metric.key);
+  const compared = periods[comparison];
+
+  function show(key: Measure, week?: string) {
+    const query = new URLSearchParams();
+    if (key !== 'average') query.set('metric', key);
+    if (week) query.set('week', week);
+    onNavigate('#weekly-recap' + (query.size ? '?' + query : ''));
+  }
+
+  return <ArchiveOverview stats={stats}>
+    <section aria-label="Weekly trends" className="recap-trends">
+      <header className="recap-archive-heading">
+        <div>
+          <h2 id="recap-archive-heading">Trump’s post archive</h2>
+          {archive.oldest_post && archive.newest_post && <p>
+            {selected ? periods[index].period : dates.formatRange(new Date(archive.oldest_post), new Date(archive.newest_post))}
+            {selected && !periods[index].full && ' · Partial week'}
+          </p>}
+        </div>
+        <label className="recap-period">
+          <select aria-label="Reporting period" value={selected?.starts_on ?? ''} onChange={e => show(metric.key, e.target.value)}>
+            <option value="">All dates</option>
+            {periods.filter(({week}) => week.observed).map(({week, start}) =>
+              <option key={week.starts_on} value={week.starts_on}>Week of {shortDate.format(new Date(start))}</option>)}
+          </select>
+          <ChevronDown size={16} aria-hidden="true" />
+        </label>
+      </header>
+      <div className="recap-measures" role="group" aria-label="Chart metric">
+        {measures.map(({key, label}) => {
+          const value = measureValue(stats, key);
+          const formatted = measureLabel(key, value);
+          return <button type="button" key={key} aria-pressed={key === metric.key}
+            aria-label={label + ' ' + (value == null ? 'no data' : formatted)}
+            onClick={() => show(key, selected?.starts_on)}>
+            <span>{key === 'high' ? 'High + critical' : label}</span>
+            <strong>{formatted}{key === 'average' && value != null && <small>/100</small>}</strong>
+          </button>;
+        })}
+      </div>
+      <div className="recap-trend-summary" role="status">
+        <MeasureSample stats={stats} metric={metric.key} />
+        {change && <span>{!selected && shortDate.formatRange(new Date(compared.start), new Date(compared.end)) + ' · '}{change}</span>}
+      </div>
+      <div className="recap-chart" role="group" aria-label={metric.label + ' by week'}>
+        {periods.slice().reverse().map(({week, start, period, value, full}) => {
+          const readable = measureLabel(metric.key, value);
+          const compact = metric.key !== 'average' && value != null && value >= 1 && value <= 99
+            ? Math.round(value).toLocaleString() + '%' : readable;
+          const description = !week.observed ? 'No archived posts' : value == null ? 'No data' : readable;
+          const caption = period + (full ? '' : ' (partial)') + ' · ' + description;
+          return <button key={week.starts_on} type="button" className="recap-trend-bar" data-week={week.starts_on}
+            aria-label={caption} title={caption} aria-pressed={selected === week} disabled={!week.observed}
+            onClick={() => show(metric.key, selected === week ? undefined : week.starts_on)}>
+            <span className="recap-bar-track">
+              <strong data-compact={compact}>{readable}</strong>
+              <i aria-hidden="true" style={{height: (value ?? 0) + '%'}} />
+            </span>
+            <time dateTime={start}>{shortDate.format(new Date(start))}</time>
+          </button>;
+        })}
+      </div>
+      {selected && <WeeklyPatterns key={selected.starts_on} week={selected} />}
+    </section>
+  </ArchiveOverview>;
+}
+
+export function WeeklyRecap({ data, error, onRetry, hash, onNavigate }: RecapNavigation & {
+  data: EditorialSnapshot | null; error: boolean; onRetry: () => void
+}) {
   const [sample, setSample] = useState<Sample | null>(null);
   const weeks = data?.weeks ?? [];
+  const trends = data?.archive_stats && weeks.length > 0 && weeks.every(week => week.stats);
+
   const emptyWeeks = weeks.filter(week => week.observed === 0);
   const through = data?.archive_stats?.newest_post?.slice(0, 10);
   const firstDate = data?.archive_stats?.oldest_post?.slice(0, 10);
   const today = new Date().toISOString().slice(0, 10);
   const beforeCoverage = (week: RecapWeek) => firstDate && weekEnd(week.starts_on).toISOString().slice(0, 10) < firstDate;
   const posts = data?.examples || {};
-  const weekRows = weeks.filter(week => week.observed > 0).map((week, index) => {
+  const weekRows = trends ? [] : weeks.filter(week => week.observed > 0).map((week, index) => {
     const latest = index === 0;
     const end = weekEnd(week.starts_on).toISOString().slice(0, 10);
     const cutoff = latest && through && through >= week.starts_on && through <= end ? through : undefined;
     const currentWeek = cutoff && week.starts_on <= today && today <= end;
     const latestTitle = currentWeek ? 'Week to date' : week === weeks[0] ? 'Latest week' : 'Latest week with posts';
     const period = weekRange(week.starts_on, cutoff);
-    const bothPatterns = week.themes.length > 0 && week.uppercase_words.length > 0;
     return <section className={`recap-week${latest ? ' latest-week' : ''}`} key={week.starts_on}>
       <div className="recap-week-label"><h3>{latest ? latestTitle : period}</h3>
         {latest && <span>{cutoff ? <>Data through <time dateTime={cutoff}>{dates.format(new Date(cutoff))}</time> UTC</> : period}</span>}
@@ -250,9 +389,7 @@ export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot 
         </p>
       </div>
       {week.average_harm != null && <AverageHarm score={week.average_harm} period={period} ids={week.samples?.scored} />}
-      {!!(week.themes.length || week.uppercase_words.length) && <details className="recap-disclosure"><summary>{bothPatterns ? 'Weekly patterns' : week.themes.length ? 'Themes' : 'Uppercase words'}</summary>
-        <div className="recap-pattern-grid"><PatternList title={bothPatterns ? 'Themes' : undefined} entries={week.themes} unit="post" /><PatternList title={bothPatterns ? 'Uppercase words' : undefined} entries={week.uppercase_words} unit="mention" /></div>
-      </details>}
+      <WeeklyPatterns week={week} />
     </section>;
   });
   return <Samples.Provider value={{posts, open: setSample}}><section className="weekly-recap" aria-label="Weekly recap">
@@ -260,7 +397,8 @@ export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot 
       <div className="feed-error" role="alert"><Info aria-hidden="true" size={21} /><h2>The recap couldn’t be loaded.</h2><button className="secondary-button" onClick={onRetry}>Try again</button></div> :
       <div className="thread-loading" role="status"><LoaderCircle aria-hidden="true" size={17} className="spin" />Loading the recap…</div>)}
     {data && !data.archive_stats && !weeks.length && <p className="recap-empty">No dated posts in the archive yet.</p>}
-    {weeks.length > 0 && <section aria-label="Latest eight weeks">
+    {trends && data?.archive_stats && <Trends archive={data.archive_stats} weeks={weeks} hash={hash} onNavigate={onNavigate} />}
+    {!trends && weeks.length > 0 && <section aria-label="Latest eight weeks">
       {weekRows[0]}
       {weekRows.length > 1 && <details className="recap-previous-weeks">
         <summary>{counted(weekRows.length - 1, 'earlier week')} with posts</summary>{weekRows.slice(1)}
@@ -272,7 +410,7 @@ export function WeeklyRecap({ data, error, onRetry }: { data: EditorialSnapshot 
       </details>}
     </section>}
     {data?.word_usage && <TopTerms usage={data.word_usage} />}
-    {data?.archive_stats && <ArchiveOverview stats={data.archive_stats} />}
+    {!trends && data?.archive_stats && <ArchiveOverview stats={data.archive_stats} />}
     {sample && <ExampleDialog sample={sample} posts={posts} onClose={() => setSample(null)} />}
   </section></Samples.Provider>;
 }

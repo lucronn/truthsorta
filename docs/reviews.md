@@ -56,7 +56,14 @@ The runner reads saved posts and replies. Up to 16 cards share an editorial prom
 
 On the relay, `.venv/bin/python -m app.post_history run --target 500 --state-dir data/post-history-500` starts before the oldest saved presidential post. An explicit `--before POST_ID` sets a different starting point. The collector records its boundary and selected IDs before queueing work. Reuse the same arguments to resume. It respects feed backoff and the existing provider limits while reviewing posts already collected. Supplemental workers accept only selected post IDs and share the final Sol review across cards. Use `status --state-dir data/post-history-500` in place of `run` to see how many originals have been collected and reviewed.
 
-The reader's weekly recap also reports coverage over all dated original posts. The median and harm bands use completed reviews with evidence for a score, including valid zero scores. The factuality figures count attributable claims with a sourced verdict or a completed inconclusive search. A post with several disputed assertions counts once in the disputed-post figure. The eight-week word lists omit the author's own name and signature.
+## Weekly recap
+
+Select a metric to chart the last eight weeks of dated original posts. Choose a bar to see that week’s breakdown or select **All dates** for the full archive. Links preserve the week and metric. The archive compares the latest two full UTC calendar weeks. A selected week compares with the week immediately before it when both periods are complete and have data.
+
+- **Average harm** and **High + critical** use scored posts, including zero scores. A dash means the sample has no measurement.
+- **Disputed** and **Unsupported** use posts with assessed claims. Each post counts once per applicable category, so the percentages can overlap. Unsupported includes claims labeled “Lie”. The verdict breakdown counts individual claims and lists “Lie” separately.
+- **Reviewed** divides completed reviews by dated posts. Changes in rates use percentage points.
+- **Political names and terms** covers eight weeks of original text. **Mentions** counts every occurrence and **Posts** counts each post once per term. Both omit the author's name and signature.
 
 ## OpenAI fallback
 
