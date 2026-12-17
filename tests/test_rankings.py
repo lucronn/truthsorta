@@ -92,6 +92,74 @@ def test_top20_stable_ties_and_legacy_identity_dedup():
     assert len(result.harmful_posts) == len(result.untruthful_posts) == 20
     assert [e.item.id for e in result.harmful_posts] == [str(i) for i in range(59, 39, -1)]
     assert len(result.commenters) == 1 and result.commenters[0].harmful_comments == 2
+    assert result.commenters_next_cursor is None
+
+
+def test_ranked_commenters_page_through_tied_accounts_without_rebuilding(monkeypatch):
+    store = ReviewRegistry()
+    parent = item(1)
+    save(store, parent)
+    for number in range(100, 141):
+        save(store, item(number, f"user{number}", account_id=str(number)), parent)
+    save(store, item(200, "USER120"), parent, score=10, verdict="supported", metadata=False)
+
+    api = TestClient(main.create_app())
+    first = api.get("/rankings").json()
+    assert len(first["commenters"]) == 20
+    assert first["coverage"]["harmful_commenters"] == 41
+    assert "_commenter_pages" not in first
+    monkeypatch.setattr(main, "saved_rankings", lambda: pytest.fail("A page rebuilt the archive"))
+    path = "/rankings/commenters"
+    params = {"cursor": first["commenters_next_cursor"]}
+    second = api.get(path, params=params).json()
+    assert api.get(path, params=params).json() == second
+    assert len(second["items"]) == 20
+    assert second["items"][0]["harmful_comments"] == 2
+    assert second["items"][0]["parent"]["id"] == parent.id
+    assert second["items"][0]["item"]["raw"] is None
+    last = api.get(path, params={"cursor": second["next_cursor"]}).json()
+    assert len(last["items"]) == 1 and last["next_cursor"] is None
+    rows = first["commenters"] + second["items"] + last["items"]
+    assert [row["rank"] for row in rows] == list(range(1, 42))
+    assert [row["item"]["id"] for row in rows] == [str(i) for i in range(140, 99, -1)]
+    assert api.get(path).status_code == 422
+    assert api.get(path, params={"cursor": "bogus"}).status_code == 422
+
+
+def test_ranked_commenter_cursors_survive_refresh_and_detect_reordering(monkeypatch):
+    store = ReviewRegistry()
+    parent = item(1)
+    save(store, parent)
+    for number in range(100, 121):
+        save(store, item(number, f"user{number}"), parent)
+
+    async def build():
+        return saved_rankings(store)
+
+    hall = RankingSnapshot(build)
+    monkeypatch.setattr(main, "RankingSnapshot", lambda _: hall)
+    api = TestClient(main.create_app())
+
+    def refresh():
+        hall.updated_at -= 10
+        return api.get("/rankings?refresh=true").json()["commenters_next_cursor"]
+
+    initial = refresh()
+    save(store, item(99, "last"), parent)
+    assert refresh() == initial
+    path = "/rankings/commenters"
+    params = {"cursor": initial}
+    page = api.get(path, params=params).json()
+    assert [row["item"]["id"] for row in page["items"]] == ["100", "99"]
+
+    save(store, item(121, "first"), parent, score=85)
+    reordered = refresh()
+    assert reordered != initial
+    assert api.get(path, params=params).json() == page
+    assert refresh() == reordered
+    stale = api.get(path, params=params)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "rankings_changed"
+    assert api.get(path, params={"cursor": reordered}).json()["items"][0]["item"]["id"] == "101"
 
 
 def test_combined_full_scale_ranks_stronger_saved_evidence_above_newer_post():
@@ -225,12 +293,18 @@ def test_rankings_endpoint_and_relay(monkeypatch):
     calls = []
     def handler(request):
         calls.append(request)
+        if request.url.path == "/rankings/commenters":
+            return httpx.Response(200, json={"items": [], "next_cursor": None})
         return httpx.Response(200, json=empty.json())
     install_relay(monkeypatch, handler)
     from app.settings import get_settings
     get_settings.cache_clear()
-    assert TestClient(main.create_app()).get("/rankings").json()["harmful_posts"] == []
+    relay = TestClient(main.create_app())
+    assert relay.get("/rankings").json()["harmful_posts"] == []
     assert len(calls) == 1 and calls[0].url.path == "/rankings"
+    params = {"cursor": "f" * 64}
+    assert relay.get("/rankings/commenters", params=params).json() == {"items": [], "next_cursor": None}
+    assert calls[1].url.params["cursor"] == params["cursor"]
 
 
 def test_editorial_quote_correction_preserves_raw_review_and_changes_rankings(monkeypatch):
