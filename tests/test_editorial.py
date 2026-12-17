@@ -33,6 +33,9 @@ def test_archive_recaps_keep_missing_scores_separate_and_preserve_public_records
     assert (str(first.starts_on), first.observed, first.reviewed, first.average_harm) == (
         "2026-11-30", 1, 0, None
     )
+    assert first.stats.observed_posts == 1 and first.stats.scored_posts == 0
+    assert first.stats.median_harm is first.stats.average_harm is None
+    assert not first.stats.posts_with_claims and first.stats.samples == {"observed": ["103"]}
     assert (second.observed, second.reviewed) == (1, 1)
     assert (third.observed, third.reviewed) == (2, 2)
     assert [(x.label, x.count) for x in third.themes] == [("Economy", 2)]
@@ -75,6 +78,23 @@ def test_recap_word_usage_counts_meaningful_terms_from_original_post_text():
         ("biden", 3), ("starmer", 3), ("dumocrats", 2), ("endorsement", 2), ("illegals", 2),
         ("radicals", 2), ("tariffs", 2),
     ]
+
+
+def test_word_usage_ranks_by_distinct_posts_before_limiting_and_retains_its_own_examples():
+    store = ReviewRegistry()
+    frequent = "obama clinton pelosi schumer congress senate welfare trade deficit fraud iran nato "
+    texts = ["Biden Harris China", "Harris Biden China China", "Other", "Other", frequent * 4]
+    posts = [item(850 + index, text=text) for index, text in enumerate(texts)]
+    store.observe([observed_input(post) for post in posts], posts)
+    data = saved_editorial(store)
+    usage = data.word_usage
+    assert len(usage.terms) == len(usage.by_posts) == 12
+    assert {term.label for term in usage.terms} == set(frequent.split())
+    assert [(term.label, term.post_count, term.count) for term in usage.by_posts[:3]] == [
+        ("china", 2, 3), ("biden", 2, 2), ("harris", 2, 2),
+    ]
+    assert usage.by_posts[0].example_ids == ["851", "850"]
+    assert "850" not in usage.example_ids and "850" in data.examples
 
 
 def test_names_and_formal_signatures_never_enter_word_or_uppercase_frequencies():
@@ -138,6 +158,8 @@ def test_archive_metrics_include_zero_and_scored_unsupported_claims_and_exclude_
     assert (stats.observed_posts, stats.reviewed_posts, stats.scored_posts) == (5, 4, 4)
     assert (stats.harm_levels, stats.median_harm) == (
         {"none": 1, "low": 0, "medium": 1, "high": 1, "critical": 1}, 46)
+    assert stats.high_harm_posts == 2
+    assert stats.samples["high_harm"] == ["724", "722"]
     assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 2}
     assert (stats.posts_with_claims, stats.posts_with_disputed_claims) == (4, 1)
     assert (stats.posts_with_flagged_claims, stats.posts_with_unsupported_claims) == (3, 2)
@@ -147,6 +169,41 @@ def test_archive_metrics_include_zero_and_scored_unsupported_claims_and_exclude_
     assert stats.samples["editorial_lie"] == ["723"]
     assert stats.claim_examples["unsupported"]["724"].points == 5
     assert stats.oldest_post.month == 7 and sum(w.observed for w in data.weeks) == 4
+    week = data.weeks[0]
+    assert week.stats.high_harm_posts == 2
+    assert week.stats.claim_verdicts == {"supported": 0, "mixed": 0, "disputed": 1, "unverifiable": 2}
+    scores = [saved_archive_post(post_id, store).review.harm.score for post_id in ("722", "723", "724")]
+    assert week.average_harm == week.stats.average_harm == round(sum(scores) / 3, 1)
+    assert stats.average_harm == round(sum(scores) / 4, 1)
+    assert week.stats.median_harm == sorted(scores)[1]
+
+
+def test_weekly_stats_split_at_utc_monday_and_include_period_specific_examples():
+    store = ReviewRegistry()
+    save(store, trump(750, "The council approved the school expansion.", "2026-11-23T00:59:59+01:00"),
+         score=0, verdict="supported")
+    for n in range(4):
+        save(store, trump(751 + n, f"The tax bill passed by {n + 1} votes.", f"2026-11-22T19:00:0{n}-05:00"),
+             score=0, verdict="supported")
+
+    data = saved_editorial(store)
+    current, previous, empty = data.weeks[:3]
+    assert str(current.starts_on) == "2026-11-23"
+    assert current.stats.oldest_post.isoformat() == "2026-11-23T00:00:00+00:00"
+    assert previous.stats.newest_post.isoformat() == "2026-11-22T23:59:59+00:00"
+    assert previous.stats.average_harm == previous.stats.median_harm == 0
+    assert previous.stats.samples["supported"] == ["750"]
+    assert current.stats.samples["supported"] == data.archive_stats.samples["supported"] == ["754", "753", "752"]
+    assert set(current.stats.claim_examples["supported"]) == {"754", "753", "752"}
+    assert empty.stats.oldest_post is empty.stats.newest_post is empty.stats.median_harm is None
+    for week in data.weeks:
+        stats = week.stats
+        assert (week.observed, week.reviewed, week.scored) == (
+            stats.observed_posts, stats.reviewed_posts, stats.scored_posts)
+        assert week.average_harm == stats.average_harm
+        for ids in stats.samples.values():
+            assert len(ids) <= 3
+            assert all(post_id in data.examples for post_id in ids)
 
 
 def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editorial_label():
@@ -176,7 +233,9 @@ def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editori
     save(store, item(731), verdict="mixed", score=0)
     save(store, item(732), verdict="supported", score=0)
 
-    stats = TestClient(create_app()).get("/editorial").json()["archive_stats"]
+    response = TestClient(create_app()).get("/editorial").json()
+    stats = response["archive_stats"]
+    assert response["weeks"][0]["stats"] == stats
     assert stats["claim_verdicts"] == {"supported": 1, "disputed": 1, "mixed": 2, "unverifiable": 3}
     assert stats["posts_with_flagged_claims"] == 2
     assert stats["posts_with_disputed_claims"] == stats["posts_with_unsupported_claims"] == 1
@@ -186,6 +245,11 @@ def test_archive_counts_overlapping_flags_once_per_post_and_samples_each_editori
         assert stats["samples"][group] == ["730"]
     assert stats["claim_examples"] == {
         "supported": {"732": {"claim": "Claim 732 is wrong.", "claim_index": 0, "points": None}},
+        "disputed": {"730": {"claim": statements[0][0], "claim_index": 0, "points": None}},
+        "mixed": {
+            "731": {"claim": "Claim 731 is wrong.", "claim_index": 0, "points": None},
+            "730": {"claim": statements[4][0], "claim_index": 4, "points": None},
+        },
         "unsupported": {"730": {"claim": statements[3][0], "claim_index": 3, "points": 10}},
         "editorial_lie": {"730": {"claim": statements[2][0], "claim_index": 2, "points": 20}},
     }
@@ -220,13 +284,16 @@ def test_claim_stats_skip_background_details_and_open_the_substantive_assertion(
     seed_historical_result(store, store.claim_many([key])[key], fact, "sourced-review")
     store.remember(body, key)
 
-    stats = saved_editorial(store).archive_stats
+    data = saved_editorial(store)
+    stats = data.archive_stats
+    assert data.weeks[0].stats == stats
     assert stats.reviewed_posts == 4
     assert stats.posts_with_claims == stats.posts_with_flagged_claims == 1
     assert stats.claim_verdicts == {"supported": 1, "mixed": 0, "disputed": 1, "unverifiable": 0}
     assert stats.samples["claims"] == stats.samples["supported"] == ["743"]
     assert stats.claim_examples["supported"]["743"].claim == statements[3]
     assert stats.claim_examples["supported"]["743"].claim_index == 3
+    assert stats.claim_examples["disputed"]["743"].claim_index == 4
     assert len(saved_archive_post("743", store).review.fact_check.claims) == len(statements)
 
 

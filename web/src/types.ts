@@ -71,12 +71,24 @@ export interface ArchiveCallback { post_id: string; posted_at: string; relation:
 export interface ExamplePost { posted_at: string; excerpt: string; reviewed: boolean }
 export interface ClaimExample { claim: string; claim_index: number; points: number | null }
 export interface PatternCount { label: string; count: number; post_count?: number | null; example_ids?: string[] }
-export interface RecapWeek { starts_on: string; observed: number; reviewed: number; scored?: number; average_harm: number | null; themes: PatternCount[]; uppercase_words: PatternCount[]; samples?: Record<string, string[]> }
-export interface WordUsage { text_posts: number; terms: PatternCount[]; example_ids?: string[] }
+export interface RecapWeek {
+  starts_on: string;
+  observed: number;
+  reviewed: number;
+  scored?: number;
+  average_harm: number | null;
+  themes: PatternCount[];
+  uppercase_words: PatternCount[];
+  samples?: Record<string, string[]>;
+  stats?: ArchiveStats;
+}
+export interface WordUsage { text_posts: number; terms: PatternCount[]; by_posts?: PatternCount[]; example_ids?: string[] }
 export interface ArchiveStats {
   observed_posts: number;
   reviewed_posts: number;
   scored_posts: number;
+  average_harm?: number | null;
+  high_harm_posts?: number;
   median_harm: number | null;
   harm_levels: Record<Level, number>;
   posts_with_claims: number;
