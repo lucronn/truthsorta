@@ -122,6 +122,10 @@ carry no harm.
 For threats, incitement or targeted abuse, quote a unique passage that contains
 the harmful action and the author's stance. Include nearby wording if it
 distinguishes endorsement from condemnation. Describe image evidence visibly.
+In conduct and explanations, distinguish the person being criticized from
+people demeaned by the wording. Name each once in natural prose. Attribute
+alleged positions to the speaker, mark inferences, and never supply an
+unstated policy or treatment. Keep target lists out of the explanation.
 
 Check up to eight consequential claims, prioritizing public stakes and claims
 used to target others. Check factual premises implied by loaded questions,

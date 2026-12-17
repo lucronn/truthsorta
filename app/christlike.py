@@ -16,9 +16,9 @@ from .review_models import (
     ChristianAlignment, ChristianObservation, FactReview, HarmFinding, ReviewRequest, RhetoricalPosture,
     ScriptureReference, SourcedClaim,
 )
-from .text import clean_text
+from .text import clean_text, unique_evidence_range
 
-RUBRIC_VERSION = "christian-alignment-v9"
+RUBRIC_VERSION = "christian-alignment-v10"
 COMMITMENT = r"(?:we (?:should|must|will|can|need to)|i will|let['’]s|please)\s+"
 NEIGHBORS = r"(?:the (?:hungry|homeless|poor|sick|unhoused)|(?:hungry|unhoused) people|refugees|families in need)"
 NEGATION = re.compile(r"\b(?:not|never|didn['’]t|haven['’]t)\b", re.I)
@@ -196,9 +196,9 @@ PROTECT = Reading("care_for_vulnerable", "Describing a public-safety precaution"
 THREAT = Reading("mercy", "Promoting violence or intimidation", MERCY,
                  "Jesus' teaching points toward protecting {target} and seeking accountability without intimidation or revenge.")
 DEGRADE = Reading("compassion", "Degrading people or groups", DIGNITY,
-                  "Jesus' warning about insults asks what these words do to the dignity of {target}.")
+                  "Jesus warns that an insult can deny someone the dignity owed to a neighbor.")
 ABUSE = Reading("compassion", "Targeted contempt or harassment", SPEECH,
-                "Paul's teaching points toward stating the criticism of {target} in terms that can be addressed, without public humiliation.")
+                "Paul’s call to build others up leaves room to criticize someone’s actions without ridiculing the person.")
 EXCLUDE = Reading("care_for_vulnerable", "Turning people away as outsiders", WELCOME,
                   "Jesus' teaching points toward considering what the proposed treatment would mean for {target}, including people who need welcome or care.")
 BLAME = Reading("humility", "Assigning blanket blame", FAIR_JUDGMENT,
@@ -413,6 +413,33 @@ def _image_application(finding: HarmFinding | RhetoricalPosture, fact: FactRevie
     return f"The shared image attributes these words to {speaker}. {application}" if speaker else application
 
 
+# A recurring endorsement pairs two labels, then names the candidate in the next
+# sentence. The review's target can instead be the people those labels describe.
+CAMPAIGN_LABELS = re.compile(
+    r"\b(?P<label>Men) playing in Women['’]s Sports,\s+(?:and\s+)?(?:the\s+)?"
+    r"Transgender Mutil(?:iz)?ation of your Children\b", re.I,
+)
+CANDIDATE_SENTENCE = re.compile(
+    r"(?:, and wants to take away your Guns)?[.!]\s+"
+    r"(?P<attack>(?P<name>[\w’'-]+(?: [\w’'-]+){1,5}) is Reckless, Radical, and Dangerous)\b", re.I,
+)
+
+
+def _endorsement_conduct(text: str, excerpt: str) -> str | None:
+    labels = CAMPAIGN_LABELS.search(excerpt)
+    if not labels:
+        return None
+    span = unique_evidence_range(text, labels.group())
+    candidate = CANDIDATE_SENTENCE.match(text, span[1]) if span else None
+    if not candidate or not attributable_text(text, candidate["attack"]):
+        return None
+    return (
+        f"In criticizing {candidate['name']}, Trump appears to describe transgender women and girls in sports "
+        f"as “{labels['label']}” and warns of harm to children. "
+        "The passage names no eligibility rule or medical treatment."
+    )
+
+
 def _posture_citation(posture: RhetoricalPosture, excerpt: str, body: ReviewRequest, fact: FactReview,
                       sources: dict[int, list[str]], findings: list[HarmFinding]) -> str | None:
     i = posture.claim_index
@@ -464,6 +491,11 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
         if key not in signals:
             if source == "text" and attributable_text(text, excerpt) is False:
                 return
+            if reading is ABUSE and body.presidential_post and source == "text":
+                if campaign := _endorsement_conduct(text, excerpt):
+                    conduct = campaign
+                    application = (f"{conduct} Paul’s call to build others up means explaining the policy dispute "
+                                   "without demeaning the people it affects.")
             signals[key] = ChristianObservation(trait=reading.trait, behavior=reading.behavior,
                 direction=direction, excerpt=excerpt[:500], source=source, scripture=reading.scripture,
                 application=application, fact_source_url=fact_source_url, conduct=conduct)
@@ -480,7 +512,8 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
                             and f.evidence_from == posture.evidence_from and f.excerpt == excerpt), None)
             if finding:
                 reading = _finding_reading(finding) or reading
-        if "{target}" in reading.application and not posture.target:
+        targeted = reading in (ABUSE, DEGRADE) or "{target}" in reading.application
+        if targeted and not posture.target:
             continue
         direction = "clashes" if posture.act in CLASHING_POSTURES else "supports"
         url = None
@@ -493,7 +526,7 @@ def christian_alignment(body: ReviewRequest, fact: FactReview, *, harm_level: Ha
             correction = _period(fact.claims[posture.claim_index].explanation)
             if correction.casefold() != basis.casefold():
                 basis += " " + correction
-        bridge = reading.application.format(target=posture.target) if "{target}" in reading.application else reading.scripture.teaching
+        bridge = reading.application.format(target=posture.target) if targeted else reading.scripture.teaching
         application = f"{basis} {bridge}"
         add(reading, direction, excerpt, posture.evidence_from, _image_application(posture, fact, application), url, posture.conduct)
 
