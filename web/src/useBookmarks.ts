@@ -52,8 +52,11 @@ export function useBookmarks(visible: boolean, entries: Map<string, ReviewEntry>
   const [storage, setStorage] = useState<ReturnType<typeof storeBookmarks>>('complete');
   const pending = useRef(new Set<string>());
   const wasVisible = useRef(false);
+  const previousSaved = useRef(saved);
 
   useEffect(() => {
+    if (saved === previousSaved.current) return;
+    previousSaved.current = saved;
     setStorage(storeBookmarks(saved));
   }, [saved]);
 

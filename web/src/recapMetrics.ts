@@ -3,8 +3,8 @@ import type { ArchiveStats, RecapWeek } from './types';
 export const measures = [
   {key: 'average', label: 'Average harm'},
   {key: 'high', label: 'High or critical harm'},
-  {key: 'disputed', label: 'Disputed'},
-  {key: 'unsupported', label: 'Unsupported'},
+  {key: 'disputed', label: 'Posts with disputed claims'},
+  {key: 'unsupported', label: 'Posts with unsupported claims'},
   {key: 'reviewed', label: 'Reviewed'},
 ] as const;
 export type Measure = typeof measures[number]['key'];
@@ -35,6 +35,13 @@ export function measureValue(stats: ArchiveStats, metric: Measure) {
 export function measureLabel(metric: Measure, value: number | null) {
   if (value == null) return '—';
   return metric === 'average' ? value.toLocaleString() : shareLabel(value / 100);
+}
+
+export function missingMeasure(week: RecapWeek, metric: Measure) {
+  if (!week.observed) return 'No archived posts';
+  if ((metric === 'average' || metric === 'high') && week.stats?.scored_posts === 0) return 'No scored posts';
+  if ((metric === 'disputed' || metric === 'unsupported') && week.stats?.posts_with_claims === 0) return 'No assessed claims';
+  return 'No data';
 }
 
 export function weekEnd(startsOn: string) {

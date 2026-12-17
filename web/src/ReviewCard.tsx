@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, BookOpen, Ellipsis, FileText, ImageDown, Link2 } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Ellipsis, FileText, ImageDown } from 'lucide-react';
 import { safeUrl } from './api';
 import { CardScore } from './Assessment';
 import { bibleHeading, cardTeaching, type Teaching } from './ChristianAlignment';
@@ -8,16 +8,13 @@ import { Avatar, Media, TextContent, Verified } from './PostContent';
 import { PassageOpener } from './PassageReview';
 import { accountHandle, commenterHash, reviewUrl, type PassageKey, type ReviewTarget } from './readerLinks';
 import { shareReceipt } from './receipt';
+import { ReviewLink } from './ReviewLink';
 import { showCommunityRatings, showImageTranscripts } from './readerFeatures';
 import { completedReview } from './reviewStatus';
-import { cleanText } from './text';
+import { cleanText, postDate } from './text';
 import { modalTrigger } from './useModal';
 import type { Post, Rankings, Review, ReviewEntry } from './types';
 import './ranked-card.css';
-
-export const stamp = (date: string) => new Date(date).toLocaleDateString(undefined, {
-  month: 'short', day: 'numeric', year: 'numeric',
-});
 
 function itemSourceUrl(item: Post) {
   const acct = item.account.acct || item.account.username || 'unknown';
@@ -31,7 +28,7 @@ function CardAuthor({ item, kind, heading: Heading, rank, permalink }: {
   const profile = kind === 'comment' && commenterHash(item.account);
   const displayName = item.account.display_name?.trim();
   const handleIsName = !!acct && (!displayName || displayName.replace(/^@/, '').toLowerCase() === acct.toLowerCase());
-  const date = item.created_at && stamp(item.created_at);
+  const date = postDate(item.created_at);
   const timestamp = date && <time dateTime={item.created_at}>{date}</time>;
   const avatar = <Avatar account={item.account} />;
   const handle = acct && (profile ? <a href={profile} tabIndex={handleIsName ? undefined : -1}>@{acct}</a>
@@ -107,7 +104,7 @@ export function ReviewCard({entry, permalink, heading = 'h2', note, children, on
       <div className="card-tools">
         {review && <button type="button" className="review-action card-review-action" aria-haspopup="dialog"
           aria-label="Review & sources" title="Review & sources" onClick={modalTrigger(() => onOpen('overview'))}>
-          <span><FileText size={18} aria-hidden="true" /><span className="tool-caption">Review &amp; sources</span></span>
+          <span><FileText size={18} aria-hidden="true" /><span>Review<span className="tool-caption"> &amp; sources</span></span></span>
         </button>}
         <CardShareImage {...card} review={review} />
       </div>
@@ -144,34 +141,12 @@ function CardFooter({ teaching, children, ...card }: CardContext & {
       </button>
     </div>
     {linksOpen && <div id={linksID} className="card-secondary-links">
-      {href && <CopyReviewLink href={href} />}
+      {href && <ReviewLink href={href} />}
       <a href={itemSourceUrl(card.item)} target="_blank" rel="noreferrer" aria-label={originalLabel + ' on Truth Social'}>
         {originalLabel}<ArrowUpRight size={14} aria-hidden="true" />
       </a>
     </div>}
   </footer>;
-}
-
-function CopyReviewLink({href}: {href: string}) {
-  const [status, setStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
-  const manualInput = useRef<HTMLInputElement>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(href);
-      setStatus('copied');
-    } catch {
-      setStatus('manual');
-      manualInput.current?.focus();
-    }
-  }
-  return <>
-    <button className="text-button" type="button" onClick={copy} aria-label={status === 'copied' ? 'Link copied. Copy review link again' : undefined}>
-      <Link2 size={15} aria-hidden="true" /><span aria-live="polite">{status === 'copied' ? 'Link copied' : 'Copy review link'}</span>
-    </button>
-    {status === 'manual' && <label className="manual-review-link">Review link
-      <input ref={manualInput} readOnly value={href} autoFocus onFocus={event => event.currentTarget.select()} />
-    </label>}
-  </>;
 }
 
 function CardShareImage({ item, review, kind, parent, rank, ranking }: CardContext & {review?: Review}) {

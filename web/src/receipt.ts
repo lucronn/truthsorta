@@ -5,7 +5,7 @@ import { showImageTranscripts } from './readerFeatures';
 import { reviewHash } from './readerLinks';
 import { numberedImages } from './reviewImages';
 import { completedReview, displayHarm, factBrief, factualityRating, factualityRisk, reviewReading } from './reviewStatus';
-import { cleanText, safeUrl } from './text';
+import { cleanText, postDate, safeUrl } from './text';
 import { severityLabel, severityPalette } from './severity';
 import { rankingCategoryNames, type Post, type Review, type Source } from './types';
 
@@ -341,8 +341,7 @@ export async function shareReceipt(post: Post, review: Review | null | undefined
   }
   const handle = post.account.acct || post.account.username;
   const author = handle ? `@${handle}` : post.account.display_name || 'Unknown author';
-  const posted = new Date(post.created_at || '');
-  const date = Number.isFinite(+posted) ? posted.toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : '';
+  const date = postDate(post.created_at);
   const original = cleanText(post.content_text);
   const attachment = post.media_attachments?.[0];
   const media = attachment?.type === 'video' ? 'Video attachment. ' : attachment ? 'Media attachment. ' : '';

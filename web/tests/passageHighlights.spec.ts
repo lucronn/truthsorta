@@ -151,16 +151,26 @@ test('a shared reply passage survives reload and switches scope in the same repo
   result.fact_check!.content_harm.findings = [finding(insult, 'harassment')];
   await page.route('**/api/editorial/posts/501/comments/947', route => route.fulfill({json: {item, parent: posts[0], review: result}}));
   const path = '/#post-501/comment-947';
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', {value: async ({url}: ShareData) => {
+      document.body.dataset.sharedReview = url;
+    }});
+  });
   await page.goto(path + '?review=overview&passage=text-0');
   await page.reload();
   const report = page.getByRole('dialog', {name: 'Review & sources'});
   await expect(report).toHaveAccessibleDescription(/Reply by @fixture_reader/);
   await expect(report.locator('.selected-passage')).toHaveText('CLAIM: ' + bridge);
+  const share = report.getByRole('button', {name: 'Share review'});
+  await share.click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-review', page.url());
   await expect(report.getByRole('link', {name: 'Bridge cost record'})).toHaveCount(1);
   await expect(report.locator('.passage-finding')).toHaveCount(0);
   const shell = await report.elementHandle();
   await report.getByRole('button', {name: 'Whole review'}).click();
   await expect(page).toHaveURL(/comment-947\?review=overview$/);
+  await share.click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-review', page.url());
   await report.locator('.review-appendix > summary').click();
   await report.locator('.original-item > summary').click();
   await report.getByRole('button', {name: new RegExp(insult)}).press('Enter');
@@ -321,7 +331,11 @@ test('passage hover and tap expose only matched evidence and keep original wordi
   const close = dialog.getByRole('button',{name:'Close review'});
   await expect(close).toBeFocused();
   await close.press('Shift+Tab');
+  const share = dialog.getByRole('button', {name: /Copy review link|Share review/});
+  await expect(share).toBeFocused();
+  await share.press('Shift+Tab');
   await expect(dialog.getByRole('region', {name: 'Sources', exact: true}).getByRole('link', {name: 'Bridge cost record'})).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(share).toBeFocused();
   await page.keyboard.press('Tab'); await expect(close).toBeFocused();
   await page.screenshot({path:info.outputPath('scoped-passage-details.png')});
   await page.keyboard.press('Escape');

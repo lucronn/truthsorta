@@ -7,7 +7,8 @@ import { dismissOnBackdrop, modalTrigger, useModal } from './useModal';
 import { ChristianAlignment, Judgement, type Teaching } from './ChristianAlignment';
 import { articleVerdict, claimRisk, claimRiskLabel, claimTallies, hasConclusionEvidence, materialClaimIndices, publicExplanation, type FactualityRating } from './claimResearch';
 import { PassageOpener, resolvePassage } from './PassageReview';
-import { accountHandle, commenterHash, type PassageKey, type ReviewTarget } from './readerLinks';
+import { accountHandle, commenterHash, reviewUrl, type PassageKey, type ReviewTarget } from './readerLinks';
+import { ReviewLink } from './ReviewLink';
 import { ClaimNotes, originalWording, ReviewedClaim, ReviewedFinding, SelectedPassage } from './ReviewEvidence';
 import { CallbackLink } from './Editorial';
 import { TextContent } from './PostContent';
@@ -15,7 +16,7 @@ import { Engagement, RankingDetails, ReviewAttachments, ReviewTargets } from './
 import { SecondAnalysis } from './SecondAnalysis';
 import { SourceList, SourceProvider } from './ReviewSources';
 import { scripturePassage } from './scriptureExcerpts';
-import { cleanText } from './text';
+import { cleanText, postDate } from './text';
 import { displayHarm, factBrief, groundedFindings, factualityRating, factualityRisk, reviewReading } from './reviewStatus';
 import './review-detail.css';
 import { factualityColor, factualityRiskStrength, harmLevelForScore, severityInk, severityLabel, severityLevel } from './severity';
@@ -316,6 +317,8 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
   const account = accountHandle(item.account);
   const author = account ? '@' + account : item.account.display_name || 'Unknown account';
   const profile = comment && commenterHash(item.account);
+  const linkTarget = selected && passage ? passage : focusJudgement ? 'judgement' : 'overview';
+  const href = comment && !parent ? undefined : reviewUrl(parent?.id ?? item.id, parent ? item.id : undefined, linkTarget, focusClaim);
   const busy = !entry || entry.status === 'queued' || entry.status === 'checking';
   useModal(ref);
   useLayoutEffect(() => {
@@ -381,8 +384,11 @@ export function ReviewDialog({item, parent, entry, rankingContext, callback, pas
     <header className="dialog-header"><div>
       <h2 id="review-title">Review &amp; sources</h2>
       <p id="review-byline">{comment ? 'Reply by ' : ''}{profile ? <a href={profile}>{author}</a> : author}
-        {item.created_at && <> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'})}</time></>}</p>
-    </div><button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button></header>
+        {item.created_at && <> · <time dateTime={item.created_at}>{postDate(item.created_at)}</time></>}</p>
+    </div>
+      {href && <ReviewLink key={href} href={href} compact />}
+      <button ref={closeButton} type="button" className="icon-button" onClick={onClose} aria-label="Close review"><X aria-hidden="true" size={21} /></button>
+    </header>
     <PassageOpener.Provider value={onTarget}><SourceProvider fact={fact} selection={sourceSelection} extra={extraSources} originalItem={item}>
       <div key={passage ?? (focusJudgement ? 'judgement' : 'overview')} className={'dialog-body' + (selected ? ' scoped-review' : '')}>
         {selected && <button className="text-button whole-review" type="button" onClick={() => onTarget('overview')}><ArrowLeft size={15} aria-hidden="true" />Whole review</button>}
